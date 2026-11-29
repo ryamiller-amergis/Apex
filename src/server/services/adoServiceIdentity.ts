@@ -66,23 +66,31 @@ function text(value: unknown): string | null {
  * such as `Ada Lovelace <ada@example.com>`.
  */
 export function adoCommentAuthor(resource: Record<string, unknown>, fields: Record<string, unknown>): AdoIdentity {
+  let displayName: string | null = null;
   for (const candidate of [resource.revisedBy, fields['System.ChangedBy']]) {
-    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
-      const value = candidate as Record<string, unknown>;
-      const fromName = typeof value.name === 'string' ? angleAccount(value.name) : null;
-      return {
-        id: text(value.id),
-        account: text(value.uniqueName) ?? fromName,
-        displayName: text(value.displayName),
-      };
-    }
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return {
-        id: null,
-        account: angleAccount(candidate),
-        displayName: candidate.replace(/<[^>]*>/, '').trim() || null,
-      };
-    }
+    const author = identityFrom(candidate);
+    if (author.id || author.account) return { ...author, displayName: author.displayName ?? displayName };
+    displayName ??= author.displayName;
+  }
+  return { id: null, account: null, displayName };
+}
+
+function identityFrom(candidate: unknown): AdoIdentity {
+  if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+    const value = candidate as Record<string, unknown>;
+    const fromName = typeof value.name === 'string' ? angleAccount(value.name) : null;
+    return {
+      id: text(value.id),
+      account: text(value.uniqueName) ?? fromName,
+      displayName: text(value.displayName),
+    };
+  }
+  if (typeof candidate === 'string' && candidate.trim()) {
+    return {
+      id: null,
+      account: angleAccount(candidate),
+      displayName: candidate.replace(/<[^>]*>/, '').trim() || null,
+    };
   }
   return { id: null, account: null, displayName: null };
 }

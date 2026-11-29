@@ -18,6 +18,16 @@ describe('adoCommentAuthor', () => {
       .toEqual({ id: null, account: 'ada@example.com', displayName: 'Ada Lovelace' });
   });
 
+  it('falls back to System.ChangedBy when revisedBy names no id or account', () => {
+    expect(adoCommentAuthor({ revisedBy: { displayName: 'Ada' } }, { 'System.ChangedBy': 'Ada Lovelace <ada@example.com>' }))
+      .toEqual({ id: null, account: 'ada@example.com', displayName: 'Ada Lovelace' });
+  });
+
+  it('keeps a display name when no candidate names an id or account', () => {
+    expect(adoCommentAuthor({ revisedBy: { displayName: 'Ada' } }, {}))
+      .toEqual({ id: null, account: null, displayName: 'Ada' });
+  });
+
   it('returns nothing it cannot read', () => {
     expect(adoCommentAuthor({}, {})).toEqual({ id: null, account: null, displayName: null });
   });
