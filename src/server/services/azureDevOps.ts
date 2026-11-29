@@ -1113,7 +1113,7 @@ export class AzureDevOpsService {
       const currentTags = existing.split(';').map(t => t.trim()).filter(Boolean);
       const kept = currentTags.filter(t => t.toLowerCase() !== tag.toLowerCase());
       if (kept.length === currentTags.length) return;
-      await witApi.updateWorkItem({}, [{ op: 'add', path: '/fields/System.Tags', value: kept.join('; ') }], id, this.project);
+      await witApi.updateWorkItem({}, [{ op: 'replace', path: '/fields/System.Tags', value: kept.join('; ') }], id, this.project);
     });
   }
 
