@@ -33,7 +33,7 @@ export async function notifyPlaybookRunExpired(input: {
   if (!run) return;
 
   const nodeId = input.stepId.split('#')[0];
-  const stepName = run.graph?.nodes.find((node) => node.id === nodeId)?.title?.trim() || nodeId;
+  const stepName = run.graph?.nodes?.find((node) => node.id === nodeId)?.title?.trim() || nodeId;
   const recipients = new Set([run.initiatorUserId]);
   const { isGate } = input;
   if (isGate) {
