@@ -186,6 +186,7 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
       outputInline: playbookStepRuns.outputInline,
     });
 
+  const runsEndedThisPass = new Set<string>();
   for (const step of expiredSteps) {
     // A chat with an assignee has no validation thread to score; only an autonomous task does.
     if (step.stepType === 'cursor-agent' && !isInteractiveAgentTaskRow(step.stepType, step.outputInline)) {
@@ -211,7 +212,8 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
         )
       )
       .returning({ id: playbookRuns.id });
-    if (endedRuns.length > 0) {
+    if (endedRuns.length > 0) runsEndedThisPass.add(step.runId);
+    if (runsEndedThisPass.has(step.runId)) {
       await notifyPlaybookRunExpired({
         runId: step.runId,
         stepRunId: step.id,

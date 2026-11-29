@@ -299,6 +299,21 @@ describe('a run the sweep expires', () => {
 
     expect(notifyPlaybookRunExpired).not.toHaveBeenCalled();
   });
+
+  it('tells the approvers of every gate that expired with the run in the same pass', async () => {
+    updateReturning
+      .mockResolvedValueOnce([
+        { id: 'gate-a', runId: 'run-1', stepId: 'approve-a', stepType: 'approval-gate', outputInline: null },
+        { id: 'gate-b', runId: 'run-1', stepId: 'approve-b', stepType: 'approval-gate', outputInline: null },
+      ])
+      .mockResolvedValueOnce([{ id: 'run-1' }])
+      .mockResolvedValueOnce([]);
+    sweepFinds([]);
+
+    await runReconciliationPass({ clock: () => NOW });
+
+    expect(notifyPlaybookRunExpired.mock.calls.map(([input]) => input.stepRunId)).toEqual(['gate-a', 'gate-b']);
+  });
 });
 
 describe('the sweep warns about chats before they expire', () => {
