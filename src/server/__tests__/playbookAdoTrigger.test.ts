@@ -1,14 +1,39 @@
 import {
   adoServiceHookAuthorized,
+  adoWorkItemCommentedReceipt,
   adoWorkItemCreatedReceipt,
+  readAdoWorkItemFilter,
   readAdoWorkItemTypeFilter,
 } from '../services/playbookWebhookService';
 import {
+  adoCommentedWorkItemId,
   pendingReceiptIsStale,
   STALE_PENDING_RECEIPT_MS,
   storedPlaybookTriggerDispatch,
   withAdoWorkItemRunInput,
 } from '../services/playbookTriggerDispatchService';
+
+function commented(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'event-9',
+    eventType: 'workitem.commented',
+    resource: {
+      id: 4821,
+      rev: 7,
+      fields: {
+        'System.WorkItemType': 'Production Bug',
+        'System.Title': 'Checkout fails after deploy',
+        'System.State': 'Active',
+        'System.Tags': 'customer; apex-needs-info',
+        'System.ChangedBy': 'Ada Lovelace <ada@example.com>',
+        'System.History': '<div>It happens at <b>9:05</b> for account 1182.</div>',
+        ...overrides,
+      },
+    },
+  };
+}
+
+const COMMENT_FILTER = { workItemType: 'Production Bug', tag: 'apex-needs-info' };
 
 function created(type: string, id = 4821): Record<string, unknown> {
   return {
@@ -103,5 +128,51 @@ describe('Azure DevOps work item trigger', () => {
       workItemType: ' Production Bug ',
     })).toBe('Production Bug');
     expect(readAdoWorkItemTypeFilter(null)).toBeNull();
+  });
+});
+
+describe('Azure DevOps comment trigger', () => {
+  it('reads a saved comment filter, and treats a filter with no event as created', () => {
+    expect(readAdoWorkItemFilter({ eventType: 'workitem.commented', workItemType: 'Production Bug', tag: ' apex-needs-info ' }))
+      .toEqual({ eventType: 'workitem.commented', workItemType: 'Production Bug', tag: 'apex-needs-info' });
+    expect(readAdoWorkItemFilter({ workItemType: 'Production Bug' }))
+      .toEqual({ eventType: 'workitem.created', workItemType: 'Production Bug' });
+    expect(readAdoWorkItemFilter({ eventType: 'workitem.commented', workItemType: 'Production Bug' })).toBeNull();
+  });
+
+  it('keeps a comment on a tagged work item and puts the comment on the run', () => {
+    const receipt = adoWorkItemCommentedReceipt(commented(), COMMENT_FILTER);
+    expect(receipt).toMatchObject({
+      idempotencyKey: 'ado:event-9',
+      entityId: '4821',
+      data: {
+        eventType: 'workitem.commented',
+        workItemId: 4821,
+        workItemType: 'Production Bug',
+        comment: 'It happens at 9:05 for account 1182.',
+        commentedBy: 'Ada Lovelace',
+      },
+      author: { account: 'ada@example.com' },
+    });
+    const data = receipt && receipt !== 'skip' ? receipt.data : {};
+    expect(withAdoWorkItemRunInput('azure_devops', {}, data))
+      .toMatchObject({ workItemId: 4821, comment: 'It happens at 9:05 for account 1182.', commentedBy: 'Ada Lovelace' });
+    expect(adoCommentedWorkItemId('azure_devops', data)).toBe(4821);
+  });
+
+  it('skips a comment on an untagged item, another type, or another event', () => {
+    expect(adoWorkItemCommentedReceipt(commented({ 'System.Tags': 'customer' }), COMMENT_FILTER)).toBe('skip');
+    expect(adoWorkItemCommentedReceipt(commented({ 'System.Tags': 'apex-needs-info-later' }), COMMENT_FILTER)).toBe('skip');
+    expect(adoWorkItemCommentedReceipt(commented({ 'System.WorkItemType': 'Bug' }), COMMENT_FILTER)).toBe('skip');
+    expect(adoWorkItemCommentedReceipt({ ...commented(), eventType: 'workitem.created' }, COMMENT_FILTER)).toBe('skip');
+  });
+
+  it('matches the tag without regard to case', () => {
+    expect(adoWorkItemCommentedReceipt(commented({ 'System.Tags': 'APEX-Needs-Info' }), COMMENT_FILTER)).not.toBe('skip');
+  });
+
+  it('only treats a comment delivery as a work item comment', () => {
+    expect(adoCommentedWorkItemId('azure_devops', { eventType: 'workitem.created', workItemId: 4821 })).toBeNull();
+    expect(adoCommentedWorkItemId('webhook', { eventType: 'workitem.commented', workItemId: 4821 })).toBeNull();
   });
 });

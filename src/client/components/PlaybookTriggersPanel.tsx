@@ -15,7 +15,7 @@ interface PlaybookTriggerRow {
   scheduleHour: number | null;
   scheduleMinute: number | null;
   eventType: string | null;
-  eventFilter: { eventType?: string; workItemType?: string } | null;
+  eventFilter: { eventType?: string; workItemType?: string; tag?: string } | null;
   publicId: string | null;
 }
 
@@ -58,8 +58,12 @@ function triggerSummary(trigger: PlaybookTriggerRow): string {
   }
   if (trigger.kind === 'apex_event') return `When ${trigger.eventType ?? 'an Apex event'} happens`;
   if (trigger.kind === 'azure_devops') {
-    return trigger.eventFilter?.workItemType
-      ? `When a ${trigger.eventFilter.workItemType} is created in Azure DevOps`
+    const filter = trigger.eventFilter;
+    if (filter?.eventType === 'workitem.commented' && filter.workItemType) {
+      return `When someone comments on a ${filter.workItemType} tagged ${filter.tag ?? ''} in Azure DevOps`;
+    }
+    return filter?.workItemType
+      ? `When a ${filter.workItemType} is created in Azure DevOps`
       : 'When an Azure DevOps work item is created';
   }
   return 'When a signed webhook call arrives';
@@ -79,6 +83,8 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
   const [hour, setHour] = useState(2);
   const [minute, setMinute] = useState(0);
   const [workItemType, setWorkItemType] = useState('Production Bug');
+  const [adoEvent, setAdoEvent] = useState<'workitem.created' | 'workitem.commented'>('workitem.created');
+  const [tag, setTag] = useState('apex-needs-info');
   const [createdSecret, setCreatedSecret] = useState<CreatedTrigger | null>(null);
   const triggers = useQuery<{ triggers: PlaybookTriggerRow[] }>({
     queryKey: ['playbook-triggers', project, definitionId],
@@ -102,9 +108,11 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
         scheduleHour: kind === 'schedule' ? hour : null,
         scheduleMinute: kind === 'schedule' ? minute : null,
         eventType: kind === 'apex_event' ? eventType : null,
-        eventFilter: kind === 'azure_devops'
-          ? { eventType: 'workitem.created', workItemType: workItemType.trim() }
-          : null,
+        eventFilter: kind !== 'azure_devops'
+          ? null
+          : adoEvent === 'workitem.commented'
+            ? { eventType: adoEvent, workItemType: workItemType.trim(), tag: tag.trim() }
+            : { eventType: adoEvent, workItemType: workItemType.trim() },
         versionPolicy: 'current_published',
         concurrencyPolicy: kind === 'schedule' ? 'skip_if_active' : 'allow',
         dedupeKeyTemplate: kind === 'schedule'
@@ -208,15 +216,45 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
             </label>
           ) : null}
           {kind === 'azure_devops' ? (
-            <label>
-              Work item type
-              <input
-                value={workItemType}
-                onChange={(event) => setWorkItemType(event.target.value)}
-                required
-                {...{ 'data-testid': "playbook-trigger-work-item-type" }}
-              />
-            </label>
+            <>
+              <label>
+                Event
+                <select
+                  value={adoEvent}
+                  onChange={(event) => setAdoEvent(event.target.value === 'workitem.commented' ? 'workitem.commented' : 'workitem.created')}
+                  {...{ 'data-testid': "playbook-trigger-ado-event" }}
+                >
+                  <option value="workitem.created">Work item created</option>
+                  <option value="workitem.commented">Work item commented on</option>
+                </select>
+              </label>
+              <label>
+                Work item type
+                <input
+                  value={workItemType}
+                  onChange={(event) => setWorkItemType(event.target.value)}
+                  required
+                  {...{ 'data-testid': "playbook-trigger-work-item-type" }}
+                />
+              </label>
+              {adoEvent === 'workitem.commented' ? (
+                <label>
+                  Only when tagged
+                  <input
+                    value={tag}
+                    onChange={(event) => setTag(event.target.value)}
+                    required
+                    {...{ 'data-testid': "playbook-trigger-tag" }}
+                  />
+                </label>
+              ) : null}
+            </>
+          ) : null}
+          {kind === 'azure_devops' && adoEvent === 'workitem.commented' ? (
+            <p className={styles.note}>
+              Comments from Apex&apos;s Azure DevOps account never start a run, and a work item has at most one live run.
+              Starting a run removes the tag.
+            </p>
           ) : null}
           {kind === 'schedule' ? (
             <>
@@ -236,7 +274,9 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
           {create.isError ? <p role="alert">{create.error.message}</p> : null}
           {createdSecret?.webhookSecret && createdSecret.publicId ? (
             <p className={styles.secret}>
-              {createdSecret.kind === 'azure_devops'
+              {createdSecret.kind === 'azure_devops' && createdSecret.eventFilter?.eventType === 'workitem.commented'
+                ? `Service hook password ${createdSecret.webhookSecret}. Subscribe to "Work item commented on". URL path /api/public/playbooks/triggers/${createdSecret.publicId}. Username can be apex. Send resource details All. The run receives workItemId, workItemType, title, state, comment, and commentedBy. This secret is shown once.`
+                : createdSecret.kind === 'azure_devops'
                 ? `Service hook password ${createdSecret.webhookSecret}. URL path /api/public/playbooks/triggers/${createdSecret.publicId}. Username can be apex. Send resource details All. The run receives workItemId, workItemType, title, and state. This secret is shown once.`
                 : `Signing secret ${createdSecret.webhookSecret}. Public path /api/public/playbooks/triggers/${createdSecret.publicId}. Send X-Apex-Signature as sha256 of the raw body. This secret is shown once.`}
             </p>

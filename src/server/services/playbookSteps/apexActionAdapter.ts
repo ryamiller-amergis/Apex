@@ -65,12 +65,15 @@ async function runApexAction(
     };
   }
   if (operation === 'post-ado-comment') {
-    const body = parameters as { workItemId: number; text: string };
-    const comment = await new AzureDevOpsService(context.project).addWorkItemComment(
+    const body = parameters as { workItemId: number; text: string; format?: 'html' | 'markdown'; tag?: string };
+    const ado = new AzureDevOpsService(context.project);
+    const comment = await ado.addWorkItemComment(
       body.workItemId,
-      body.text,
+      body.format === 'markdown' ? markdownToAdoHtml(body.text) : body.text,
     );
-    return { summary: `Posted Azure DevOps comment ${comment.id}.` };
+    if (!body.tag) return { summary: `Posted Azure DevOps comment ${comment.id}.` };
+    await ado.addTagToWorkItem(body.workItemId, body.tag);
+    return { summary: `Posted Azure DevOps comment ${comment.id} and tagged the work item ${body.tag}.` };
   }
   const body = parameters as { documentType: 'design_doc' | 'prd'; documentId: string; status: 'approved' };
   if (body.documentType === 'design_doc') {

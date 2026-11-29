@@ -360,6 +360,10 @@ export function apexActionParameterSchema(operation: string): z.ZodTypeAny {
     return z.object({
       workItemId: z.union([z.number().int().positive(), BINDING_STRING]),
       text: z.string().min(1),
+      /** `markdown` converts the text to Azure DevOps HTML first. The default posts it as written. */
+      format: z.enum(['html', 'markdown']).optional(),
+      /** Added to the work item after the comment is posted. */
+      tag: z.string().trim().max(100).regex(/^[^;,]*$/, 'A tag cannot contain ; or ,').optional(),
     });
   }
   if (operation === 'set-document-status') {

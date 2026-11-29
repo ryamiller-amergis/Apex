@@ -3,7 +3,7 @@
  * The receipt insert is the idempotency boundary.
  */
 import { createHash } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import {
   playbookDefinitionVersions,
@@ -18,6 +18,7 @@ import {
   type PlaybookTriggerEventView,
   type PlaybookTriggerMapping,
 } from '../../shared/utils/playbookTriggerMapping';
+import { AzureDevOpsService } from './azureDevOps';
 import { getUserPermissions } from './rbacService';
 import { playbookSpendPolicyService } from './playbookSpendPolicyService';
 import { startRun } from './playbookRunService';
@@ -92,6 +93,47 @@ async function hasLiveRun(definitionId: string): Promise<boolean> {
     ))
     .limit(1);
   return Boolean(live);
+}
+
+/** The work item a comment delivery is about, or null for any other delivery. */
+export function adoCommentedWorkItemId(source: string, data: Record<string, unknown>): number | null {
+  if (source !== 'azure_devops' || data.eventType !== 'workitem.commented') return null;
+  const id = data.workItemId;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** Several comments in a row start one run, and comments Apex posts during a run start none. */
+async function hasLiveRunForWorkItem(definitionId: string, workItemId: number): Promise<boolean> {
+  const [live] = await db
+    .select({ id: playbookRuns.id })
+    .from(playbookRuns)
+    .innerJoin(
+      playbookDefinitionVersions,
+      eq(playbookRuns.definitionVersionId, playbookDefinitionVersions.id),
+    )
+    .where(and(
+      eq(playbookDefinitionVersions.definitionId, definitionId),
+      inArray(playbookRuns.status, [...LIVE]),
+      sql`${playbookRuns.runInput}->>'workItemId' = ${String(workItemId)}`,
+    ))
+    .limit(1);
+  return Boolean(live);
+}
+
+/** The run has started, so the tag that let this comment through is spent. A failure is logged. */
+async function removeTriggerTag(project: string, workItemId: number, eventFilter: unknown): Promise<void> {
+  const tag = eventFilter && typeof eventFilter === 'object'
+    ? (eventFilter as { tag?: unknown }).tag
+    : undefined;
+  if (typeof tag !== 'string' || !tag.trim()) return;
+  try {
+    await new AzureDevOpsService(project).removeTagFromWorkItem(workItemId, tag.trim());
+  } catch (error) {
+    console.warn(
+      `[playbook-trigger] could not remove tag "${tag.trim()}" from work item ${workItemId}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
 }
 
 async function markReceipt(
@@ -251,6 +293,12 @@ export async function dispatchPlaybookTrigger(input: {
       recordPlaybookTriggerEvent('skip', { subscriptionId: subscription.id, receiptId, reason: 'active-run' });
       return { status: 'skipped', runId: null, definitionVersionId: null, duplicate: false };
     }
+    const commentedWorkItemId = adoCommentedWorkItemId(input.source, input.event.data);
+    if (commentedWorkItemId !== null && await hasLiveRunForWorkItem(subscription.definitionId, commentedWorkItemId)) {
+      await markReceipt(receiptId, { status: 'skipped', error: 'A run for this work item is already active.' });
+      recordPlaybookTriggerEvent('skip', { subscriptionId: subscription.id, receiptId, reason: 'active-work-item-run' });
+      return { status: 'skipped', runId: null, definitionVersionId: null, duplicate: false };
+    }
     await playbookSpendPolicyService.assertAdmission(subscription.project);
     const started = await startRun({
       project: subscription.project,
@@ -272,6 +320,9 @@ export async function dispatchPlaybookTrigger(input: {
       receiptId,
       runId: started.runId,
     });
+    if (commentedWorkItemId !== null) {
+      await removeTriggerTag(subscription.project, commentedWorkItemId, subscription.eventFilter);
+    }
     return { status: 'started', runId: started.runId, definitionVersionId: started.definitionVersionId, duplicate: false };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Trigger dispatch failed.';
@@ -307,9 +358,9 @@ export function pendingReceiptIsStale(updatedAt: string, now = Date.now()): bool
   return Number.isFinite(at) && now - at >= STALE_PENDING_RECEIPT_MS;
 }
 
-const ADO_WORK_ITEM_FIELDS = ['workItemId', 'workItemType', 'title', 'state'] as const;
+const ADO_WORK_ITEM_FIELDS = ['workItemId', 'workItemType', 'title', 'state', 'comment', 'commentedBy'] as const;
 
-/** Copies the created work item onto the run when the graph did not map it. */
+/** Copies the work item, and for a comment delivery the comment, onto the run when the graph did not map it. */
 export function withAdoWorkItemRunInput(
   source: string,
   runInput: Record<string, unknown>,

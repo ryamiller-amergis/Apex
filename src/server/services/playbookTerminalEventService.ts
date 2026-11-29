@@ -20,8 +20,8 @@ import { db } from '../db/drizzle';
 import { agentRuns, playbookStepRuns } from '../db/schema';
 import { subscribeAllRunEvents } from './pgNotifyService';
 import { advanceRun } from './playbookAdvanceService';
+import { cloudAgentCompletionOutput } from './playbookSteps/cloudAgentCompletion';
 import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompletion';
-import { parseStepOutput } from './playbookSteps/descriptorValidation';
 import { recordInteractiveTurnFinished } from './playbookSteps/agentTaskChat';
 import { isInteractiveAgentTaskRow } from './playbookSteps/registry';
 import { failStepRun, resumeStepRun } from './playbookSteps/stepRuns';
@@ -117,15 +117,7 @@ export async function handleTerminalAgentRunEvent(
   }
 
   if (event.status === 'completed' && step.stepType === 'cloud-agent') {
-    const run = await db.query.agentRuns.findFirst({
-      where: eq(agentRuns.id, event.runId),
-      columns: { cloudPrUrl: true },
-    });
-    const output = parseStepOutput('cloud-agent', {
-      runId: event.runId,
-      status: 'completed',
-      pullRequestUrl: run?.cloudPrUrl ?? null,
-    });
+    const output = await cloudAgentCompletionOutput(event.runId);
     const moved = await resumeStepRun({ stepRunId: step.id, output });
     if (!moved) return { handled: 'already-moved', stepRunId: step.id };
     await advanceRun(step.runId, step.stepId);

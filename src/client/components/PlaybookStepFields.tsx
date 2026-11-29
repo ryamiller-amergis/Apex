@@ -990,7 +990,7 @@ const CloudAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           {...{ 'data-testid': `playbook-work-item-source-${node.id}` }}
         />
       </Field>
-      <Field label="Extra instructions" htmlFor={`${node.id}-prompt`} hint="Optional. Added to the work item's own description." {...{ 'data-testid': `playbook-field-${node.id}-prompt` }}>
+      <Field label="Extra instructions" htmlFor={`${node.id}-prompt`} hint="Optional. Sent to the cloud agent with the work item. Use Insert data to pass an earlier step's report, such as an investigation." {...{ 'data-testid': `playbook-field-${node.id}-prompt` }}>
         <PlaybookBindingText
           id={`${node.id}-prompt`}
           value={prompt}
@@ -1114,8 +1114,12 @@ const ApexActionFields: React.FC<PlaybookStepFieldsProps> = (props) => {
     setConfig({ ...config, parameters: next });
   };
   const text = (key: string) => (typeof parameters[key] === 'string' ? (parameters[key] as string) : '');
-  const bindingField = (key: string, label: string, options: { multiline?: boolean; placeholder?: string; hint?: string } = {}) => (
-    <Field label={label} htmlFor={`${node.id}-${key}`} required hint={options.hint} {...{ 'data-testid': `playbook-field-${node.id}-${key}` }}>
+  const bindingField = (
+    key: string,
+    label: string,
+    options: { multiline?: boolean; placeholder?: string; hint?: string; optional?: boolean } = {},
+  ) => (
+    <Field label={label} htmlFor={`${node.id}-${key}`} required={!options.optional} hint={options.hint} {...{ 'data-testid': `playbook-field-${node.id}-${key}` }}>
       <PlaybookBindingText
         id={`${node.id}-${key}`}
         value={text(key)}
@@ -1124,7 +1128,7 @@ const ApexActionFields: React.FC<PlaybookStepFieldsProps> = (props) => {
         disabled={disabled}
         bindings={bindings}
         references={referencesFor(text(key))}
-        onChange={(value) => setParameter(key, value ?? '')}
+        onChange={(value) => setParameter(key, options.optional && !value ? undefined : value ?? '')}
         {...{ 'data-testid': `playbook-inspector-param-${key}` }}
       />
     </Field>
@@ -1182,6 +1186,24 @@ const ApexActionFields: React.FC<PlaybookStepFieldsProps> = (props) => {
             />
           </Field>
           {bindingField('text', 'Comment', { multiline: true })}
+          <Field label="Comment format" htmlFor={`${node.id}-format`} hint="Markdown turns headings, bullets, bold, and inline code into Azure DevOps formatting." {...{ 'data-testid': `playbook-field-${node.id}-format` }}>
+            <select
+              id={`${node.id}-format`}
+              className={styles.fieldInput}
+              value={text('format') || 'html'}
+              disabled={disabled}
+              onChange={(event) => setParameter('format', event.target.value === 'markdown' ? 'markdown' : undefined)}
+              {...{ 'data-testid': "playbook-inspector-param-format" }}
+            >
+              <option value="html">As written (HTML)</option>
+              <option value="markdown">Markdown</option>
+            </select>
+          </Field>
+          {bindingField('tag', 'Tag the work item', {
+            optional: true,
+            placeholder: 'For example: apex-${steps.triage.outcome}',
+            hint: 'Optional. Added after the comment is posted. An Azure DevOps comment trigger can wait for this tag.',
+          })}
         </>
       ) : null}
       {operation === 'set-document-status' ? (

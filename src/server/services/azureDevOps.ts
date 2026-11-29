@@ -1104,6 +1104,19 @@ export class AzureDevOpsService {
     });
   }
 
+  /** Remove a tag from System.Tags. No-ops if the tag is absent. Case-insensitive match. */
+  async removeTagFromWorkItem(id: number, tag: string): Promise<void> {
+    return retryWithBackoff(async () => {
+      const witApi = await this.connection.getWorkItemTrackingApi();
+      const workItem = await witApi.getWorkItem(id, ['System.Tags'], undefined, undefined, this.project);
+      const existing: string = workItem.fields?.['System.Tags'] ?? '';
+      const currentTags = existing.split(';').map(t => t.trim()).filter(Boolean);
+      const kept = currentTags.filter(t => t.toLowerCase() !== tag.toLowerCase());
+      if (kept.length === currentTags.length) return;
+      await witApi.updateWorkItem({}, [{ op: 'add', path: '/fields/System.Tags', value: kept.join('; ') }], id, this.project);
+    });
+  }
+
   async healthCheck(): Promise<boolean> {
     try {
       const coreApi = await this.connection.getCoreApi();
