@@ -188,11 +188,9 @@ export function AppSidebar() {
     );
 
     const ids = result.discoveries.map((d) => d.testId).sort();
-    expect(ids).toEqual([
-      'nav-item-backlog',
-      'nav-item-design-module',
-      'nav-diagrams',
-    ]);
+    expect(ids).toEqual(
+      ['nav-item-backlog', 'nav-item-design-module', 'nav-diagrams'].sort()
+    );
     expect(ids).not.toContain('nav-item-diagrams');
     expect(
       result.unsupportedDynamicPatterns.every(
@@ -267,10 +265,9 @@ export function AppSidebar() {
       }
     );
 
-    expect(result.discoveries.map((d) => d.testId).sort()).toEqual([
-      'nav-item-my-work',
-      'nav-diagrams',
-    ]);
+    expect(result.discoveries.map((d) => d.testId).sort()).toEqual(
+      ['nav-item-my-work', 'nav-diagrams'].sort()
+    );
     expect(
       result.existingMatches.some((m) => m.testId === 'nav-item-my-work')
     ).toBe(true);

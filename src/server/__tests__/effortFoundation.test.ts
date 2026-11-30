@@ -51,6 +51,7 @@ const projectEffortColumns = [
   'technical_effort',
   'issue_effort',
   'calendar_assistant_effort',
+  'load_test_generation_effort',
   'design_module_effort',
   'design_module_scoping_effort',
   'default_effort',
