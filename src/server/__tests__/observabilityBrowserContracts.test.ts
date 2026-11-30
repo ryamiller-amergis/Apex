@@ -70,7 +70,7 @@ describe('route registry (S1 / VT-08 / AC-3)', () => {
       '/backlog/prd/:id',
     );
     expect(normalizeApexRouteTemplate('/home')).toBe('/home');
-    expect(normalizeApexRouteTemplate('/load-tests/abc/runs')).toBe('/load-tests/:definitionId/runs');
+    expect(normalizeApexRouteTemplate('/diagrams/abc')).toBe('/diagrams/:id');
   });
 
   it('AC-3 returns unknown_route without retaining the raw path', () => {

@@ -1,6 +1,6 @@
 /**
  * FEAT-004 — Cursor SDK-backed async Walkthrough generation.
- * Mirrors the loadTestAiGenerationService / designModuleScopingService pattern:
+ * Mirrors the designModuleScopingService pattern:
  * start → poll status → cancel. Long SDK runs never hold an HTTP request open.
  *
  * Phase 7: tag-aware ranking injects approved+active catalog candidates into

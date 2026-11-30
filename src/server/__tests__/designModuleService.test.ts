@@ -60,8 +60,8 @@ describe('designModuleService source fingerprinting', () => {
       'export const beta = 2;\n'
     );
     fs.writeFileSync(
-      path.join(root, 'src', 'client', 'components', 'LoadTestView.tsx'),
-      'export const LoadTestView = () => null;\n'
+      path.join(root, 'src', 'client', 'components', 'WalkthroughCard.tsx'),
+      'export const WalkthroughCard = () => null;\n'
     );
     fs.mkdirSync(path.join(root, 'src', 'client', 'components', '__tests__'), {
       recursive: true,
@@ -73,7 +73,7 @@ describe('designModuleService source fingerprinting', () => {
         'client',
         'components',
         '__tests__',
-        'LoadTestView.test.tsx'
+        'WalkthroughCard.test.tsx'
       ),
       'test("x", () => {});\n'
     );
@@ -133,12 +133,12 @@ describe('designModuleService source fingerprinting', () => {
 
   it('resolveGlobFiles expands too-broad ** patterns across nested dirs', () => {
     const matches = resolveGlobFiles(
-      ['src/client/components/**/LoadTest*.tsx'],
+      ['src/client/components/**/Walkthrough*.tsx'],
       root
     );
     expect(matches[0].files).toEqual([
-      'src/client/components/__tests__/LoadTestView.test.tsx',
-      'src/client/components/LoadTestView.tsx',
+      'src/client/components/__tests__/WalkthroughCard.test.tsx',
+      'src/client/components/WalkthroughCard.tsx',
     ]);
   });
 });

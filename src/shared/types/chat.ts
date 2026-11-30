@@ -24,7 +24,6 @@ export type AgentModuleId =
   | 'technical'
   | 'issue'
   | 'calendarAssistant'
-  | 'loadTestGeneration'
   | 'designModule'
   | 'designModuleScoping'
   | 'releaseChangelog'

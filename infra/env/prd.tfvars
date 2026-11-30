@@ -39,8 +39,6 @@ bedrock_model_id = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 poll_interval = "30"
 port          = "8080"
 
-lt_apex_callback_base_url = "https://app-apex-prd.azurewebsites.net"
-
 ai_runs_servicebus_namespace_name = "sbns-apex-ai-prd"
 ai_runs_background_queue_name     = "ai-runs-background"
 ai_runs_container_app_env_name    = "cae-apex-ai-prd"
@@ -86,10 +84,6 @@ ai_runs_interactive_burst_max                       = 12
 ai_runs_interactive_first_token_slo_ms              = 1500
 
 lt_acr_push_principal_ids = ["994a7098-aa68-4c16-825c-fe7ca05584fc"]
-
-# The production Terraform principal cannot manage staging-slot role assignments,
-# and staging load-test dispatch is not currently required.
-lt_enable_staging_slot_rbac = false
 
 enable_repo_read_service = true
 repo_read_service_image  = "acrapexltprd.azurecr.io/apex-repo-read:8793fbb88453aa82dc448c02768f9f4934ff3ddc"

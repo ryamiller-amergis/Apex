@@ -118,7 +118,7 @@ Sync (`extractAppSidebarPrefixedViewOccurrences` in
 2. Default id is `nav-item-${view}` (e.g. `design-module` →
    `nav-item-design-module`).
 3. Rare override only when the shipped id cannot follow the convention:
-   `testId: 'nav-load-tests'` on that same item object.
+   `testId: 'nav-item-custom-view'` on that same item object.
 4. Keep using spread / `navItemTestIdProps` — never legacy `data-testid=`.
 5. Do **not** invent a static Record of test ids for Sync.
 

@@ -93,7 +93,6 @@ const DOMAIN_HINTS: Array<{ match: RegExp; tag: string }> = [
   { match: /\bado\b|azure.?devops|work.?item/, tag: 'ado' },
   { match: /\bfeature.?request/, tag: 'feature-requests' },
   { match: /\bdesign.?module/, tag: 'design-module' },
-  { match: /\bload.?test/, tag: 'load-tests' },
   { match: /\bai.?cost|cost.?analytics/, tag: 'ai-cost' },
   { match: /\bhome\b|agent.?home|ask.?apex/, tag: 'home' },
   { match: /\bplanning\b|roadmap|dev.?stats/, tag: 'planning' },

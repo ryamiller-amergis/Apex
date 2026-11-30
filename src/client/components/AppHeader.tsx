@@ -25,7 +25,7 @@ interface NavItem {
 interface AppHeaderProps {
   // `playbooks` is here so the shell can render the flag-gated /playbooks view. It is deliberately
   // *not* a MenuItemKey — the header highlights no nav item for it, because it has none.
-  currentView: 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'load-tests' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support';
+  currentView: 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support';
   planningTab: string;
   theme: ThemeMode;
   user: {
@@ -59,7 +59,6 @@ interface AppHeaderProps {
   onNavigateFeatureRequests?: () => void;
   onNavigateAiCost?: () => void;
   onNavigateDesignModule?: () => void;
-  onNavigateLoadTests?: () => void;
   onNavigateDiagrams?: () => void;
   onNavigateWorkBoard?: () => void;
   workBoardEnabled?: boolean;
@@ -113,7 +112,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   onNavigateFeatureRequests,
   onNavigateAiCost,
   onNavigateDesignModule,
-  onNavigateLoadTests,
   onNavigateDiagrams,
   onNavigateWorkBoard,
   workBoardEnabled = true,
@@ -173,7 +171,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     { label: 'Apex Backlog', view: 'feature-requests', permission: 'feature-requests:view', onNavigate: onNavigateFeatureRequests ?? (() => {}) },
     { label: 'Design Module', view: 'design-module', permission: 'design-module:view', onNavigate: onNavigateDesignModule ?? (() => {}) },
     { label: 'Diagrams', view: 'diagrams', permission: 'diagram:view', onNavigate: onNavigateDiagrams ?? (() => {}) },
-    { label: 'Load Tests', view: 'load-tests', permission: 'load-test:view', onNavigate: onNavigateLoadTests ?? (() => {}) },
     { label: 'Playbooks', view: 'playbooks', permission: 'playbooks:view', onNavigate: onNavigatePlaybooks ?? (() => {}) },
     { label: 'Skill Library', view: 'skill-library', permission: 'skills:view', onNavigate: onNavigateSkillLibrary ?? (() => {}) },
     { label: 'MCP Servers', view: 'mcp-servers', permission: 'mcp-servers:view', onNavigate: onNavigateMcpServers ?? (() => {}) },

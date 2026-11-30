@@ -257,8 +257,6 @@ export interface UpsertSkillConfigOptions extends ProjectEffortSettings {
   uiLabSkillPath?: string | null;
   calendarAssistantSkillPath?: string | null;
   calendarAssistantModel?: string | null;
-  loadTestGenerationSkillPath?: string | null;
-  loadTestGenerationModel?: string | null;
   designModuleSkillPath?: string | null;
   designModuleModel?: string | null;
   designModuleScopingSkillPath?: string | null;
@@ -356,8 +354,6 @@ export async function upsertSkillConfig(
     uiLabSkillPath: opts.uiLabSkillPath ?? null,
     calendarAssistantSkillPath: opts.calendarAssistantSkillPath ?? null,
     calendarAssistantModel: opts.calendarAssistantModel ?? null,
-    loadTestGenerationSkillPath: opts.loadTestGenerationSkillPath ?? null,
-    loadTestGenerationModel: opts.loadTestGenerationModel ?? null,
     designModuleSkillPath: opts.designModuleSkillPath ?? null,
     designModuleModel: opts.designModuleModel ?? null,
     designModuleScopingSkillPath: opts.designModuleScopingSkillPath ?? null,
@@ -393,7 +389,6 @@ export async function upsertSkillConfig(
     technicalEffort: opts.technicalEffort ?? null,
     issueEffort: opts.issueEffort ?? null,
     calendarAssistantEffort: opts.calendarAssistantEffort ?? null,
-    loadTestGenerationEffort: opts.loadTestGenerationEffort ?? null,
     designModuleEffort: opts.designModuleEffort ?? null,
     designModuleScopingEffort: opts.designModuleScopingEffort ?? null,
     defaultEffort: opts.defaultEffort ?? null,
