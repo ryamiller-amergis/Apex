@@ -85,6 +85,13 @@ export interface PlaybookComparableField {
 interface OutputPropertySchema {
   type?: string | string[];
   enum?: unknown[];
+  /** How a nullable field arrives: `{ anyOf: [{ type: 'string' }, { type: 'null' }] }`. */
+  anyOf?: OutputPropertySchema[];
+}
+
+function schemaTypes(schema: OutputPropertySchema): string[] {
+  const own = Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
+  return [...own, ...(schema.anyOf ?? []).flatMap(schemaTypes)];
 }
 
 /**
@@ -105,7 +112,7 @@ export function comparableOutputFields(
   const fields: PlaybookComparableField[] = [];
   for (const field of offeredOutputFields(item)) {
     const schema = properties[field] ?? {};
-    const types = Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
+    const types = schemaTypes(schema);
     const type = types.find((candidate) => candidate !== 'null');
     const optional = !required.has(field) || types.includes('null');
     if (field === 'outcome') {
