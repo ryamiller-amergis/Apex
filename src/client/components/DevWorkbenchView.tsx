@@ -42,6 +42,8 @@ import FeatureContextModal from './FeatureContextModal';
 import WorkItemContextModal from './WorkItemContextModal';
 import { LeftoverWorkList } from './LeftoverWorkList';
 import { CurrentRunChecksSummary } from './CurrentRunChecksSummary';
+import OpenBranchLocallyModal from './OpenBranchLocallyModal';
+import { isSafeBranchName } from '../utils/localBranchPrompt';
 import {
   isInterviewableWorkItemType,
   toFeatureRequestInterviewPrefill,
@@ -760,6 +762,7 @@ const CloudAgentEnabledRowAction: React.FC<{
   const [cancelledRunId, setCancelledRunId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [localBranchOpen, setLocalBranchOpen] = useState(false);
   const sessionId = startedSessionId ?? activeSession?.id ?? null;
   const { data: polledRun } = useCloudAgentRun(sessionId);
   const { data: sessionDetail } = useDevSession(sessionId);
@@ -988,6 +991,18 @@ const CloudAgentEnabledRowAction: React.FC<{
                 {currentRun.lastError}
               </span>
             ) : null}
+            {isSafeBranchName(currentRun.branchName) ? (
+              <button
+                className={styles['cloud-resume-btn']}
+                type="button"
+                title="Check out the branch the cloud agent created and continue in Cursor"
+                onClick={() => setLocalBranchOpen(true)}
+                {...{ 'data-testid': `my-work-open-branch-locally-${item.id}` }}
+              >
+                <span aria-hidden="true">⎇</span>
+                Open branch locally
+              </button>
+            ) : null}
             {isLive ? (
               <button
                 className={styles['cloud-cancel-btn']}
@@ -1049,6 +1064,17 @@ const CloudAgentEnabledRowAction: React.FC<{
           isLive={isLive}
           onClose={() => setDrawerOpen(false)}
           {...{ 'data-testid': `my-work-cloud-run-drawer-${item.id}` }}
+        />
+      ) : null}
+      {localBranchOpen && isSafeBranchName(currentRun.branchName) ? (
+        <OpenBranchLocallyModal
+          branchName={currentRun.branchName}
+          title={item.title}
+          workItemId={item.id}
+          cloudAgentId={currentRun.cloudAgentId}
+          prUrl={currentRun.prUrl}
+          onClose={() => setLocalBranchOpen(false)}
+          data-testid={`my-work-open-branch-locally-modal-${item.id}`}
         />
       ) : null}
       {launchDialog}

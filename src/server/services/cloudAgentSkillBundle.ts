@@ -37,7 +37,7 @@ function relativeToSkillFolder(filePath: string, folder: string): string {
 export async function loadCloudAgentSkillBundle(input: {
   project: string;
   skillPath: string;
-  skillConfig: Pick<ProjectSkillConfig, 'skillProvider' | 'skillRepo' | 'skillBranch'> | null | undefined;
+  skillConfig: Partial<Pick<ProjectSkillConfig, 'skillProvider' | 'skillRepo' | 'skillBranch'>> | null | undefined;
 }): Promise<CloudAgentSkillBundle | null> {
   const repo = input.skillConfig?.skillRepo?.trim();
   const provider = input.skillConfig?.skillProvider;
