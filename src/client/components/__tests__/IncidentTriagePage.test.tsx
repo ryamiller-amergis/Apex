@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { IncidentTriagePage } from '../IncidentTriagePage';
 import { useFeatureFlag } from '../../hooks/useFeatureFlags';
 import { INCIDENT_TRIAGE_FLAG } from '../../../shared/types/featureFlags';
@@ -274,6 +274,39 @@ describe('IncidentTriagePage', () => {
     expect(callsTo(fetchMock, '/api/incident-triage/incidents/inc-1', 'GET')).toHaveLength(0);
   });
 
+  it('opens the linked incident when the incident param changes without a remount', async () => {
+    const deepLinkId = '3f2c1e1a-4b5d-4c6e-8f70-1a2b3c4d5e6f';
+    installFetch({
+      list: { incidents: [incident(), { ...analyzedIncident, id: deepLinkId }] },
+      sweepResult: { fetched: 0, upserted: 0, newAnalyses: 0 },
+    });
+    const GoToIncident: React.FC = () => {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate(`/incident-triage?incident=${deepLinkId}`)}>
+          go to incident
+        </button>
+      );
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={['/incident-triage']}>
+        <QueryClientProvider client={client}>
+          <GoToIncident />
+          <IncidentTriagePage project="MaxView" can={(key) => ADMIN_PERMISSIONS.has(key)} isSuperAdmin={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByTestId('incident-triage-row-inc-1');
+    expect(screen.queryByTestId('incident-triage-detail')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('go to incident'));
+
+    const drawer = await screen.findByTestId('incident-triage-detail');
+    await within(drawer).findByText(/INC0012346/);
+  });
+
   it('lists incidents with number, state, verdict and severity (VT-25)', async () => {
     installFetch({
       list: { incidents: [incident(), analyzedIncident] },
@@ -481,6 +514,19 @@ describe('IncidentTriagePage', () => {
       expect(within(configDrawer).getByTestId('incident-triage-detail-verdict')).toHaveTextContent('Config');
       expect(within(configDrawer).queryByTestId('incident-triage-detail-suggested-fix')).not.toBeInTheDocument();
       expect(within(configDrawer).queryByText(/Convert each line/)).not.toBeInTheDocument();
+    });
+
+    it('renders a stored result that lacks verification and has an unknown confidence', async () => {
+      const stored = { ...bugResult, confidence: 'certain', verification: undefined } as unknown as IncidentTriageResult;
+      installFetch(stateWithDetail(analysis({ result: stored })));
+      renderPage(MEMBER_PERMISSIONS);
+
+      const drawer = await openDetail();
+      const panel = await within(drawer).findByTestId('incident-triage-detail-analysis');
+
+      expect(within(panel).getByTestId('incident-triage-detail-confidence')).toHaveTextContent('Unknown');
+      expect(within(panel).getByTestId('incident-triage-detail-code-evidence')).toHaveTextContent('None reported');
+      expect(within(panel).getByTestId('incident-triage-detail-telemetry-evidence')).toHaveTextContent('None reported');
     });
 
     it('shows a spinner while the analysis is queued or running', async () => {

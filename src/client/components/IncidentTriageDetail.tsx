@@ -72,7 +72,7 @@ const CompletedAnalysis: React.FC<{ analysis: IncidentTriageAnalysis; result: In
         ) : null}
         {result ? (
           <IncidentTriageBadge
-            label={INCIDENT_CONFIDENCE_LABELS[result.confidence]}
+            label={INCIDENT_CONFIDENCE_LABELS[result.confidence] ?? 'Unknown'}
             data-testid="incident-triage-detail-confidence"
           />
         ) : null}
@@ -83,12 +83,12 @@ const CompletedAnalysis: React.FC<{ analysis: IncidentTriageAnalysis; result: In
           <p className={styles.detailText}>{result.summary}</p>
           <EvidenceList
             title="Code evidence"
-            items={result.verification.codeEvidence}
+            items={result.verification?.codeEvidence ?? []}
             testId="incident-triage-detail-code-evidence"
           />
           <EvidenceList
             title="Telemetry evidence"
-            items={result.verification.telemetryEvidence}
+            items={result.verification?.telemetryEvidence ?? []}
             testId="incident-triage-detail-telemetry-evidence"
           />
           {analysis.verdict === 'bug' && result.suggestedFix ? (

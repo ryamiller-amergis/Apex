@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   INCIDENT_TRIAGE_PERMISSIONS,
@@ -88,6 +88,10 @@ const IncidentTriageContent: React.FC<IncidentTriageContentProps> = ({ project, 
     const linked = searchParams.get('incident');
     return linked && INCIDENT_ID_PATTERN.test(linked) ? linked : null;
   });
+  useEffect(() => {
+    const linked = searchParams.get('incident');
+    if (linked && INCIDENT_ID_PATTERN.test(linked)) setSelectedId(linked);
+  }, [searchParams]);
   const query = useDebouncedValue(search.trim());
   const filters = useMemo<IncidentTriageFilters>(
     () => ({ verdict: verdict || undefined, state: state || undefined, q: query || undefined }),
