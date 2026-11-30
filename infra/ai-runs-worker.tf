@@ -3,11 +3,10 @@
 # Provisions the shared Service Bus namespace for AI run lanes, the
 # ai-runs-background queue, a KEDA-scaled ephemeral Container Apps Job,
 # runner managed identity, queue-scoped RBAC, Azure Files workspace mount,
-# and Key Vault / ACR access. Reuses the load-test ACR (apex-ai-runs repo).
+# and Key Vault / ACR access. Reuses the shared worker ACR (apex-ai-runs repo).
 #
 # Isolation driver: accepted ADR scale-up path for background AI execution
 # (azure-async-infra: Service Bus only when ADR requires a managed broker).
-# Dedicated load-test namespace (sbns-apex-lt-*) remains separate.
 #
 # Identity model:
 #   ai_runs_runner MI — Job executor: queue receive, Key Vault Secrets User,
@@ -180,7 +179,7 @@ resource "azurerm_key_vault_secret" "ai_runs_cursor_api_key" {
 }
 
 # ---------------------------------------------------------------------------
-# RBAC — runner MI (queue receive + Key Vault + AcrPull on load-test ACR)
+# RBAC — runner MI (queue receive + Key Vault + AcrPull on shared worker ACR)
 # ---------------------------------------------------------------------------
 
 resource "azurerm_role_assignment" "ai_runs_runner_sb_receiver" {
@@ -195,7 +194,7 @@ resource "azurerm_role_assignment" "ai_runs_runner_kv_secrets_user" {
   principal_id         = local.ai_runs_runner_principal_id
 }
 
-# Reuse load-test ACR; CI publishes apex-ai-runs alongside apex-lt-k6.
+# Shared worker ACR; CI publishes apex-ai-runs and related images.
 resource "azurerm_role_assignment" "ai_runs_runner_acr_pull" {
   scope                = azurerm_container_registry.lt.id
   role_definition_name = "AcrPull"

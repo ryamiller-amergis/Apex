@@ -429,7 +429,7 @@ describe('AppSidebar — grouped sections', () => {
   const allViews = [
     'calendar', 'planning', 'cloudcost', 'backlog', 'adr',
     'my-work', 'standup', 'ui-lab', 'feature-requests',
-    'ai-cost', 'design-module', 'load-tests', 'diagrams', 'builds',
+    'ai-cost', 'design-module', 'diagrams', 'builds',
   ];
   const superAdminProps = {
     ...baseProps,
@@ -442,7 +442,6 @@ describe('AppSidebar — grouped sections', () => {
     onNavigateFeatureRequests: jest.fn(),
     onNavigateAiCost: jest.fn(),
     onNavigateDesignModule: jest.fn(),
-    onNavigateLoadTests: jest.fn(),
     onNavigateDiagrams: jest.fn(),
     onNavigateAdr: jest.fn(),
   };

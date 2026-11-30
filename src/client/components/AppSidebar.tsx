@@ -49,7 +49,6 @@ interface AppSidebarProps {
   onNavigateDesignModule?: () => void;
   onNavigateWorkBoard?: () => void;
   workBoardEnabled?: boolean;
-  onNavigateLoadTests?: () => void;
   onNavigateDiagrams?: () => void;
   onNavigatePlaybooks?: () => void;
   /** Playbooks stays hidden until the production-adapters flag is on for the project. */
@@ -177,14 +176,6 @@ const IconWorkBoard: React.FC = () => (
   </svg>
 );
 
-const IconLoadTests: React.FC = () => (
-  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M10 3a7 7 0 100 14A7 7 0 0010 3z" />
-    <path d="M10 7v3l2 2" />
-    <path d="M3.5 10h1M15.5 10h1M10 3.5v1M10 15.5v1" />
-  </svg>
-);
-
 const IconPlaybooks: React.FC = () => (
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
     <circle cx="4" cy="10" r="1.6" />
@@ -273,7 +264,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onNavigateDesignModule,
   onNavigateWorkBoard,
   workBoardEnabled = true,
-  onNavigateLoadTests,
   onNavigateDiagrams,
   onNavigatePlaybooks,
   onNavigateBuilds,
@@ -328,7 +318,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       items: [
         { label: 'UI Lab', view: 'ui-lab', icon: <IconUiLab />, permission: 'ui-lab:view', onNavigate: onNavigateUiLab ?? (() => {}) },
         { label: 'QA Lab', view: 'qa-lab', icon: <IconQaLab />, permission: 'planning:qa', onNavigate: onNavigateQaLab ?? (() => {}), testId: 'nav-qa-lab' },
-        { label: 'Load Tests', view: 'load-tests', icon: <IconLoadTests />, permission: 'load-test:view', onNavigate: onNavigateLoadTests ?? (() => {}), testId: 'nav-load-tests' },
         { label: 'Playbooks', view: 'playbooks', icon: <IconPlaybooks />, permission: 'playbooks:view', onNavigate: onNavigatePlaybooks ?? (() => {}) },
         { label: 'MCP Servers', view: 'mcp-servers', icon: <IconMcpServers />, permission: 'mcp-servers:view', onNavigate: onNavigateMcpServers ?? (() => {}) },
         { label: 'Apex Backlog', view: 'feature-requests', icon: <IconFeatureRequests />, permission: 'feature-requests:view', onNavigate: onNavigateFeatureRequests ?? (() => {}) },

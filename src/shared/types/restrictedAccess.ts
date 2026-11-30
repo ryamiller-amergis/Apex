@@ -32,7 +32,6 @@ export const MODULE_VIEW_PERMISSIONS: Record<MenuItemKey, string> = {
   'feature-requests': 'feature-requests:view',
   'ai-cost': 'analytics:ai-cost:view',
   'design-module': 'design-module:view',
-  'load-tests': 'load-test:view',
   diagrams: 'diagram:view',
   'work-board': 'work-board:view',
   playbooks: 'playbooks:view',

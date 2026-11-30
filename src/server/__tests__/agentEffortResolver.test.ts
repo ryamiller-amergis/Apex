@@ -218,7 +218,6 @@ describe('agentEffortResolver', () => {
       issueSkillPath: '.cursor/skills/issue-analysis/SKILL.md',
       designPrototypeSkillPath: '.cursor/skills/design-prototype/SKILL.md',
       testCaseSkillPath: '.cursor/skills/create-test-case/SKILL.md',
-      loadTestGenerationSkillPath: '.cursor/skills/k6-load-test-generation/SKILL.md',
       designModuleScopingSkillPath: '.cursor/skills/design-module-scoping/SKILL.md',
       releaseChangelogSkillPath: '.cursor/skills/release-changelog/SKILL.md',
       designDocValidationSkillPath: '.cursor/skills/design-doc-validation/SKILL.md',
@@ -270,12 +269,6 @@ describe('agentEffortResolver', () => {
         skillConfig
       )
     ).toBe('testCase');
-    expect(
-      deriveAgentModule(
-        { ...kickoff, skillPath: skillConfig.loadTestGenerationSkillPath! },
-        skillConfig
-      )
-    ).toBe('loadTestGeneration');
     expect(
       deriveAgentModule(
         { ...kickoff, skillPath: skillConfig.designModuleScopingSkillPath! },

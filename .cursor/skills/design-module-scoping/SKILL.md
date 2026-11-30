@@ -29,7 +29,7 @@ On refine turns, the user message may also restate the instruction. Prefer the l
 - **Never invent paths.** Every pattern must be verified against files that exist in the connected repo (or are clearly implied by a verified naming convention you found there).
 - **Stay repository-relative.** No absolute paths, no `../` escapes.
 - **Do not invent secrets or credentials.** This skill only proposes path globs.
-- Prefer feature-prefixed patterns (e.g. `src/server/services/loadTest*.ts`) over catch-all directory globs when a clear naming convention exists.
+- Prefer feature-prefixed patterns (e.g. `src/server/services/walkthrough*.ts`) over catch-all directory globs when a clear naming convention exists.
 - Include client, server, shared types, routes, hooks, workers, and migrations when they clearly belong to the module — but omit unrelated siblings.
 - When refining, start from `currentGlobs` and apply the instruction surgically (add / remove / narrow), rather than regenerating from scratch unless the instruction asks for a full rescope.
 

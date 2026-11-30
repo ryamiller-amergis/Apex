@@ -26,8 +26,6 @@ postgresql_azure_services_firewall_rule_name = "allow-azure-services"
 azure_redirect_url = "https://app-scrum-dev.azurewebsites.net/auth/callback"
 github_org         = "ryamiller-amergis"
 
-lt_apex_callback_base_url = "https://app-scrum-dev.azurewebsites.net"
-
 ai_runs_servicebus_namespace_name = "sbns-apex-ai-dev"
 ai_runs_background_queue_name     = "ai-runs-background"
 ai_runs_container_app_env_name    = "cae-apex-ai-dev"

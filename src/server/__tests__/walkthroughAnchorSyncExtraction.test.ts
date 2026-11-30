@@ -167,7 +167,7 @@ const moduleGroups = [{
   items: [
     { label: 'Interview', view: 'backlog', onNavigate: () => {} },
     { label: 'Design Module', view: 'design-module', onNavigate: () => {} },
-    { label: 'Load Tests', view: 'load-tests', testId: 'nav-load-tests', onNavigate: () => {} },
+    { label: 'Diagrams', view: 'diagrams', testId: 'nav-diagrams', onNavigate: () => {} },
   ],
 }];
 export function AppSidebar() {
@@ -191,9 +191,9 @@ export function AppSidebar() {
     expect(ids).toEqual([
       'nav-item-backlog',
       'nav-item-design-module',
-      'nav-load-tests',
+      'nav-diagrams',
     ]);
-    expect(ids).not.toContain('nav-item-load-tests');
+    expect(ids).not.toContain('nav-item-diagrams');
     expect(
       result.unsupportedDynamicPatterns.every(
         (p) => !/nav-item-\$\{/.test(p.snippet)
@@ -233,7 +233,7 @@ export function AppSidebar() {
 const moduleGroups = [{
   items: [
     { label: 'My Work', view: 'my-work', onNavigate: () => {} },
-    { label: 'Load Tests', view: 'load-tests', testId: 'nav-load-tests', onNavigate: () => {} },
+    { label: 'Diagrams', view: 'diagrams', testId: 'nav-diagrams', onNavigate: () => {} },
   ],
 }];
 export function AppSidebar() {
@@ -269,7 +269,7 @@ export function AppSidebar() {
 
     expect(result.discoveries.map((d) => d.testId).sort()).toEqual([
       'nav-item-my-work',
-      'nav-load-tests',
+      'nav-diagrams',
     ]);
     expect(
       result.existingMatches.some((m) => m.testId === 'nav-item-my-work')

@@ -48,7 +48,6 @@ _dev_secrets() {
   export TF_VAR_postgresql_admin_password=$(node -e 'process.stdout.write(new URL(process.argv[1]).password)' "$database_url")
 
   export TF_VAR_ai_runs_runner_callback_token=$(job_secret caj-apex-ai-runs-dev ai-runs-runner-callback-token)
-  export TF_VAR_lt_runner_callback_token=$(job_secret caj-apex-lt-dev lt-runner-callback-token)
 
   export TF_VAR_ai_platform_v2_interactive_callback_token=$(app_secret ca-apex-ai-fast-interactive-dev ai-runs-runner-callback-token)
   export TF_VAR_ai_platform_v2_interactive_repo_read_service_token=$(app_secret ca-apex-ai-fast-interactive-dev repo-read-service-token)

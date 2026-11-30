@@ -2953,11 +2953,6 @@ describe('document assistant MCP wiring', () => {
     ).toBe(true);
     expect(
       isInteractiveWorkspaceBoundSkill(
-        '.cursor/skills/k6-load-test-generation/SKILL.md'
-      )
-    ).toBe(true);
-    expect(
-      isInteractiveWorkspaceBoundSkill(
         '.cursor/skills/design-module-scoping/SKILL.md'
       )
     ).toBe(true);

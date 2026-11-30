@@ -879,7 +879,6 @@ describe('API Routes', () => {
       expect(shouldSkipSessionMiddleware('/api/telemetry-config')).toBe(true);
       expect(shouldSkipSessionMiddleware('/api/messages')).toBe(true);
       expect(shouldSkipSessionMiddleware('/api/internal/ai-runs/abc/events')).toBe(true);
-      expect(shouldSkipSessionMiddleware('/api/internal/load-test-runs/1')).toBe(true);
       expect(shouldSkipSessionMiddleware('/api/internal/foundation-skills/x')).toBe(true);
       expect(shouldSkipSessionMiddleware('/api/public/anything')).toBe(true);
     });

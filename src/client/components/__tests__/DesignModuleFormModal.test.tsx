@@ -102,8 +102,8 @@ beforeEach(() => {
       options?.onSuccess?.({
         matches: [
           {
-            pattern: 'src/server/services/loadTest*.ts',
-            files: ['src/server/services/loadTestService.ts'],
+            pattern: 'src/server/services/walkthrough*.ts',
+            files: ['src/server/services/walkthroughService.ts'],
           },
         ],
       });
@@ -131,17 +131,17 @@ describe('DesignModuleFormModal AI scoping', () => {
       result: {
         globs: [
           {
-            pattern: 'src/server/services/loadTest*.ts',
+            pattern: 'src/server/services/walkthrough*.ts',
             confidence: 'high',
             rationale: 'Primary services',
           },
           {
-            pattern: 'src/client/hooks/useLoadTest*.ts',
+            pattern: 'src/client/hooks/useWalkthrough*.ts',
             confidence: 'medium',
             rationale: 'Client hooks',
           },
         ],
-        notes: 'Scoped load testing',
+        notes: 'Scoped walkthroughs',
       },
     };
 
@@ -150,11 +150,11 @@ describe('DesignModuleFormModal AI scoping', () => {
     expect(
       await screen.findByTestId('design-module-proposal-list')
     ).toBeInTheDocument();
-    expect(screen.getByText('src/server/services/loadTest*.ts')).toBeInTheDocument();
-    expect(screen.getByText('Scoped load testing')).toBeInTheDocument();
+    expect(screen.getByText('src/server/services/walkthrough*.ts')).toBeInTheDocument();
+    expect(screen.getByText('Scoped walkthroughs')).toBeInTheDocument();
 
     await waitFor(() =>
-      expect(screen.getByText('loadTestService.ts')).toBeInTheDocument()
+      expect(screen.getByText('walkthroughService.ts')).toBeInTheDocument()
     );
 
     const toggles = screen.getAllByRole('checkbox');
@@ -163,11 +163,11 @@ describe('DesignModuleFormModal AI scoping', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'Remove src/client/hooks/useLoadTest*.ts',
+        name: 'Remove src/client/hooks/useWalkthrough*.ts',
       })
     );
     expect(
-      screen.queryByText('src/client/hooks/useLoadTest*.ts')
+      screen.queryByText('src/client/hooks/useWalkthrough*.ts')
     ).not.toBeInTheDocument();
   });
 
@@ -175,7 +175,7 @@ describe('DesignModuleFormModal AI scoping', () => {
     const user = userEvent.setup();
     renderModal();
 
-    await user.type(screen.getByLabelText('Name'), 'Load Testing');
+    await user.type(screen.getByLabelText('Name'), 'Guided Walkthroughs');
     await user.type(
       screen.getByTestId('design-module-refine-input'),
       'Exclude test files'
@@ -184,7 +184,7 @@ describe('DesignModuleFormModal AI scoping', () => {
 
     expect(mockStart).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: 'Load Testing',
+        name: 'Guided Walkthroughs',
         instruction: 'Exclude test files',
       })
     );
@@ -197,9 +197,9 @@ describe('DesignModuleFormModal AI scoping', () => {
     const user = userEvent.setup();
     renderModal();
 
-    await user.type(screen.getByLabelText('Name'), 'Load Testing');
+    await user.type(screen.getByLabelText('Name'), 'Guided Walkthroughs');
     expect(screen.getByTestId('design-module-slug-preview')).toHaveTextContent(
-      'Saves as load-testing'
+      'Saves as guided-walkthroughs'
     );
   });
 
@@ -221,17 +221,17 @@ describe('DesignModuleFormModal AI scoping', () => {
     const user = userEvent.setup();
     renderModal();
 
-    await user.type(screen.getByLabelText('Name'), 'Load Testing');
+    await user.type(screen.getByLabelText('Name'), 'Guided Walkthroughs');
     await user.type(
       screen.getByTestId('design-module-search-hints'),
-      'LoadTest* hooks; exclude e2e specs'
+      'Walkthrough* hooks; exclude e2e specs'
     );
     await user.click(screen.getByTestId('design-module-suggest-ai'));
 
     expect(mockStart).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: 'Load Testing',
-        searchHints: 'LoadTest* hooks; exclude e2e specs',
+        name: 'Guided Walkthroughs',
+        searchHints: 'Walkthrough* hooks; exclude e2e specs',
       })
     );
     expect(mockStart.mock.calls[0][0].threadId).toBeUndefined();
@@ -242,22 +242,22 @@ describe('DesignModuleFormModal AI scoping', () => {
     const user = userEvent.setup();
     renderModal();
 
-    await user.type(screen.getByLabelText('Name'), 'Load Testing');
+    await user.type(screen.getByLabelText('Name'), 'Guided Walkthroughs');
     await user.type(
       screen.getByTestId('design-module-search-hints'),
-      'prefer runners/load-test-k6'
+      'prefer walkthroughAnchorRegistry'
     );
     await user.type(
       screen.getByTestId('design-module-refine-input'),
-      'Add the k6 runner'
+      'Include anchor sync'
     );
     await user.click(screen.getByTestId('design-module-refine-send'));
 
     expect(mockStart).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: 'Load Testing',
-        searchHints: 'prefer runners/load-test-k6',
-        instruction: 'Add the k6 runner',
+        name: 'Guided Walkthroughs',
+        searchHints: 'prefer walkthroughAnchorRegistry',
+        instruction: 'Include anchor sync',
       })
     );
   });
