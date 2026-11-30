@@ -48,6 +48,7 @@ Apex gains an Incident Triage module that:
 - [ ] [Teams] A channel owner creates a Workflows flow, "Post to a channel when a webhook request is received", owned by a shared account. Paste its URL into Incident Triage settings. Why: Apex posts to it. When: before Teams live testing.
 - [ ] [Deploy] Confirm the V2 document worker image is rebuilt and deployed, because a new workflow class changes worker code. When: during deploy.
 - [ ] [Flag] In Platform Admin, add a `project = MaxView` rule to `servicenow-incident-triage`, then enable it. Enable the `incident-triage` menu for MaxView. Enable the project in settings and confirm the group sys_ids. When: after deploy.
+- [ ] [Access] Check ServiceNow now, re-analyze and Settings need `incident-triage:run` and `incident-triage:manage`, which only the `admin` role holds, or a platform admin. Platform admins are the hard-coded emails per environment in `src/server/utils/superAdmin.ts`. This PR adds the developer testing this feature to the dev list only. Remove that entry after testing. When: before live testing.
 - [ ] [Security] Confirm that the `AZURE_INSIGHTS_CLIENT_ID` identity has Reader-only roles on MaxView resources. Review the document worker's outbound access, because the AI reads incident text that external reporters wrote. When: before enabling the flag for MaxView (added during implementation).
 - [ ] [Follow-up] Hand off from a `bug` verdict: file an ADO Bug or start the self-healing cloud agent. File after merge.
 
