@@ -253,7 +253,7 @@ resource "azurerm_container_app" "ai_platform_v2_orchestrator" {
 
 # KEDA reads the queue length through the management API, which needs Manage. azurerm 3.x has no
 # scale-rule identity, so this queue-scoped SAS is used for polling only; the worker still
-# receives with its managed identity. Same pattern as ai-runs-worker.tf and load-test.tf.
+# receives with its managed identity. Same pattern as ai-runs-worker.tf.
 resource "azurerm_servicebus_queue_authorization_rule" "ai_platform_v2_documents_keda" {
   count = local.ai_platform_v2_runtime_enabled ? 1 : 0
 

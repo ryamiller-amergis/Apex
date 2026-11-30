@@ -603,7 +603,6 @@ const EFFORT_FIELDS = [
   'technicalEffort',
   'issueEffort',
   'calendarAssistantEffort',
-  'loadTestGenerationEffort',
   'designModuleEffort',
   'designModuleScopingEffort',
   'defaultEffort',
@@ -671,7 +670,7 @@ describe('upsertSkillConfig effort levels', () => {
     expect(parent).not.toHaveProperty('designDocEffort');
   });
 
-  it('FEAT-002 TBI-004 DoD-0 persists all twenty effort fields', async () => {
+  it('FEAT-002 TBI-004 DoD-0 persists all nineteen effort fields', async () => {
     const valuesMock = mockInsertPath();
     const supplied = Object.fromEntries(
       EFFORT_FIELDS.map((field, index) => [
@@ -683,7 +682,7 @@ describe('upsertSkillConfig effort levels', () => {
     await upsertSkillConfig(makeUpsertInput(supplied));
 
     const parent = valuesMock.mock.calls[0][0];
-    expect(parent.defaultEffort).toBe('medium');
+    expect(parent.defaultEffort).toBe('low');
     for (const field of EFFORT_FIELDS) {
       if (field === 'defaultEffort') continue;
       expect(parent).not.toHaveProperty(field);

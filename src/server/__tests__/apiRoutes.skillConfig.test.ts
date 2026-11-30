@@ -175,7 +175,6 @@ const EFFORT_FIELDS = [
   'technicalEffort',
   'issueEffort',
   'calendarAssistantEffort',
-  'loadTestGenerationEffort',
   'designModuleEffort',
   'designModuleScopingEffort',
   'defaultEffort',

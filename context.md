@@ -2,7 +2,7 @@
 
 ## What is Apex?
 
-Apex (formerly AI-Pilot) is an internal product-building and project-management platform that centralizes the software delivery lifecycle into a single AI-enhanced application. It connects Azure DevOps work items, AI-guided design interviews, automated PRD generation, design doc workflows, daily standups, planning analytics, cloud cost tracking, guided walkthroughs, load testing, UI prototyping, AI cost analytics, and design-module scoping into one cohesive experience — replacing fragmented manual processes with streamlined, AI-assisted workflows.
+Apex (formerly AI-Pilot) is an internal product-building and project-management platform that centralizes the software delivery lifecycle into a single AI-enhanced application. It connects Azure DevOps work items, AI-guided design interviews, automated PRD generation, design doc workflows, daily standups, planning analytics, cloud cost tracking, guided walkthroughs, UI prototyping, AI cost analytics, and design-module scoping into one cohesive experience — replacing fragmented manual processes with streamlined, AI-assisted workflows.
 
 **Core value proposition:** Apex eliminates context-switching between disconnected tools by bringing work item management, document generation, review workflows, team ceremonies, and analytics into one platform — with AI agents that automate repetitive tasks, enforce consistency, and surface insights that would otherwise require manual effort.
 
@@ -236,17 +236,7 @@ Project-scoped repository slices that ground AI agents on specific areas of the 
 - **Documentation** — attach or regenerate module docs for agent context
 - **Gated by** — `design-module:view` permission and menu visibility
 
-### 18. Load Testing
-
-k6-based load test definitions and runs scoped per project.
-
-- **Definition builder** — guided form or raw k6 script editor with AI script generation
-- **Thresholds and profiles** — configure VUs, duration, RPS caps, and pass/fail thresholds
-- **Target allowlist** — admins configure permitted targets; prod-pattern hostnames are blocked
-- **Run history** — view run status, threshold results, and script details
-- **Gated by** — `load-test:view` / `load-test:run` / `load-test:manage` permissions
-
-### 19. User Profile
+### 18. User Profile
 
 Per-user settings accessible from the header user menu.
 
@@ -255,7 +245,7 @@ Per-user settings accessible from the header user menu.
 - **Theme** — Light, Dark, or Amergis theme selection
 - **Notification preferences** — per-type notification and toast toggles
 
-### 20. Chat Harness
+### 19. Chat Harness
 
 Shared server and adapter layer that runs every interactive chat area in Apex through one contract instead of per-area SDK code.
 
@@ -380,7 +370,7 @@ Shared server and adapter layer that runs every interactive chat area in Apex th
 - **Azure Application Insights** for telemetry
 
 ### Data Storage
-- **PostgreSQL** — all persistent data: users, roles, permissions, chat threads, interviews, PRDs, design docs, notifications, feature flags, feature requests, standup sessions, walkthroughs, load tests, UI Lab designs, design modules, AI usage events, project settings
+- **PostgreSQL** — all persistent data: users, roles, permissions, chat threads, interviews, PRDs, design docs, notifications, feature flags, feature requests, standup sessions, walkthroughs, UI Lab designs, design modules, AI usage events, project settings
 - **Azure DevOps** — work items, iterations, area paths (accessed via API, not stored locally)
 
 ### AI Integration
@@ -404,9 +394,8 @@ Shared server and adapter layer that runs every interactive chat area in Apex th
 | Apex Backlog | `/feature-requests` | `feature-requests:view` + menu enabled | Shared feature request review and triage; availability is configured per project |
 | AI Cost Analytics | `/ai-cost` | `analytics:ai-cost:view` + menu enabled | AI usage and cost dashboards |
 | Design Module | `/design-module` | `design-module:view` + menu enabled | Repository module catalog and AI scoping |
-| Load Tests | `/load-tests` | `load-test:view` + menu enabled | k6 load test definitions and run history |
 | Profile | `/profile` | Authenticated user | Avatar, bio, theme, and notification preferences |
-| Admin | `/admin/*` | `admin:roles` | Roles, Users, Groups, Project Settings, Notifications, Load Test Targets |
+| Admin | `/admin/*` | `admin:roles` | Roles, Users, Groups, Project Settings, Notifications |
 | Platform Admin | `/platform-admin` | Super admin only | Access & Users, Menu Visibility, Feature Flags, Walkthroughs, Walkthrough Reports |
 
 Navigation is controlled by three layers:
@@ -422,8 +411,6 @@ Navigation is controlled by three layers:
 - **Groups** — manage project groups (Developer, BA, QA, etc.) that gate certain features; member selection is limited to users assigned to the active project
 - **Project Settings** — per-project configuration for AI skills, models, approval mode, designated approvers
 - **Notifications** — admin notification management
-- **Load Test Targets** — configure the allowlisted hostnames/environments load tests may target
-
 ### Platform Admin (`/platform-admin`, super admin only)
 - **Access & Users** — manage project access requests and pending email assignments
 - **Menu Visibility** — toggle which modules are visible per project
@@ -445,7 +432,6 @@ Navigation is controlled by three layers:
 | Design Module Scoping | `/design-module-scoping` | Proposes repository source globs for a design module from a description |
 | UI Lab Generation | `/ui-lab` | Generates interactive HTML UI mockups from prompts |
 | Walkthrough Generation | `/walkthrough-generation` | Repo-grounded walkthrough draft from natural-language intent |
-| Load Test Script Generation | `/k6-load-test-generation` | Generates k6 load test scripts from flow hints |
 | Calendar Work-Item Assistant | (project-configured) | Proposes ADO Description/AC changes from calendar context; user confirms before write |
 | Daily Standup | Daily Standup skill | Facilitates individual standup conversations with ADO context |
 | Standup Facilitation | Facilitator skill | Summarizes team updates and creates cross-cutting follow-ups |

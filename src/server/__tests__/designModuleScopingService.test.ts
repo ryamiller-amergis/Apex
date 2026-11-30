@@ -93,7 +93,7 @@ const FAKE_SKILL_CONFIG = {
 
 const REQUEST = {
   project: PROJECT_ID,
-  name: 'Load Testing',
+  name: 'Guided Walkthroughs',
   description: 'k6 authoring and runs',
 };
 
@@ -131,7 +131,7 @@ describe('parseScopingResult', () => {
       JSON.stringify({
         globs: [
           {
-            pattern: 'src/server/services/loadTest*.ts',
+            pattern: 'src/server/services/walkthrough*.ts',
             confidence: 'high',
             rationale: 'Primary services',
           },
@@ -142,7 +142,7 @@ describe('parseScopingResult', () => {
     expect(result).toEqual({
       globs: [
         {
-          pattern: 'src/server/services/loadTest*.ts',
+          pattern: 'src/server/services/walkthrough*.ts',
           confidence: 'high',
           rationale: 'Primary services',
         },
@@ -217,7 +217,7 @@ describe('startScoping', () => {
         agentModule: 'designModuleScoping',
         repo: 'org/repo',
         skillPath: DEFAULT_DESIGN_MODULE_SCOPING_SKILL_PATH,
-        freeformContext: expect.stringContaining('Load Testing'),
+        freeformContext: expect.stringContaining('Guided Walkthroughs'),
       }),
       expect.objectContaining({ skipAutoKickoff: true })
     );
@@ -252,7 +252,7 @@ describe('startScoping', () => {
       expect.objectContaining({
         skillPath: customSkill,
         model: 'opus-custom',
-        freeformContext: expect.stringContaining('Load Testing'),
+        freeformContext: expect.stringContaining('Guided Walkthroughs'),
       }),
       expect.objectContaining({ skipAutoKickoff: true })
     );
@@ -286,14 +286,14 @@ describe('startScoping', () => {
       PROJECT_ID,
       {
         ...REQUEST,
-        searchHints: 'LoadTest* components; exclude e2e specs',
+        searchHints: 'Walkthrough* components; exclude e2e specs',
       },
       USER_ID
     );
 
     const freeform = mockedCreateThread.mock.calls[0][1].freeformContext as string;
     expect(freeform).toContain('Search hints (what to look for in the connected repo):');
-    expect(freeform).toContain('LoadTest* components; exclude e2e specs');
+    expect(freeform).toContain('Walkthrough* components; exclude e2e specs');
   });
 
   it('omits searchHints section when hints are blank', async () => {
@@ -319,7 +319,7 @@ describe('startScoping', () => {
 
     const result = await startScoping(
       PROJECT_ID,
-      { ...REQUEST, moduleSlug: 'load-testing', threadId: THREAD_ID },
+      { ...REQUEST, moduleSlug: 'guided-walkthroughs', threadId: THREAD_ID },
       USER_ID
     );
 
@@ -345,9 +345,9 @@ describe('startScoping', () => {
       PROJECT_ID,
       {
         ...REQUEST,
-        moduleSlug: 'load-testing',
+        moduleSlug: 'guided-walkthroughs',
         instruction: 'Exclude test files',
-        currentGlobs: ['src/**/LoadTest*.tsx'],
+        currentGlobs: ['src/**/Walkthrough*.tsx'],
       },
       USER_ID
     );

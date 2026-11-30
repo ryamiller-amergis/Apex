@@ -101,7 +101,7 @@ describe('FEAT-003 Secure Ephemeral Background Worker Infrastructure', () => {
       );
     });
 
-    it('DoD-2 grants Key Vault Secrets User and AcrPull on load-test ACR', () => {
+    it('DoD-2 grants Key Vault Secrets User and AcrPull on the shared worker ACR', () => {
       expect(workerTf).toMatch(
         /azurerm_key_vault"\s+"ai_runs"[\s\S]*?enable_rbac_authorization\s*=\s*true/,
       );

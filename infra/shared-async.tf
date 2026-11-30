@@ -68,3 +68,60 @@ resource "azurerm_role_assignment" "playbook_step_output_staging_blob_contributo
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azurerm_linux_web_app_slot.staging[0].identity[0].principal_id
 }
+
+# Shared blob lifecycle rules for async workloads (moved from load-test.tf).
+resource "azurerm_storage_management_policy" "lt_artifacts_lifecycle" {
+  storage_account_id = azurerm_storage_account.shared.id
+
+  rule {
+    name    = "repo-grounding-14day-last-access"
+    enabled = true
+
+    filters {
+      prefix_match = ["repo-grounding/"]
+      blob_types   = ["blockBlob"]
+    }
+
+    actions {
+      base_blob {
+        delete_after_days_since_last_access_time_greater_than = 14
+      }
+    }
+  }
+
+  rule {
+    name    = "cursor-prompts-1day"
+    enabled = true
+
+    filters {
+      prefix_match = ["cursor-prompts/"]
+      blob_types   = ["blockBlob"]
+    }
+
+    actions {
+      base_blob {
+        delete_after_days_since_creation_greater_than = 1
+      }
+    }
+  }
+
+  rule {
+    name    = "ai-run-artifacts-90day"
+    enabled = true
+
+    filters {
+      prefix_match = [
+        "${local.ai_platform_v2_artifact_container}/runs/",
+        "${local.ai_platform_v2_artifact_container}/document-inputs/",
+        "${local.ai_platform_v2_artifact_container}/interactive/",
+      ]
+      blob_types = ["blockBlob"]
+    }
+
+    actions {
+      base_blob {
+        delete_after_days_since_modification_greater_than = 90
+      }
+    }
+  }
+}

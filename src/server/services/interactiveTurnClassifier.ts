@@ -28,7 +28,6 @@ const SKILL_CAPABILITY_RULES = [
       'grill-design',
       'design-module-scoping',
       'walkthrough-',
-      'k6-load-test-generation',
       'feature-request-analysis',
       'issue-analysis',
       'technical-analysis',

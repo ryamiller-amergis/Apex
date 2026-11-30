@@ -54,10 +54,6 @@ const ROUTE_ENTRIES: readonly WalkthroughRouteCatalogEntry[] = Object.freeze([
     route: '/admin/notifications',
     label: 'Project administration — Notifications',
   }),
-  Object.freeze({
-    route: '/admin/load-test-targets',
-    label: 'Project administration — Load test targets',
-  }),
   Object.freeze({ route: '/my-work', label: 'My work' }),
   Object.freeze({ route: '/standup', label: 'Standup' }),
   Object.freeze({ route: '/standup-manage', label: 'Standup — Manage' }),
@@ -67,7 +63,6 @@ const ROUTE_ENTRIES: readonly WalkthroughRouteCatalogEntry[] = Object.freeze([
   Object.freeze({ route: '/qa-lab', label: 'QA Lab' }),
   Object.freeze({ route: '/ai-cost', label: 'AI cost analytics' }),
   Object.freeze({ route: '/design-module', label: 'Design module' }),
-  Object.freeze({ route: '/load-tests', label: 'Load tests' }),
   Object.freeze({ route: '/diagrams', label: 'Diagrams' }),
   Object.freeze({ route: '/work-board', label: 'Work Board' }),
   Object.freeze({ route: '/playbooks', label: 'Playbooks' }),

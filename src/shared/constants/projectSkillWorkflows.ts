@@ -182,14 +182,6 @@ export const PROJECT_SKILL_WORKFLOWS = [
     },
   },
   {
-    key: 'load_test_generation',
-    legacy: {
-      skillPath: 'loadTestGenerationSkillPath',
-      model: 'loadTestGenerationModel',
-      effort: 'loadTestGenerationEffort',
-    },
-  },
-  {
     key: 'design_module',
     legacy: {
       skillPath: 'designModuleSkillPath',
