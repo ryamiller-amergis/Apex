@@ -212,6 +212,8 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
         )
       )
       .returning({ id: playbookRuns.id });
+    // A run that had already ended was cancelled, failed, or sent its expiry notice when it ended,
+    // so a step left over on it tells no one.
     if (endedRuns.length > 0) runsEndedThisPass.add(step.runId);
     if (runsEndedThisPass.has(step.runId)) {
       await notifyPlaybookRunExpired({
