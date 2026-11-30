@@ -6,6 +6,7 @@ import { PlaybookApiError } from '../hooks/usePlaybookDefinitions';
 import styles from './PlaybookTriggersPanel.module.css';
 
 type TriggerKind = 'schedule' | 'apex_event' | 'webhook' | 'azure_devops';
+type AdoEvent = 'workitem.created' | 'workitem.commented';
 
 interface PlaybookTriggerRow {
   id: string;
@@ -17,6 +18,12 @@ interface PlaybookTriggerRow {
   eventType: string | null;
   eventFilter: { eventType?: string; workItemType?: string; tag?: string } | null;
   publicId: string | null;
+  versionPolicy: 'current_published' | 'pinned';
+  pinnedVersionId: string | null;
+  concurrencyPolicy: 'allow' | 'skip_if_active';
+  dedupeKeyTemplate: string;
+  runInputTemplate: Record<string, unknown>;
+  inputMapping: unknown[];
 }
 
 interface CreatedTrigger extends PlaybookTriggerRow {
@@ -52,6 +59,27 @@ const TRIGGER_ICONS: Record<TriggerKind, LucideIcon> = {
   azure_devops: Ticket,
 };
 
+const DEFAULT_FORM = {
+  name: 'Daily',
+  kind: 'schedule' as TriggerKind,
+  eventType: playbookApexEventTypes[0] as string,
+  hour: 2,
+  minute: 0,
+  workItemType: 'Production Issue',
+  adoEvent: 'workitem.created' as AdoEvent,
+  tag: 'apex-needs-info',
+};
+
+function apexEventInputMapping(eventType: string): unknown[] {
+  return eventType === 'design-doc.validation-requested'
+    ? [
+      { to: 'documentId', from: { kind: 'event.data', field: 'documentId' } },
+      { to: 'validationThreadId', from: { kind: 'event.data', field: 'validationThreadId' } },
+      { to: 'ownerUserId', from: { kind: 'event.data', field: 'ownerUserId' } },
+    ]
+    : [];
+}
+
 function triggerSummary(trigger: PlaybookTriggerRow): string {
   if (trigger.kind === 'schedule') {
     return `Daily at ${String(trigger.scheduleHour).padStart(2, '0')}:${String(trigger.scheduleMinute).padStart(2, '0')} UTC`;
@@ -77,15 +105,17 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
   'data-testid': testId = 'playbook-triggers',
 }) => {
   const queryClient = useQueryClient();
-  const [name, setName] = useState('Daily');
-  const [kind, setKind] = useState<TriggerKind>('schedule');
-  const [eventType, setEventType] = useState<string>(playbookApexEventTypes[0]);
-  const [hour, setHour] = useState(2);
-  const [minute, setMinute] = useState(0);
-  const [workItemType, setWorkItemType] = useState('Production Bug');
-  const [adoEvent, setAdoEvent] = useState<'workitem.created' | 'workitem.commented'>('workitem.created');
-  const [tag, setTag] = useState('apex-needs-info');
+  const [name, setName] = useState(DEFAULT_FORM.name);
+  const [kind, setKind] = useState<TriggerKind>(DEFAULT_FORM.kind);
+  const [eventType, setEventType] = useState<string>(DEFAULT_FORM.eventType);
+  const [hour, setHour] = useState(DEFAULT_FORM.hour);
+  const [minute, setMinute] = useState(DEFAULT_FORM.minute);
+  const [workItemType, setWorkItemType] = useState(DEFAULT_FORM.workItemType);
+  const [adoEvent, setAdoEvent] = useState<AdoEvent>(DEFAULT_FORM.adoEvent);
+  const [tag, setTag] = useState(DEFAULT_FORM.tag);
   const [createdSecret, setCreatedSecret] = useState<CreatedTrigger | null>(null);
+  const [editing, setEditing] = useState<PlaybookTriggerRow | null>(null);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const triggers = useQuery<{ triggers: PlaybookTriggerRow[] }>({
     queryKey: ['playbook-triggers', project, definitionId],
     queryFn: () => apiRequest(
@@ -95,24 +125,57 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['playbook-triggers', project, definitionId] });
   };
+  const triggerUrl = (triggerId: string) =>
+    `/api/playbooks/triggers/${encodeURIComponent(triggerId)}?project=${encodeURIComponent(project)}`;
+
+  const resetForm = () => {
+    setEditing(null);
+    setName(DEFAULT_FORM.name);
+    setKind(DEFAULT_FORM.kind);
+    setEventType(DEFAULT_FORM.eventType);
+    setHour(DEFAULT_FORM.hour);
+    setMinute(DEFAULT_FORM.minute);
+    setWorkItemType(DEFAULT_FORM.workItemType);
+    setAdoEvent(DEFAULT_FORM.adoEvent);
+    setTag(DEFAULT_FORM.tag);
+  };
+
+  const startEditing = (trigger: PlaybookTriggerRow) => {
+    setCreatedSecret(null);
+    setConfirmingDeleteId(null);
+    setEditing(trigger);
+    setName(trigger.name);
+    setKind(trigger.kind);
+    setEventType(trigger.eventType ?? DEFAULT_FORM.eventType);
+    setHour(trigger.scheduleHour ?? DEFAULT_FORM.hour);
+    setMinute(trigger.scheduleMinute ?? DEFAULT_FORM.minute);
+    setWorkItemType(trigger.eventFilter?.workItemType ?? DEFAULT_FORM.workItemType);
+    setAdoEvent(trigger.eventFilter?.eventType === 'workitem.commented' ? 'workitem.commented' : 'workitem.created');
+    setTag(trigger.eventFilter?.tag ?? DEFAULT_FORM.tag);
+  };
+
+  const formFields = () => ({
+    project,
+    name,
+    kind,
+    scheduleHour: kind === 'schedule' ? hour : null,
+    scheduleMinute: kind === 'schedule' ? minute : null,
+    eventType: kind === 'apex_event' ? eventType : null,
+    eventFilter: kind !== 'azure_devops'
+      ? null
+      : adoEvent === 'workitem.commented'
+        ? { eventType: adoEvent, workItemType: workItemType.trim(), tag: tag.trim() }
+        : { eventType: adoEvent, workItemType: workItemType.trim() },
+  });
+
   const create = useMutation({
     mutationFn: () => apiRequest<CreatedTrigger>(`/api/playbooks/triggers?project=${encodeURIComponent(project)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        project,
+        ...formFields(),
         definitionId,
-        name,
-        kind,
         enabled: true,
-        scheduleHour: kind === 'schedule' ? hour : null,
-        scheduleMinute: kind === 'schedule' ? minute : null,
-        eventType: kind === 'apex_event' ? eventType : null,
-        eventFilter: kind !== 'azure_devops'
-          ? null
-          : adoEvent === 'workitem.commented'
-            ? { eventType: adoEvent, workItemType: workItemType.trim(), tag: tag.trim() }
-            : { eventType: adoEvent, workItemType: workItemType.trim() },
         versionPolicy: 'current_published',
         concurrencyPolicy: kind === 'schedule' ? 'skip_if_active' : 'allow',
         dedupeKeyTemplate: kind === 'schedule'
@@ -121,17 +184,41 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
             ? '{event.type}:{event.entityId}'
             : '{event.entityId}',
         runInputTemplate: {},
-        inputMapping: kind === 'apex_event' && eventType === 'design-doc.validation-requested'
-          ? [
-            { to: 'documentId', from: { kind: 'event.data', field: 'documentId' } },
-            { to: 'validationThreadId', from: { kind: 'event.data', field: 'validationThreadId' } },
-            { to: 'ownerUserId', from: { kind: 'event.data', field: 'ownerUserId' } },
-          ]
-          : [],
+        inputMapping: kind === 'apex_event' ? apexEventInputMapping(eventType) : [],
       }),
     }),
     onSuccess: (created) => {
       if (created.webhookSecret && created.publicId) setCreatedSecret(created);
+      refresh();
+    },
+  });
+  const update = useMutation({
+    mutationFn: (original: PlaybookTriggerRow) => apiRequest<PlaybookTriggerRow>(triggerUrl(original.id), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...formFields(),
+        enabled: original.enabled,
+        versionPolicy: original.versionPolicy,
+        pinnedVersionId: original.pinnedVersionId,
+        concurrencyPolicy: original.concurrencyPolicy,
+        dedupeKeyTemplate: original.dedupeKeyTemplate,
+        runInputTemplate: original.runInputTemplate,
+        inputMapping: kind === 'apex_event' && eventType !== original.eventType
+          ? apexEventInputMapping(eventType)
+          : original.inputMapping,
+      }),
+    }),
+    onSuccess: () => {
+      resetForm();
+      refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (triggerId: string) => apiRequest<void>(triggerUrl(triggerId), { method: 'DELETE' }),
+    onSuccess: (_result, triggerId) => {
+      setConfirmingDeleteId(null);
+      if (editing?.id === triggerId) resetForm();
       refresh();
     },
   });
@@ -144,6 +231,8 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
   });
 
   const rows = triggers.data?.triggers ?? [];
+  const saving = create.isPending || update.isPending;
+  const saveError = editing ? update.error : create.error;
   return (
     <section aria-labelledby="playbook-triggers-heading" {...{ 'data-testid': testId }} className={styles.panel}>
       {showHeading ? <h2 id="playbook-triggers-heading">Triggers</h2> : null}
@@ -159,46 +248,111 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
       <ul className={styles.list}>
         {rows.map((trigger) => {
           const Icon = TRIGGER_ICONS[trigger.kind];
+          const confirmingDelete = confirmingDeleteId === trigger.id;
           return (
-            <li key={trigger.id} className={styles.row}>
+            <li key={trigger.id} className={styles.row} {...{ 'data-testid': `playbook-trigger-row-${trigger.id}` }}>
               <span className={styles.rowIcon} aria-hidden><Icon size={15} /></span>
               <span className={styles.rowText}>
                 <span className={styles.rowName}>{trigger.name}</span>
-                <span className={styles.rowDetail}>{triggerSummary(trigger)}</span>
+                <span className={styles.rowDetail}>
+                  {confirmingDelete
+                    ? trigger.publicId
+                      ? 'Delete this trigger? Calls to its URL will be refused, so remove the service hook or webhook too.'
+                      : 'Delete this trigger?'
+                    : triggerSummary(trigger)}
+                </span>
               </span>
-              <span className={`${styles.pill} ${trigger.enabled ? styles.pillOn : ''}`}>
-                {trigger.enabled ? 'On' : 'Paused'}
-              </span>
-              {canManage ? (
-                <button
-                  type="button"
-                  className={styles.rowAction}
-                  onClick={() => setEnabled.mutate({ triggerId: trigger.id, enabled: !trigger.enabled })}
-                  {...{ 'data-testid': trigger.enabled ? `playbook-trigger-pause-${trigger.id}` : `playbook-trigger-resume-${trigger.id}` }}
-                >
-                  {trigger.enabled ? 'Pause' : 'Resume'}
-                </button>
+              {confirmingDelete ? null : (
+                <span className={`${styles.pill} ${trigger.enabled ? styles.pillOn : ''}`}>
+                  {trigger.enabled ? 'On' : 'Paused'}
+                </span>
+              )}
+              {canManage && confirmingDelete ? (
+                <>
+                  <button
+                    type="button"
+                    className={`${styles.rowAction} ${styles.rowActionDanger}`}
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(trigger.id)}
+                    {...{ 'data-testid': `playbook-trigger-delete-confirm-${trigger.id}` }}
+                  >
+                    {remove.isPending ? 'Deleting…' : 'Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.rowAction}
+                    disabled={remove.isPending}
+                    onClick={() => setConfirmingDeleteId(null)}
+                    {...{ 'data-testid': `playbook-trigger-delete-cancel-${trigger.id}` }}
+                  >
+                    Keep
+                  </button>
+                </>
+              ) : null}
+              {canManage && !confirmingDelete ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.rowAction}
+                    onClick={() => setEnabled.mutate({ triggerId: trigger.id, enabled: !trigger.enabled })}
+                    {...{ 'data-testid': trigger.enabled ? `playbook-trigger-pause-${trigger.id}` : `playbook-trigger-resume-${trigger.id}` }}
+                  >
+                    {trigger.enabled ? 'Pause' : 'Resume'}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.rowAction}
+                    onClick={() => startEditing(trigger)}
+                    {...{ 'data-testid': `playbook-trigger-edit-${trigger.id}` }}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.rowAction} ${styles.rowActionDanger}`}
+                    onClick={() => {
+                      remove.reset();
+                      setConfirmingDeleteId(trigger.id);
+                    }}
+                    {...{ 'data-testid': `playbook-trigger-delete-${trigger.id}` }}
+                  >
+                    Delete
+                  </button>
+                </>
               ) : null}
             </li>
           );
         })}
       </ul>
+      {remove.isError ? <p role="alert">{remove.error.message}</p> : null}
       {canManage ? (
         <form
           className={styles.form}
-          {...{ 'data-testid': "playbook-trigger-form" }}
+          {...{ 'data-testid': "playbook-trigger-form", 'data-mode': editing ? 'edit' : 'create' }}
           onSubmit={(event) => {
             event.preventDefault();
-            create.mutate();
+            if (editing) update.mutate(editing);
+            else create.mutate();
           }}
         >
+          {editing ? (
+            <p className={styles.formTitle}>
+              Editing {editing.name}. Its URL and password stay the same.
+            </p>
+          ) : null}
           <label>
             Name
             <input value={name} onChange={(event) => setName(event.target.value)} {...{ 'data-testid': "playbook-trigger-name" }} />
           </label>
           <label>
             Type
-            <select value={kind} onChange={(event) => setKind(event.target.value as TriggerKind)} {...{ 'data-testid': "playbook-trigger-kind" }}>
+            <select
+              value={kind}
+              onChange={(event) => setKind(event.target.value as TriggerKind)}
+              disabled={Boolean(editing)}
+              title={editing ? 'A trigger cannot change type. Delete it and add a new one.' : undefined}
+              {...{ 'data-testid': "playbook-trigger-kind" }}
+            >
               <option value="schedule">UTC schedule</option>
               <option value="apex_event">Apex event</option>
               <option value="webhook">Webhook</option>
@@ -256,6 +410,11 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
               Starting a run removes the tag.
             </p>
           ) : null}
+          {kind === 'azure_devops' && editing && editing.eventFilter?.eventType !== adoEvent ? (
+            <p className={styles.note}>
+              Change the Azure DevOps service hook&apos;s event to match, or its deliveries will be skipped.
+            </p>
+          ) : null}
           {kind === 'schedule' ? (
             <>
               <label>
@@ -268,10 +427,24 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
               </label>
             </>
           ) : null}
-          <button type="submit" className={styles.save} disabled={create.isPending} {...{ 'data-testid': "playbook-trigger-save" }}>
-            {create.isPending ? 'Saving…' : 'Save trigger'}
+          <button type="submit" className={styles.save} disabled={saving} {...{ 'data-testid': "playbook-trigger-save" }}>
+            {saving ? 'Saving…' : editing ? 'Save changes' : 'Save trigger'}
           </button>
-          {create.isError ? <p role="alert">{create.error.message}</p> : null}
+          {editing ? (
+            <button
+              type="button"
+              className={styles.rowAction}
+              disabled={saving}
+              onClick={() => {
+                update.reset();
+                resetForm();
+              }}
+              {...{ 'data-testid': "playbook-trigger-edit-cancel" }}
+            >
+              Cancel
+            </button>
+          ) : null}
+          {saveError ? <p role="alert">{saveError.message}</p> : null}
           {createdSecret?.webhookSecret && createdSecret.publicId ? (
             <p className={styles.secret}>
               {createdSecret.kind === 'azure_devops' && createdSecret.eventFilter?.eventType === 'workitem.commented'

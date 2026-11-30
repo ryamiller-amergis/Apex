@@ -171,6 +171,17 @@ export async function updatePlaybookTrigger(input: {
   body: unknown;
 }) {
   const draft = parseSubscription(input.body);
+  const [existing] = await db.select({ kind: playbookTriggerSubscriptions.kind })
+    .from(playbookTriggerSubscriptions)
+    .where(and(
+      eq(playbookTriggerSubscriptions.id, input.triggerId),
+      eq(playbookTriggerSubscriptions.project, input.project),
+    ));
+  if (!existing) throw new PlaybookTriggerValidationError('Trigger not found.');
+  // Only webhook and Azure DevOps triggers get a URL and password, and only when created.
+  if (existing.kind !== draft.kind) {
+    throw new PlaybookTriggerValidationError('A trigger cannot change type. Delete it and add a new one.');
+  }
   const [row] = await db.update(playbookTriggerSubscriptions).set({
     name: draft.name,
     enabled: draft.enabled,

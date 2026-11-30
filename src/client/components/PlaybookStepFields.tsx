@@ -852,7 +852,7 @@ const BranchFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   );
 };
 
-const WORK_ITEM_TYPES = ['Bug', 'Production Bug', 'Product Backlog Item', 'Technical Backlog Item', 'Task', 'Feature', 'Epic'];
+const WORK_ITEM_TYPES = ['Bug', 'Production Issue', 'Product Backlog Item', 'Technical Backlog Item', 'Task', 'Feature', 'Epic'];
 
 /** Where a step gets its work item: automatic, an earlier step, the trigger, or a fixed id. */
 const WorkItemSourceField: React.FC<PlaybookStepFieldsProps & {
