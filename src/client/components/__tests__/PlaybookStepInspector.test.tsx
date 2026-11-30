@@ -89,6 +89,37 @@ it('names each value a step reads and whether it is available', () => {
   expect(reads).not.toHaveTextContent('${steps');
 });
 
+it('labels a notification\'s title apart from the step title', () => {
+  render(
+    <PlaybookStepInspector
+      project="Apex"
+      node={{ id: 'notify-1', stepType: 'notify', config: {} }}
+      paletteItem={{
+        ...palette[0],
+        inputJsonSchema: {
+          type: 'object',
+          properties: { title: { type: 'string' }, body: { type: 'string' } },
+          required: ['title'],
+        },
+      }}
+      otherNodeIds={[]}
+      priorNodeIds={[]}
+      nextNodeIds={[]}
+      allNodes={[{ id: 'notify-1', stepType: 'notify' }]}
+      paletteItems={palette}
+      canAuthor
+      onChange={jest.fn()}
+      onTitleChange={jest.fn()}
+      onDelete={jest.fn()}
+      onClose={jest.fn()}
+    />,
+  );
+
+  expect(screen.getByText('Notification title')).toBeInTheDocument();
+  expect(screen.getByText('Message')).toBeInTheDocument();
+  expect(screen.getAllByText(/^Title$/)).toHaveLength(1);
+});
+
 it('lists every problem the server found on the step', () => {
   renderBranch([
     'Branch step "branch-1" cannot use "approval-1.decision": no step on this Playbook has that id.',

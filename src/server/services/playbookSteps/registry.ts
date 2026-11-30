@@ -159,7 +159,7 @@ const CONNECTOR_OUTPUT_SCHEMA = z.object({
 });
 
 const NOTIFY_INPUT_SCHEMA = z.object({
-  title: z.string().min(1),
+  title: z.string({ error: 'Give the notification a title.' }).min(1, 'Give the notification a title.'),
   body: z.string().optional(),
   link: z.string().optional(),
   recipientUserId: z.string().optional(),
