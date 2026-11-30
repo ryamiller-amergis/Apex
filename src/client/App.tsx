@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
@@ -213,7 +213,7 @@ function App() {
   }, []);
   const { data: activeThread = null, isFetching: isFetchingActiveThread } = useChatThread(activeThreadId);
 
-  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'load-tests' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'incident-triage' | 'not-found';
+  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'load-tests' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'incident-triage' | 'not-found';
   const currentView: CurrentView =
     location.pathname === '/'
       ? 'project-selector'
@@ -255,6 +255,8 @@ function App() {
                     ? 'ai-cost'
                     : location.pathname === '/design-module'
                     ? 'design-module'
+                    : location.pathname === '/skill-library'
+                    ? 'skill-library'
                     : location.pathname === '/playbooks' || location.pathname.startsWith('/playbooks/')
                     ? 'playbooks'
                     : location.pathname.startsWith('/work-board')
@@ -443,6 +445,10 @@ function App() {
     menuConfigReady &&
     effectiveEnabledViews.includes('playbooks') &&
     can('playbooks:view');
+  const canAccessSkillLibrary =
+    menuConfigReady &&
+    effectiveEnabledViews.includes('playbooks') &&
+    (can('skills:view') || can('skills:manage'));
   const canAccessMcpServers =
     mcpServersEnabled &&
     menuConfigReady &&
@@ -768,12 +774,13 @@ function App() {
         syncHomeThreadUrl(result.threadId);
       }
       if (options?.initialMessage) {
-        const res = await fetch(`/api/chat/threads/${result.threadId}/messages`, {
+        const res = await fetch(`/api/harness/threads/${result.threadId}/commands`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({
-            turnId: createChatTurnId(),
+            commandId: createChatTurnId(),
+            kind: 'send',
             text: options.initialMessage,
             model: options.model ?? DEFAULT_MODEL_ID,
             ...(options.attachments?.length ? { attachments: options.attachments } : {}),
@@ -785,6 +792,19 @@ function App() {
             threadId: result.threadId,
             message: friendlyChatErrorMessage(typeof body?.error === 'string' ? body.error : null),
           });
+        } else {
+          const receipt = (await res.json().catch(() => null)) as {
+            status?: unknown;
+            reason?: unknown;
+          } | null;
+          if (receipt?.status === 'rejected') {
+            setFirstMessageError({
+              threadId: result.threadId,
+              message: friendlyChatErrorMessage(
+                typeof receipt.reason === 'string' ? receipt.reason : null,
+              ),
+            });
+          }
         }
       }
     } catch {
@@ -1022,7 +1042,7 @@ function App() {
     );
   }
 
-  if (currentView === 'playbooks' && (homeFlagsLoading || !menuConfigReady)) {
+  if ((currentView === 'playbooks' || currentView === 'skill-library') && (homeFlagsLoading || !menuConfigReady)) {
     return <ViewSkeleton />;
   }
 
@@ -1042,7 +1062,7 @@ function App() {
     return <ViewSkeleton />;
   }
 
-  if (currentView === 'not-found' || (currentView === 'playbooks' && !canAccessPlaybooks) || (currentView === 'mcp-servers' && !canAccessMcpServers) || (currentView === 'brainstorm' && !canAccessBrainstorm) || (currentView === 'prod-support' && !canAccessReportIssue) || (currentView === 'incident-triage' && !canAccessIncidentTriage)) {
+  if (currentView === 'not-found' || (currentView === 'playbooks' && !canAccessPlaybooks) || (currentView === 'skill-library' && !canAccessSkillLibrary) || (currentView === 'mcp-servers' && !canAccessMcpServers) || (currentView === 'brainstorm' && !canAccessBrainstorm) || (currentView === 'prod-support' && !canAccessReportIssue) || (currentView === 'incident-triage' && !canAccessIncidentTriage)) {
     return (
       <ErrorBoundary FallbackComponent={ViewErrorFallback}>
         <div role="status" aria-live="polite" {...{ 'data-testid': 'route-not-found' }}>
@@ -1088,6 +1108,7 @@ function App() {
             onNavigateLoadTests={() => navigateAwayFromHome('/load-tests')}
             onNavigateDiagrams={() => navigateAwayFromHome('/diagrams')}
             onNavigatePlaybooks={() => navigateAwayFromHome('/playbooks')}
+            onNavigateSkillLibrary={() => navigateAwayFromHome('/skill-library')}
             onNavigateBuilds={() => navigateAwayFromHome('/builds')}
             buildsEnabled={buildsEnabled}
             onNavigateBrainstorm={() => navigateAwayFromHome('/brainstorm')}
@@ -1154,6 +1175,7 @@ function App() {
             onNavigateWorkBoard={() => navigateAwayFromHome('/work-board')}
             workBoardEnabled={workBoardEnabled}
             onNavigatePlaybooks={() => navigateAwayFromHome('/playbooks')}
+            onNavigateSkillLibrary={() => navigateAwayFromHome('/skill-library')}
             onNavigateBuilds={() => navigateAwayFromHome('/builds')}
             buildsEnabled={buildsEnabled}
             onNavigateBrainstorm={() => navigateAwayFromHome('/brainstorm')}
@@ -1614,7 +1636,8 @@ function App() {
                     );
                   }
                   if (segments[0] === 'playbooks' && segments[1] === 'skills' && !segments[2]) {
-                    return <ProjectSkillLibraryPage project={selectedProject} />;
+                    // The library moved to its own sidebar module; keep old bookmarks working.
+                    return <Navigate to={`/skill-library${location.search}`} replace />;
                   }
                   if (segments[0] === 'playbooks' && segments[1] && segments[2] === 'edit') {
                     return (
@@ -1640,6 +1663,12 @@ function App() {
                   }
                   return <PlaybooksManagePage project={selectedProject} />;
                 })()}
+              </Suspense>
+            </ErrorBoundary>
+          ) : currentView === 'skill-library' ? (
+            <ErrorBoundary FallbackComponent={ViewErrorFallback}>
+              <Suspense fallback={<ViewSkeleton />}>
+                <ProjectSkillLibraryPage project={selectedProject} />
               </Suspense>
             </ErrorBoundary>
           ) : currentView === 'builds' ? (
