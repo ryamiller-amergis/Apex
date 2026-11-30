@@ -386,7 +386,7 @@ flowchart TD
   - **Blocked by:** T11
   - **Can parallel with:** None
 - [x] T13 - Product knowledge and changelog
-  - **Delivers:** `context.md`, `AGENTS.md`, `public/CHANGELOG.json`, `.cursor/rules/rbac-governance.mdc` catalog rows, changelog version sync migration `20261120193917_e77e_sync-changelog-version-1-44-0.sql` (1.44.0)
+  - **Delivers:** `context.md`, `AGENTS.md`, `public/CHANGELOG.json`, `.cursor/rules/rbac-governance.mdc` catalog rows, changelog version sync migration `20261130150000_e77e_sync-changelog-version-1-45-0.sql` (1.45.0)
   - **Test seam:** `npm run lint` on touched files
   - **Blocked by:** T10, T12
   - **Can parallel with:** None

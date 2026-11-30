@@ -38,13 +38,9 @@ describe('document project deep links', () => {
     expect(parseDocumentDeepLink('/feature-requests')).toBeNull();
   });
 
-  it('reads diagram, load-test, UI Lab, and dev-session links', () => {
+  it('reads diagram, UI Lab, and dev-session links', () => {
     expect(parseDocumentDeepLink('/diagrams/diagram-1')?.guardedView).toBe('diagrams');
     expect(parseDocumentDeepLink('/diagrams/new')).toBeNull();
-    expect(parseDocumentDeepLink('/load-tests/def-1')?.kind).toBe('load-test');
-    expect(parseDocumentDeepLink('/load-tests/def-1/runs')?.kind).toBe('load-test');
-    expect(parseDocumentDeepLink('/load-tests/runs/run-1')?.kind).toBe('load-test-run');
-    expect(parseDocumentDeepLink('/load-tests/new')).toBeNull();
     expect(parseDocumentDeepLink('/ui-lab/design-1')?.kind).toBe('ui-lab');
     expect(parseDocumentDeepLink('/my-work/session/session-1')?.kind).toBe('dev-session');
   });

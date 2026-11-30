@@ -26,6 +26,9 @@ const WORKFLOWS_ADDED_AFTER_EXPAND = new Set<string>([
   'incident_triage',
 ]);
 
+/** Present in the 20261027180000 backfill SQL but removed from the live workflow registry. */
+const WORKFLOWS_REMOVED_FROM_REGISTRY = new Set<string>(['load_test_generation']);
+
 const snake = (field: string) => field.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 const legacyColumns = getTableColumns(projectSkillSettings);
 
@@ -70,7 +73,9 @@ describe('project_skill_workflow_settings migration', () => {
     const backfilledWorkflows = PROJECT_SKILL_WORKFLOWS.filter(
       (workflow) => !WORKFLOWS_ADDED_AFTER_EXPAND.has(workflow.key),
     );
-    expect([...tuples.keys()]).toEqual(backfilledWorkflows.map((workflow) => workflow.key));
+    expect([...tuples.keys()].filter((key) => !WORKFLOWS_REMOVED_FROM_REGISTRY.has(key))).toEqual(
+      backfilledWorkflows.map((workflow) => workflow.key),
+    );
 
     for (const workflow of backfilledWorkflows) {
       const legacy = workflow.legacy as Partial<Record<string, string>>;

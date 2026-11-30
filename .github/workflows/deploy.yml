@@ -283,12 +283,6 @@ jobs:
               APPLICATIONINSIGHTS_CONNECTION_STRING="${{ secrets.APPLICATIONINSIGHTS_CONNECTION_STRING }}" \
               GROUNDING_BLOB_ACCOUNT_NAME="${{ vars.GROUNDING_BLOB_ACCOUNT_NAME }}" \
               GROUNDING_BLOB_CONTAINER_NAME="${{ vars.GROUNDING_BLOB_CONTAINER_NAME }}" \
-              LT_SERVICEBUS_NAMESPACE="${{ vars.LT_SERVICEBUS_NAMESPACE }}" \
-              LT_SERVICEBUS_QUEUE_NAME="${{ vars.LT_SERVICEBUS_QUEUE_NAME }}" \
-              LT_BLOB_ACCOUNT_NAME="${{ vars.LT_BLOB_ACCOUNT_NAME }}" \
-              LT_BLOB_CONTAINER_NAME="${{ vars.LT_BLOB_CONTAINER_NAME }}" \
-              LT_APEX_CALLBACK_BASE_URL="https://${{ env.APP_SERVICE_NAME }}-${{ env.SLOT_NAME }}.azurewebsites.net" \
-              LT_RUNNER_CALLBACK_TOKEN="${{ secrets.LT_RUNNER_CALLBACK_TOKEN }}" \
               AI_RUNS_SERVICEBUS_NAMESPACE="${{ vars.AI_RUNS_SERVICEBUS_NAMESPACE }}" \
               AI_RUNS_BACKGROUND_QUEUE_NAME="${{ vars.AI_RUNS_BACKGROUND_QUEUE_NAME }}" \
               AI_RUNS_BACKGROUND_INFLIGHT_LIMIT="${{ vars.AI_RUNS_BACKGROUND_INFLIGHT_LIMIT }}" \
@@ -314,8 +308,6 @@ jobs:
               WEBSITE_HEALTHCHECK_MAXPINGFAILURES="2"
 
           # Mark sticky slot settings (these stay with their slot during swap)
-          # LT_APEX_CALLBACK_BASE_URL must be sticky so staging dispatches callback
-          # to the staging host and production keeps the production host.
           # Staging DATABASE_URL tracks secrets.DATABASE_URL (set above) and is
           # sticky so a swap cannot move it onto production.
           # ALLOW_TEST_ACCOUNT_SIGN_IN lets the MFA-exempt test accounts sign in on
@@ -337,7 +329,6 @@ jobs:
               APPLICATIONINSIGHTS_CONNECTION_STRING="${{ secrets.APPLICATIONINSIGHTS_CONNECTION_STRING }}" \
               DATABASE_URL="${{ secrets.DATABASE_URL }}" \
               AI_RUN_WORKER_HEARTBEAT_TIMEOUT_MS="${{ vars.AI_RUN_WORKER_HEARTBEAT_TIMEOUT_MS || '600000' }}" \
-              LT_APEX_CALLBACK_BASE_URL="https://${{ env.APP_SERVICE_NAME }}-${{ env.SLOT_NAME }}.azurewebsites.net" \
               APEX_URL="https://${{ env.APP_SERVICE_NAME }}-${{ env.SLOT_NAME }}.azurewebsites.net" \
               ALLOW_TEST_ACCOUNT_SIGN_IN="true" \
               GROUNDING_MAINTENANCE_MODE="${{ vars.GROUNDING_MAINTENANCE_MODE_STAGING || 'cleanup-only' }}" \
@@ -361,7 +352,6 @@ jobs:
             --slot-settings \
               DATABASE_URL="$PROD_DATABASE_URL" \
               AI_RUN_WORKER_HEARTBEAT_TIMEOUT_MS="${{ vars.AI_RUN_WORKER_HEARTBEAT_TIMEOUT_MS || '600000' }}" \
-              LT_APEX_CALLBACK_BASE_URL="https://${{ env.APP_SERVICE_NAME }}.azurewebsites.net" \
               APEX_URL="https://${{ env.APP_SERVICE_NAME }}.azurewebsites.net" \
               ALLOW_TEST_ACCOUNT_SIGN_IN="false" \
               GROUNDING_MAINTENANCE_MODE="${{ vars.GROUNDING_MAINTENANCE_MODE_PRODUCTION || 'full' }}" \
@@ -372,11 +362,6 @@ jobs:
             --name ${{ env.APP_SERVICE_NAME }} \
             --resource-group ${{ env.RESOURCE_GROUP_NAME }} \
             --settings \
-              LT_SERVICEBUS_NAMESPACE="${{ vars.LT_SERVICEBUS_NAMESPACE }}" \
-              LT_SERVICEBUS_QUEUE_NAME="${{ vars.LT_SERVICEBUS_QUEUE_NAME }}" \
-              LT_BLOB_ACCOUNT_NAME="${{ vars.LT_BLOB_ACCOUNT_NAME }}" \
-              LT_BLOB_CONTAINER_NAME="${{ vars.LT_BLOB_CONTAINER_NAME }}" \
-              LT_RUNNER_CALLBACK_TOKEN="${{ secrets.LT_RUNNER_CALLBACK_TOKEN }}" \
               AI_RUNS_SERVICEBUS_NAMESPACE="${{ vars.AI_RUNS_SERVICEBUS_NAMESPACE }}" \
               AI_RUNS_BACKGROUND_QUEUE_NAME="${{ vars.AI_RUNS_BACKGROUND_QUEUE_NAME }}" \
               AI_RUNS_BACKGROUND_INFLIGHT_LIMIT="${{ vars.AI_RUNS_BACKGROUND_INFLIGHT_LIMIT }}" \
@@ -493,15 +478,6 @@ jobs:
           app-name: ${{ env.APP_SERVICE_NAME }}
           slot-name: ${{ env.SLOT_NAME }}
           package: ./deploy.zip
-
-      - name: Publish load-test k6 runner image
-        if: steps.image_publish.outputs.load_test_runner == 'true'
-        env:
-          LT_ACR_NAME: ${{ vars.LT_ACR_NAME }}
-          LT_CONTAINER_APP_JOB_NAME: ${{ vars.LT_CONTAINER_APP_JOB_NAME }}
-          LT_RESOURCE_GROUP: ${{ vars.LT_RESOURCE_GROUP || env.RESOURCE_GROUP_NAME }}
-          IMAGE_TAG: ${{ github.sha }}
-        run: bash scripts/ci/publish-lt-k6-runner.sh
 
       # FEAT-003 provisions the Job now. FEAT-004 adds the worker host image;
       # until its Dockerfile exists this step is intentionally skipped.

@@ -106,7 +106,6 @@ export function isPublicHealthPath(path: string): boolean {
 
 const sessionFreeFullPaths = new Set(['/api/telemetry-config', '/api/messages']);
 const sessionFreeFullPrefixes = [
-  '/api/internal/load-test-runs',
   '/api/internal/ai-runs',
   '/api/internal/foundation-skills',
   '/api/public',
@@ -4869,7 +4868,6 @@ router.get('/skill-config', async (req: Request, res: Response) => {
       technicalEffort: config.technicalEffort ?? null,
       issueEffort: config.issueEffort ?? null,
       calendarAssistantEffort: config.calendarAssistantEffort ?? null,
-      loadTestGenerationEffort: config.loadTestGenerationEffort ?? null,
       designModuleEffort: config.designModuleEffort ?? null,
       designModuleScopingEffort: config.designModuleScopingEffort ?? null,
       releaseChangelogSkillPath: config.releaseChangelogSkillPath ?? null,

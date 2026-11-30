@@ -177,7 +177,6 @@ resource "azurerm_linux_web_app" "main" {
       # A swap that traded these would point production at staging's database
       # and shrink its pool to staging's size.
       "DATABASE_URL",
-      var.enable_staging_slot ? "LT_APEX_CALLBACK_BASE_URL" : null,
       "DB_POOL_MAX",
       # Staging opts in to test-account sign-in; a swap must not carry that into production.
       "ALLOW_TEST_ACCOUNT_SIGN_IN",

@@ -9,8 +9,8 @@ import {
 } from '../../shared/types/menuSettings';
 
 describe('menuSettings shared types', () => {
-  it('CONFIGURABLE_MENU_ITEMS has exactly 21 entries', () => {
-    expect(CONFIGURABLE_MENU_ITEMS).toHaveLength(21);
+  it('CONFIGURABLE_MENU_ITEMS has exactly 20 entries', () => {
+    expect(CONFIGURABLE_MENU_ITEMS).toHaveLength(20);
   });
 
   it('contains the expected keys in order', () => {
@@ -28,7 +28,6 @@ describe('menuSettings shared types', () => {
       'feature-requests',
       'ai-cost',
       'design-module',
-      'load-tests',
       'diagrams',
       'work-board',
       'playbooks',
@@ -55,7 +54,6 @@ describe('menuSettings shared types', () => {
       'Apex Backlog',
       'AI Cost Analytics',
       'Design Module',
-      'Load Tests',
       'Diagrams',
       'Work Board',
       'Playbooks',
@@ -76,7 +74,6 @@ describe('menuSettings shared types', () => {
     expect(keys).toContain('adr');
     expect(keys).toContain('ui-lab');
     expect(keys).toContain('feature-requests');
-    expect(keys).toContain('load-tests');
     expect(keys).toContain('diagrams');
     expect(keys).toContain('mcp-servers');
   });

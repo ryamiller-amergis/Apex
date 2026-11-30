@@ -4,7 +4,7 @@ This file is the first-stop reference for AI agents operating within the Apex co
 
 ## Application Summary
 
-Apex is an internal product-building and project-management platform. It centralizes AI-guided design interviews, automated PRD/design doc generation, review workflows, daily standups, planning analytics, Azure DevOps integration, feature request triage, cloud cost tracking, guided walkthroughs, load testing, UI prototyping, AI cost analytics, and design-module scoping into a single React + Express + PostgreSQL application.
+Apex is an internal product-building and project-management platform. It centralizes AI-guided design interviews, automated PRD/design doc generation, review workflows, daily standups, planning analytics, Azure DevOps integration, feature request triage, cloud cost tracking, guided walkthroughs, UI prototyping, AI cost analytics, and design-module scoping into a single React + Express + PostgreSQL application.
 
 ## Feature Map
 
@@ -26,7 +26,6 @@ Apex is an internal product-building and project-management platform. It central
 | UI Lab | — | `.cursor/skills/ui-lab/SKILL.md` | `uiLabService.ts` | `UiLabView.tsx` |
 | AI Cost Analytics | — | — | `aiCostAnalyticsService.ts`, `aiUsageService.ts`, `aiCostScheduler.ts` | `AiCostAnalytics.tsx`, `AiCostComparison.tsx` |
 | Design Module | — | `.cursor/skills/design-module-scoping/SKILL.md`, `.cursor/skills/design-module-doc/SKILL.md` | `designModuleScopingService.ts` | `DesignModuleView.tsx`, `DesignModuleFormModal.tsx`, `DesignModuleFileTree.tsx` |
-| Load Testing | — | `.cursor/skills/k6-load-test-generation/SKILL.md` | `loadTestService.ts`, `loadTestAiGenerationService.ts` | `LoadTestsListPage.tsx`, `LoadTestDefinitionBuilderView.tsx`, `LoadTestRunDetailView.tsx` |
 | Planning & Analytics | — | `.cursor/skills/release-changelog/SKILL.md` | `cursorAnalyticsService.ts`, `releaseChangelogService.ts`, `releasePlatformService.ts` | `RoadmapView.tsx`, `ReleaseView.tsx`, `ReleasePlatformModal.tsx`, `ReleaseChangelogModal.tsx`, `CreateCabRequestModal.tsx`, `CabReleaseAssistantPanel.tsx` |
 | Cloud Cost | — | — | `azureCost.ts` | `CloudCost.tsx` |
 | My Work (Dev Workbench) | `design-docs/my-work-feature-context-viewer.md` | — | `devWorkbenchFeatureContextService.ts`, `localDevContextService.ts` | `DevWorkbenchView.tsx`, `DevSessionView.tsx`, `FeatureContextModal.tsx`, `StartLocalDevModal.tsx` |
@@ -71,7 +70,6 @@ Apex is an internal product-building and project-management platform. It central
 | **Anchor catalog** | DB registry of walkthrough UI anchors (`walkthrough_anchor_registry`); authoring/runtime allow-list is approved+active rows; DOM markers in `walkthroughAnchors.ts` remain for scanners/opt-in |
 | **Smart tags** | AI-suggested classification metadata (tags, route, confidence) applied only to newly discovered pending anchors during sync review; placements always allow all sides — preferred side is chosen per walkthrough step |
 | **Design Module** | A project-scoped slice of the repository (source globs + docs) used to ground AI agents on a specific area of the codebase |
-| **Load Test Definition** | A k6 script and threshold profile stored per project; runs are executed against allowlisted targets with prod-safety guards |
 | **CAB request** | ServiceNow change request drafted by the MaxView `cab-release` skill from an Apex release epic; Operators can start it from Planning → Releases Actions when flag `release-cab-request` is on |
 | **Playbook** | A saved, versioned sequence of typed steps that Apex runs on a project's behalf. A step is a `cursor-agent` turn, an `approval-gate` that waits for a person, a `notify`, a `branch`, or an `ingest-artifact`. Steps that leave Apex sit behind a gate, so nothing reaches an external agent unapproved |
 | **Playbook definition / version** | A Playbook is edited as a retained draft and published as an immutable version. A run pins the version it started on, so editing a Playbook never changes a run already in flight |
@@ -152,7 +150,6 @@ src/
 | How does Anchor Management / sync work? | `walkthroughAnchorRegistryService.ts`, `WalkthroughAnchorManagement.tsx`, Platform Admin → Walkthroughs → Anchor Management |
 | How do I add coachable data-testids for a route? | `.cursor/skills/create-walkthrough-data-testids/SKILL.md` — `/create-walkthrough-data-testids {path}` (e.g. `profile`, or paste a full URL) |
 | How does the calendar work-item assistant work? | `design-docs/calendar-work-item-assistant.md`, `calendarWorkItemAssistantService.ts` |
-| How do load tests work? | `loadTestService.ts`, `.cursor/skills/k6-load-test-generation/SKILL.md`, Admin → Load Test Targets |
 | What walkthrough routes and anchors exist? | `src/shared/walkthroughRoutes.ts`; anchors: DB catalog via `/api/platform-admin/walkthroughs/anchors` (DOM markers in `walkthroughAnchors.ts`) |
 | How is AI usage cost tracked? | `aiCostAnalyticsService.ts`, `aiUsageService.ts`, `/ai-cost` view |
 | Where did PDF tools go? | Standalone DocHub app (`apex-dochub`). Apex no longer hosts `/pdf-tools` or `/api/pdf`. |

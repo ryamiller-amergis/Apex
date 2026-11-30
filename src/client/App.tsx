@@ -80,7 +80,6 @@ const AdminUsers = lazy(() => import('./components/AdminUsers').then(m => ({ def
 const AdminProjectSettings = lazy(() => import('./components/AdminProjectSettings').then(m => ({ default: m.AdminProjectSettings })));
 const AdminGroups = lazy(() => import('./components/AdminGroups').then(m => ({ default: m.AdminGroups })));
 const AdminNotifications = lazy(() => import('./components/AdminNotifications').then(m => ({ default: m.AdminNotifications })));
-const LoadTestAllowlistSettings = lazy(() => import('./components/LoadTestAllowlistSettings').then(m => ({ default: m.LoadTestAllowlistSettings })));
 const ApiKeysAdminView = lazy(() => import('./components/ApiKeysAdminView').then(m => ({ default: m.ApiKeysAdminView })));
 const WorkflowEvaluationsPage = lazy(() => import('./components/WorkflowEvaluationsPage').then(m => ({ default: m.WorkflowEvaluationsPage })));
 const PlatformAdmin = lazy(() => import('./components/PlatformAdmin').then(m => ({ default: m.PlatformAdmin })));
@@ -103,10 +102,6 @@ const PlaybooksManagePage = lazy(() => import('./components/PlaybooksManagePage'
 const ProjectSkillLibraryPage = lazy(() => import('./components/ProjectSkillLibraryPage'));
 const PlaybookDashboardPage = lazy(() => import('./components/PlaybookDashboardPage'));
 const PlaybookEditPage = lazy(() => import('./components/PlaybookEditPage'));
-const LoadTestsListPage = lazy(() => import('./components/LoadTestsListPage').then(m => ({ default: m.LoadTestsListPage })));
-const LoadTestDefinitionBuilderView = lazy(() =>
-  import('./components/LoadTestDefinitionBuilderView').then((m) => ({ default: m.LoadTestDefinitionBuilderView })),
-);
 const DiagramsView = lazy(() =>
   import('./components/DiagramsView').then((m) => ({ default: m.DiagramsView })),
 );
@@ -115,12 +110,6 @@ const McpServersView = lazy(() =>
 );
 const DiagramEditorView = lazy(() =>
   import('./components/DiagramEditorView').then((m) => ({ default: m.DiagramEditorView })),
-);
-const LoadTestRunDetailView = lazy(() =>
-  import('./components/LoadTestRunDetailView').then((m) => ({ default: m.LoadTestRunDetailView })),
-);
-const LoadTestsRouteGuard = lazy(() =>
-  import('./components/LoadTestsRouteGuard').then((m) => ({ default: m.LoadTestsRouteGuard })),
 );
 const BuildsRouteGuard = lazy(() =>
   import('./components/BuildsRouteGuard').then((m) => ({ default: m.BuildsRouteGuard })),
@@ -213,7 +202,7 @@ function App() {
   }, []);
   const { data: activeThread = null, isFetching: isFetchingActiveThread } = useChatThread(activeThreadId);
 
-  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'load-tests' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'incident-triage' | 'not-found';
+  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'incident-triage' | 'not-found';
   const currentView: CurrentView =
     location.pathname === '/'
       ? 'project-selector'
@@ -261,8 +250,6 @@ function App() {
                     ? 'playbooks'
                     : location.pathname.startsWith('/work-board')
                     ? 'work-board'
-                    : location.pathname.startsWith('/load-tests')
-                    ? 'load-tests'
                     : location.pathname.startsWith('/diagrams')
                     ? 'diagrams'
                     : location.pathname === '/builds' || location.pathname.startsWith('/builds/')
@@ -638,7 +625,6 @@ function App() {
     }
     if (currentView === 'qa-lab'        && !isSuperAdmin && (!effectiveEnabledViews.includes('qa-lab')    || !can('planning:qa')))       navigate(fallback);
     if (currentView === 'design-module' && !isSuperAdmin && (!effectiveEnabledViews.includes('design-module') || !can('design-module:view'))) navigate(fallback);
-    if (currentView === 'load-tests'    && !isSuperAdmin && (!effectiveEnabledViews.includes('load-tests')    || !can('load-test:view')))    navigate(fallback);
     if (currentView === 'diagrams'      && !isSuperAdmin && (!effectiveEnabledViews.includes('diagrams')      || !can('diagram:view')))      navigate(fallback);
     if (currentView === 'work-board' && !workBoardEnabled) navigate(fallback);
     if (currentView === 'work-board'    && !isSuperAdmin && (!effectiveEnabledViews.includes('work-board') || !can('work-board:view'))) navigate(fallback);
@@ -1105,7 +1091,6 @@ function App() {
             onNavigateDesignModule={() => navigateAwayFromHome('/design-module')}
             onNavigateWorkBoard={() => navigateAwayFromHome('/work-board')}
             workBoardEnabled={workBoardEnabled}
-            onNavigateLoadTests={() => navigateAwayFromHome('/load-tests')}
             onNavigateDiagrams={() => navigateAwayFromHome('/diagrams')}
             onNavigatePlaybooks={() => navigateAwayFromHome('/playbooks')}
             onNavigateSkillLibrary={() => navigateAwayFromHome('/skill-library')}
@@ -1170,7 +1155,6 @@ function App() {
             onNavigateAdmin={() => navigateAwayFromHome('/admin/roles')}
             onNavigateAiCost={() => navigateAwayFromHome('/ai-cost')}
             onNavigateDesignModule={() => navigateAwayFromHome('/design-module')}
-            onNavigateLoadTests={() => navigateAwayFromHome('/load-tests')}
             onNavigateDiagrams={() => navigateAwayFromHome('/diagrams')}
             onNavigateWorkBoard={() => navigateAwayFromHome('/work-board')}
             workBoardEnabled={workBoardEnabled}
@@ -1461,14 +1445,6 @@ function App() {
                     >
                       Notifications
                     </button>
-                    <button
-                      className={`admin-tab${location.pathname === '/admin/load-test-targets' ? ' admin-tab-active' : ''}`}
-                      onClick={() => navigate('/admin/load-test-targets')}
-                      type="button"
-                      {...{ 'data-testid': 'admin-tab-load-test-targets' }}
-                    >
-                      Load Test Targets
-                    </button>
                     {can('api-keys:manage') && (
                       <button
                         className={`admin-tab${location.pathname === '/admin/api-keys' ? ' admin-tab-active' : ''}`}
@@ -1506,8 +1482,6 @@ function App() {
                     <AdminProjectSettings selectedProject={selectedProject} availableProjects={availableProjects} />
                   ) : location.pathname === '/admin/notifications' ? (
                     <AdminNotifications />
-                  ) : location.pathname === '/admin/load-test-targets' ? (
-                    <LoadTestAllowlistSettings selectedProject={selectedProject} />
                   ) : location.pathname === '/admin/api-keys' ? (
                     <ApiKeysAdminView selectedProject={selectedProject} />
                   // @feature-flag:skill-learning start winner=enabled
@@ -1727,61 +1701,6 @@ function App() {
                 ) : (
                   <BrainstormSessionsPage project={selectedProject} />
                 )}
-              </Suspense>
-            </ErrorBoundary>
-          ) : currentView === 'load-tests' ? (
-            <ErrorBoundary FallbackComponent={ViewErrorFallback}>
-              <Suspense fallback={<ViewSkeleton />}>
-                <LoadTestsRouteGuard
-                  selectedProject={selectedProject}
-                  isSuperAdmin={isSuperAdmin}
-                  menuEnabledViews={effectiveEnabledViews}
-                >
-                  {(() => {
-                    const segments = location.pathname.split('/').filter(Boolean);
-                    // /load-tests | /load-tests/new | /load-tests/runs/:runId
-                    // /load-tests/:definitionId/runs | /load-tests/:definitionId
-                    if (segments[0] === 'load-tests' && segments[1] === 'new') {
-                      return <LoadTestDefinitionBuilderView project={selectedProject} />;
-                    }
-                    if (segments[0] === 'load-tests' && segments[1] === 'runs' && segments[2]) {
-                      return (
-                        <LoadTestRunDetailView
-                          project={selectedProject}
-                          runId={segments[2]}
-                        />
-                      );
-                    }
-                    if (
-                      segments[0] === 'load-tests' &&
-                      segments[1] &&
-                      segments[2] === 'runs'
-                    ) {
-                      return (
-                        <LoadTestDefinitionBuilderView
-                          project={selectedProject}
-                          definitionId={segments[1]}
-                          section="runs"
-                        />
-                      );
-                    }
-                    if (segments[0] === 'load-tests' && segments[1]) {
-                      return (
-                        <LoadTestDefinitionBuilderView
-                          project={selectedProject}
-                          definitionId={segments[1]}
-                          section="definition"
-                        />
-                      );
-                    }
-                    return (
-                      <LoadTestsListPage
-                        project={selectedProject}
-                        canView={isSuperAdmin || can('load-test:view')}
-                      />
-                    );
-                  })()}
-                </LoadTestsRouteGuard>
               </Suspense>
             </ErrorBoundary>
           ) : currentView === 'diagrams' ? (

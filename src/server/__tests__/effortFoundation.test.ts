@@ -74,7 +74,6 @@ const projectEffortProperties = [
   'technicalEffort',
   'issueEffort',
   'calendarAssistantEffort',
-  'loadTestGenerationEffort',
   'designModuleEffort',
   'designModuleScopingEffort',
   'defaultEffort',

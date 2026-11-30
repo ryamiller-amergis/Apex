@@ -285,7 +285,6 @@ type SkillPathKey =
   | 'featureRequestSkillPath'
   | 'technicalSkillPath'
   | 'issueSkillPath'
-  | 'loadTestGenerationSkillPath'
   | 'designModuleSkillPath'
   | 'designModuleScopingSkillPath'
   | 'releaseChangelogSkillPath'
@@ -305,7 +304,6 @@ type ModelKey =
   | 'featureRequestModel'
   | 'technicalModel'
   | 'issueModel'
-  | 'loadTestGenerationModel'
   | 'designModuleModel'
   | 'designModuleScopingModel'
   | 'releaseChangelogModel'
@@ -324,7 +322,6 @@ type EffortKey =
   | 'featureRequestEffort'
   | 'technicalEffort'
   | 'issueEffort'
-  | 'loadTestGenerationEffort'
   | 'designModuleEffort'
   | 'designModuleScopingEffort'
   | 'releaseChangelogEffort'
@@ -494,15 +491,6 @@ const SIDECAR_STAGES: PipelineStageDef[] = [
     emptyLabel: 'None (analysis unavailable)',
     modelKey: 'issueModel',
     effortKey: 'issueEffort',
-  },
-  {
-    id: 'load-test',
-    label: 'Load Test Generation',
-    desc: 'Generates k6 load-test scripts and suggested thresholds from a requirement',
-    skillKey: 'loadTestGenerationSkillPath',
-    emptyLabel: 'Default (.cursor/skills/k6-load-test-generation/SKILL.md)',
-    modelKey: 'loadTestGenerationModel',
-    effortKey: 'loadTestGenerationEffort',
   },
   {
     id: 'design-module',
@@ -1267,7 +1255,6 @@ interface EditState {
   featureRequestSkillPath: string;
   technicalSkillPath: string;
   issueSkillPath: string;
-  loadTestGenerationSkillPath: string;
   designModuleSkillPath: string;
   designModuleScopingSkillPath: string;
   releaseChangelogSkillPath: string;
@@ -1286,7 +1273,6 @@ interface EditState {
   featureRequestModel: string;
   technicalModel: string;
   issueModel: string;
-  loadTestGenerationModel: string;
   designModuleModel: string;
   designModuleScopingModel: string;
   releaseChangelogModel: string;
@@ -1308,7 +1294,6 @@ interface EditState {
   technicalEffort: EffortLevel | '';
   issueEffort: EffortLevel | '';
   calendarAssistantEffort: EffortLevel | '';
-  loadTestGenerationEffort: EffortLevel | '';
   designModuleEffort: EffortLevel | '';
   designModuleScopingEffort: EffortLevel | '';
   releaseChangelogEffort: EffortLevel | '';
@@ -1355,13 +1340,13 @@ const emptyEdit = (): EditState => ({
   adrInterviewSkillPath: '', adrFinalizeSkillPath: '', adrAssistantSkillPath: '',
   designDocAssistantSkillPath: '', designPrototypeSkillPath: '', testCaseSkillPath: '', designDocValidationSkillPath: '', prdValidationSkillPath: '',
   developmentSkillPath: '', standupSkillPath: '', featureRequestSkillPath: '',
-  technicalSkillPath: '', issueSkillPath: '', loadTestGenerationSkillPath: '', designModuleSkillPath: '',
+  technicalSkillPath: '', issueSkillPath: '', designModuleSkillPath: '',
   designModuleScopingSkillPath: '', releaseChangelogSkillPath: '', incidentTriageSkillPath: '',
   interviewModel: '', prdModel: '', designDocModel: '',
   adrModel: '',
   designDocAssistantModel: '', designPrototypeModel: '', testCaseModel: '', designDocValidationModel: '', prdValidationModel: '',
   developmentModel: '', standupModel: '', featureRequestModel: '',
-  technicalModel: '', issueModel: '', loadTestGenerationModel: '', designModuleModel: '',
+  technicalModel: '', issueModel: '', designModuleModel: '',
   designModuleScopingModel: '', releaseChangelogModel: '', incidentTriageModel: '',
   defaultModel: '',
   interviewEffort: '', prdEffort: '', adrEffort: '', designDocEffort: '',
@@ -1369,7 +1354,7 @@ const emptyEdit = (): EditState => ({
   designDocValidationEffort: '', prdAssistantEffort: '', prdValidationEffort: '',
   developmentEffort: '', standupEffort: '', featureRequestEffort: '',
   technicalEffort: '', issueEffort: '', calendarAssistantEffort: '',
-  loadTestGenerationEffort: '', designModuleEffort: '', designModuleScopingEffort: '',
+  designModuleEffort: '', designModuleScopingEffort: '',
   releaseChangelogEffort: '',
   incidentTriageEffort: '',
   defaultEffort: '',
@@ -1933,7 +1918,6 @@ export const AdminProjectSettings: React.FC<AdminProjectSettingsProps> = ({
       featureRequestSkillPath: config.featureRequestSkillPath ?? '',
       technicalSkillPath: config.technicalSkillPath ?? '',
       issueSkillPath: config.issueSkillPath ?? '',
-      loadTestGenerationSkillPath: config.loadTestGenerationSkillPath ?? '',
       designModuleSkillPath: config.designModuleSkillPath ?? '',
       designModuleScopingSkillPath: config.designModuleScopingSkillPath ?? '',
       releaseChangelogSkillPath: config.releaseChangelogSkillPath ?? '',
@@ -1952,7 +1936,6 @@ export const AdminProjectSettings: React.FC<AdminProjectSettingsProps> = ({
       featureRequestModel: config.featureRequestModel ?? '',
       technicalModel: config.technicalModel ?? '',
       issueModel: config.issueModel ?? '',
-      loadTestGenerationModel: config.loadTestGenerationModel ?? '',
       designModuleModel: config.designModuleModel ?? '',
       designModuleScopingModel: config.designModuleScopingModel ?? '',
       releaseChangelogModel: config.releaseChangelogModel ?? '',
@@ -1974,7 +1957,6 @@ export const AdminProjectSettings: React.FC<AdminProjectSettingsProps> = ({
       technicalEffort: config.technicalEffort ?? '',
       issueEffort: config.issueEffort ?? '',
       calendarAssistantEffort: config.calendarAssistantEffort ?? '',
-      loadTestGenerationEffort: config.loadTestGenerationEffort ?? '',
       designModuleEffort: config.designModuleEffort ?? '',
       designModuleScopingEffort: config.designModuleScopingEffort ?? '',
       releaseChangelogEffort: config.releaseChangelogEffort ?? '',
@@ -2070,7 +2052,6 @@ export const AdminProjectSettings: React.FC<AdminProjectSettingsProps> = ({
         featureRequestSkillPath: edit.featureRequestSkillPath || null,
         technicalSkillPath: edit.technicalSkillPath || null,
         issueSkillPath: edit.issueSkillPath || null,
-        loadTestGenerationSkillPath: edit.loadTestGenerationSkillPath || null,
         designModuleSkillPath: edit.designModuleSkillPath || null,
         designModuleScopingSkillPath: edit.designModuleScopingSkillPath || null,
         releaseChangelogSkillPath: edit.releaseChangelogSkillPath || null,
@@ -2089,7 +2070,6 @@ export const AdminProjectSettings: React.FC<AdminProjectSettingsProps> = ({
         featureRequestModel: edit.featureRequestModel || null,
         technicalModel: edit.technicalModel || null,
         issueModel: edit.issueModel || null,
-        loadTestGenerationModel: edit.loadTestGenerationModel || null,
         designModuleModel: edit.designModuleModel || null,
         designModuleScopingModel: edit.designModuleScopingModel || null,
         releaseChangelogModel: edit.releaseChangelogModel || null,
@@ -2111,7 +2091,6 @@ export const AdminProjectSettings: React.FC<AdminProjectSettingsProps> = ({
         technicalEffort: edit.technicalEffort || null,
         issueEffort: edit.issueEffort || null,
         calendarAssistantEffort: edit.calendarAssistantEffort || null,
-        loadTestGenerationEffort: edit.loadTestGenerationEffort || null,
         designModuleEffort: edit.designModuleEffort || null,
         designModuleScopingEffort: edit.designModuleScopingEffort || null,
         releaseChangelogEffort: edit.releaseChangelogEffort || null,

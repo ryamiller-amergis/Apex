@@ -1,4 +1,4 @@
-# Keep docker build context small for runners/load-test-k6 (repo-root context).
+# Keep docker build context small for container runner images (repo-root context).
 # Required for the image: package.json, package-lock.json, dist/server, dist/shared.
 
 **/.git
@@ -12,7 +12,7 @@
 **/deploy
 **/deploy.zip
 
-# Client build is not needed in the k6 runner image
+# Client build is not needed in server-only runner images
 dist/client
 
 # Local / infra noise

@@ -443,7 +443,7 @@ export const DesignModuleFormModal: React.FC<DesignModuleFormModalProps> = ({
                   value={searchHints}
                   onChange={(event) => setSearchHints(event.target.value)}
                   disabled={scoping.isScoping}
-                  placeholder="e.g. LoadTest* components and hooks, load-test migrations, k6 runner under runners/, exclude e2e specs"
+                  placeholder="e.g. Walkthrough* components and hooks, walkthrough routes, exclude e2e specs"
                 />
                 <span className={styles.fieldHint}>
                   Optional. Naming patterns, folders, terms to include or skip — used only for this suggest/refine pass.

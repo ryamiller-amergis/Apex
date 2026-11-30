@@ -11,8 +11,6 @@ import {
   diagrams,
   featureRequests,
   interviews,
-  loadTestRuns,
-  loadTests,
   playbookRuns,
   prds,
   standupConfigs,
@@ -76,10 +74,6 @@ export async function resolveLinkProject(kind: string, id: string): Promise<stri
       return projectFrom(await db.select({ project: uiLabDesigns.project }).from(uiLabDesigns).where(eq(uiLabDesigns.id, id)).limit(1));
     case 'diagram':
       return projectFrom(await db.select({ project: diagrams.projectId }).from(diagrams).where(eq(diagrams.id, id)).limit(1));
-    case 'load-test':
-      return projectFrom(await db.select({ project: loadTests.projectId }).from(loadTests).where(eq(loadTests.id, id)).limit(1));
-    case 'load-test-run':
-      return projectFrom(await db.select({ project: loadTestRuns.projectId }).from(loadTestRuns).where(eq(loadTestRuns.id, id)).limit(1));
     case 'dev-session':
       return projectFrom(await db.select({ project: devSessions.project }).from(devSessions).where(eq(devSessions.id, id)).limit(1));
     case 'feature-request':

@@ -106,11 +106,8 @@ import aiCostRoutes from './routes/aiCost';
 import e2eSetupRoutes from './routes/e2eSetup';
 import designModuleRoutes from './routes/designModule';
 import homeDashboardRoutes from './routes/homeDashboard';
-import loadTestsRoutes from './routes/loadTests';
-import loadTestTargetsRoutes from './routes/loadTestTargets';
 import apiKeysRoutes from './routes/apiKeys';
 import publicRoutes from './routes/public';
-import loadTestRunsInternalRoutes from './routes/loadTestRunsInternal';
 import aiRunsInternalRoutes from './routes/aiRunsInternal';
 import cabReleaseBrokerRoutes from './routes/cabReleaseBroker';
 import foundationSkillsAuthorizeRoutes from './routes/foundationSkillsAuthorize';
@@ -118,7 +115,6 @@ import profileRoutes from './routes/profile';
 import walkthroughsRoutes from './routes/walkthroughs';
 import mcpServerRoutes from './routes/mcpServers';
 import workflowEvaluationsRoutes from './routes/workflowEvaluations';
-import { startLoadTestRunReaper } from './services/loadTestRunService';
 import {
   resolveBackgroundJobsMode,
   runsSharedBackgroundJobs,
@@ -212,9 +208,6 @@ const internalOnlyPaths = [
   '/backlog/mock-html',
 ];
 
-// Load-test runner ingest/validate — session-free; auth is requireLoadTestRunnerAuth
-// on loadTestRunsInternalRoutes (LT_RUNNER_CALLBACK_TOKEN or runner MI JWT).
-const loadTestRunnerCallbackPaths = ['/internal/load-test-runs'];
 // AI runner ingest — session-free; requireAiRunnerAuth validates callback identity.
 const aiRunnerCallbackPaths = ['/internal/ai-runs', '/internal/cab-release'];
 
@@ -233,9 +226,6 @@ app.use('/api', (req, res, next) => {
   const isInternalPath = internalOnlyPaths.some(p => req.path.startsWith(p));
   // Public health probes must bypass session auth before ensureAuthenticated.
   const isHealthPath = isPublicHealthPath(req.path);
-  const isLoadTestRunnerCallback = loadTestRunnerCallbackPaths.some((p) =>
-    req.path.startsWith(p),
-  );
   const isAiRunnerCallback = aiRunnerCallbackPaths.some((p) =>
     req.path.startsWith(p),
   );
@@ -246,7 +236,6 @@ app.use('/api', (req, res, next) => {
 
   if (
     isHealthPath
-    || isLoadTestRunnerCallback
     || isAiRunnerCallback
     || isFoundationSkillCli
     || isPublicApi
@@ -297,16 +286,12 @@ app.use('/api/profile', ensureAuthenticated, profileRoutes);
 app.use('/api/ask-apex', ensureAuthenticated, askApexRoutes);
 app.use('/api/design-modules', ensureAuthenticated, designModuleRoutes);
 app.use('/api/home-dashboard', ensureAuthenticated, homeDashboardRoutes);
-app.use('/api/projects/:projectId/load-tests', ensureAuthenticated, loadTestsRoutes);
-app.use('/api/projects/:projectId/load-test-targets', ensureAuthenticated, loadTestTargetsRoutes);
 app.use('/api/projects/:projectId/api-keys', ensureAuthenticated, apiKeysRoutes);
 app.use('/api/projects/:projectId/walkthroughs', ensureAuthenticated, walkthroughsRoutes);
 app.use('/api/projects/:projectId/mcp-servers', ensureAuthenticated, mcpServerRoutes);
 app.use('/api/projects/:projectId/workflow-evaluations', ensureAuthenticated, workflowEvaluationsRoutes);
 // Public API — session-free; auth is Bearer API key (FEAT-002).
 app.use('/api/public', publicRoutes);
-// Runner ingest — session-free; auth is LT_RUNNER_CALLBACK_TOKEN (FEAT-007 / A-009).
-app.use('/api/internal/load-test-runs', loadTestRunsInternalRoutes);
 // AI runner ingest — session-free; auth is runner MI + AiRun.Runner (or local test token).
 app.use('/api/internal/ai-runs', aiRunsInternalRoutes);
 app.use('/api/internal/cab-release', cabReleaseBrokerRoutes);
@@ -521,8 +506,6 @@ const server = app.listen(PORT, () => {
   chatHarnessMaintenanceScheduler.start();
   server.once('close', () => chatHarnessMaintenanceScheduler.stop());
   console.log('Chat harness maintenance scheduler started');
-  startLoadTestRunReaper();
-
   // Graceful shutdown: drain connections on SIGTERM/SIGINT before exiting.
   registerGracefulShutdown(server);
 });

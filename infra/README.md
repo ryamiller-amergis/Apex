@@ -15,9 +15,9 @@ This directory contains Terraform configuration for provisioning Azure resources
 - **App Service Plan**: Linux-based plan with Node.js support (B1 tier)
 - **App Service**: Linux web app running Node.js 24 LTS
 - **Application Insights**: Monitoring and telemetry
-- **Shared async Blob storage**: One private Storage Account per environment; modules isolate via private containers (`pdf-artifacts`, `repo-grounding`, and load-test `lt-artifacts`)
+- **Shared async Blob storage**: One private Storage Account per environment; modules isolate via private containers (`pdf-artifacts`, `repo-grounding`, `ai-run-artifacts`, and others in `blob_containers`)
 - **Managed-identity access**: The cross-cutting Apex App Service identity is scoped to the shared Storage Account. PDF assembly has moved to DocHub; the `pdf-artifacts` container is kept so apply does not destroy existing blobs. Job delivery for remaining Apex async work uses the Postgres queue (Service Bus deferred).
-- **Load Test infrastructure** (FEAT-002): Dedicated Service Bus namespace, Container Apps Job, and managed identities — see [Load Test module](#load-test-module-feat-002) below.
+- **Shared container registry** (`acrapexlt{environment}`): Basic ACR used by AI-runs, interactive runtime, repo-read, and cursor-cloud worker images — see [Shared ACR](#shared-container-registry-acrapexltenvironment) below.
 - **AI Runs background worker** (FEAT-003): Shared AI-runs Service Bus namespace (`sbns-apex-ai-*`), `ai-runs-background` queue, KEDA Container Apps Job, runner MI, Azure Files workspace mount — see [AI Runs worker module](#ai-runs-background-worker-module-feat-003) below.
 - **My Work Cursor worker Job** (dev and production): Manual Container Apps Job in `cae-apex-ai-{environment}` that Apex starts for each cloud-agent run — see [My Work Cursor worker Job](#my-work-cursor-worker-job-dev-and-production).
 - **Repo read service** (optional): Container App serving git reads from ephemeral disk; gated by `enable_repo_read_service` — see [Repo read service](#repo-read-service) below.
@@ -33,7 +33,7 @@ Prefer extending the shared storage account over provisioning one-offs:
 | Bounded background AI execution (accepted ADR) | Shared `sbns-apex-ai-*` namespace + per-lane queue | Dedicated namespace per lane; mega-queue |
 | Worker compute | Prefer in-app on the Apex App Service unless isolation/scale requires a dedicated host | New App Service “because the feature is async” |
 
-RBAC defaults to least-privilege per container (or queue). The shared Apex App Service identity is the documented exception because it hosts multiple in-process workloads and receives Blob Data Contributor at the shared account scope. Service Bus is provisioned only for accepted ADR scale-up paths (load-test dedicated namespace; AI-runs shared namespace).
+RBAC defaults to least-privilege per container (or queue). The shared Apex App Service identity is the documented exception because it hosts multiple in-process workloads and receives Blob Data Contributor at the shared account scope. Service Bus is provisioned only for accepted ADR scale-up paths (shared `sbns-apex-ai-*` namespace for background AI lanes).
 ## Setup
 
 1. **Authenticate with Azure**:
@@ -322,7 +322,7 @@ finishes.
 
 The production Apex app and its staging deployment slot each have a distinct
 system-assigned managed identity. Both receive Storage Account-scoped Blob
-contributor for remaining shared containers (grounding, load-test artifacts).
+contributor for remaining shared containers (grounding, AI-run artifacts).
 Slot identities do not move during swaps; Terraform must retain the staging
 identity and its RBAC grant.
 
@@ -363,208 +363,21 @@ Complete the following smoke checks before marking the infrastructure ready:
 
 ---
 
-## Load Test module (FEAT-002)
+## Shared container registry (`acrapexlt{environment}`)
 
-Isolated Azure infrastructure for on-demand k6 load tests. Load generation
-runs in a dedicated **Container Apps Job** (outside the Apex App Service plan)
-and dispatches via a dedicated **Service Bus namespace** so load bursts never
-share capacity with latency-sensitive Apex workloads.
-
-### Resource naming
-
-Resources follow the Apex convention `{type}-apex-lt-{environment}`:
-
-| Resource | Dev name | Prod name |
-|----------|----------|-----------|
-| Service Bus namespace | `sbns-apex-lt-dev` | `sbns-apex-lt-prd` |
-| Dispatch queue | `lt-dispatch` | `lt-dispatch` |
-| Container Apps Environment | `cae-apex-lt-dev` | `cae-apex-lt-prd` |
-| Container Apps Job | `caj-apex-lt-dev` | `caj-apex-lt-prd` |
-| Runner managed identity | `mi-apex-lt-runner-dev` | `mi-apex-lt-runner-prd` |
-| Blob container | `lt-artifacts` | `lt-artifacts` |
-
-### Resource placement
-
-Load-test data-plane resources follow the data lifecycle, while executable
-compute and its identity follow the application lifecycle:
-
-| Resource group | Resources |
-|----------------|-----------|
-| Data (`resource_group_name`; prod `rg-apex-prd-data`) | Service Bus namespace/queue, shared Storage Account, `lt-artifacts`, lifecycle policy |
-| App (`app_service_resource_group_name`, otherwise data RG; prod `rg-apex-prd-app`) | Container Apps Environment, Container Apps Job, runner managed identity |
-
-The compute resources use `app_service_location`; Service Bus and Blob continue
-to use the main data location. In environments without a dedicated app resource
-group (current dev), both groups resolve to the same resource group.
-
-### Provisioned resources
-
-| Resource | Purpose |
-|----------|---------|
-| `azurerm_servicebus_namespace.load_test` | Dedicated dispatch namespace; not shared with other async workloads |
-| `azurerm_servicebus_queue.lt_dispatch` | KEDA trigger queue; DLQ auto-created at `lt-dispatch/$DeadLetterQueue` |
-| `azurerm_servicebus_namespace_authorization_rule.lt_keda_listen` | SAS with Manage for the KEDA scaler (`lt-keda-listen`; Listen-only 401s on queue metrics) |
-| `azurerm_storage_container.lt_artifacts` | Blob container on the shared storage account; holds summary + time-series artifacts |
-| `azurerm_storage_management_policy.lt_artifacts_lifecycle` | ~90-day deletion policy scoped to the `lt-artifacts/` prefix |
-| `azurerm_container_app_environment.load_test` | VNet-integrated CAE for non-prod target reachability |
-| `azurerm_container_registry.lt` | Basic ACR for `apex-lt-k6` runner images (CI publish) |
-| `azurerm_container_app_job.load_test_runner` | KEDA-scaled k6 runner; max-executions enforces platform concurrency cap |
-| `azurerm_user_assigned_identity.lt_runner` | Runner MI: queue receive + blob contribute + Key Vault Secrets User + AcrPull |
-
-### Identity and RBAC
-
-| Identity | Roles | Scope |
-|----------|-------|-------|
-| Runner MI (`mi-apex-lt-runner-*`) | Azure Service Bus Data **Receiver** | `lt-dispatch` queue |
-| Runner MI | Storage Blob Data **Contributor** | `lt-artifacts` container |
-| Runner MI | Key Vault Secrets **User** | `var.lt_key_vault_id` (when set) |
-| Apex API (App Service system identity) | Azure Service Bus Data **Sender** | `lt-dispatch` queue |
-| Apex API | Storage Blob Data **Reader** | `lt-artifacts` container |
-| Apex staging slot (when enabled and `lt_enable_staging_slot_rbac=true`) | Azure Service Bus Data **Sender** | `lt-dispatch` queue |
-| Apex staging slot (when enabled and `lt_enable_staging_slot_rbac=true`) | Storage Blob Data **Reader** | `lt-artifacts` container |
-
-Set `lt_enable_staging_slot_rbac = false` when the Terraform apply principal
-cannot manage role assignments or staging does not need to dispatch load tests.
-This leaves the staging slot in place without provisioning its load-test RBAC.
-
-### Terraform outputs (app config contract for FEAT-007/008)
-
-```bash
-terraform output lt_servicebus_namespace_name   # sbns-apex-lt-dev
-terraform output lt_servicebus_namespace_fqdn   # sbns-apex-lt-dev.servicebus.windows.net
-terraform output lt_servicebus_queue_name        # lt-dispatch
-terraform output lt_servicebus_dlq_name          # lt-dispatch/$DeadLetterQueue
-terraform output lt_data_resource_group_name
-terraform output lt_compute_resource_group_name
-terraform output lt_container_app_environment_name
-terraform output lt_container_app_job_name
-terraform output lt_blob_account_name
-terraform output lt_blob_container_name          # lt-artifacts
-terraform output lt_runner_identity_client_id
-terraform output lt_runner_identity_principal_id
-```
-
-App setting keys expected by the Apex API (FEAT-007):
-
-| App setting | Value source |
-|-------------|-------------|
-| `LT_SERVICEBUS_NAMESPACE` | `lt_servicebus_namespace_name` output |
-| `LT_SERVICEBUS_QUEUE_NAME` | `lt_servicebus_queue_name` output |
-| `LT_BLOB_ACCOUNT_NAME` | `lt_blob_account_name` output |
-| `LT_BLOB_CONTAINER_NAME` | `lt_blob_container_name` output |
-| `LT_APEX_CALLBACK_BASE_URL` | Host that should receive runner ingest (sticky per slot: staging URL vs prod URL) |
-| `LT_RUNNER_CALLBACK_TOKEN` | Short-term shared ingest bearer (GitHub secret → App Service / job) |
-| `LT_CALLBACK_TOKEN_AUDIENCE` | Long-term only — when `lt_enable_entra_ingest_app=true` |
-| `LT_RUNNER_ALLOWED_CLIENT_IDS` | Long-term only — runner MI client ID |
-
-### Runner callback auth
-
-**Short-term (default):** shared bearer `LT_RUNNER_CALLBACK_TOKEN` on App Service and
-the Container Apps Job. Set via GitHub environment secret `LT_RUNNER_CALLBACK_TOKEN`
-(deploy / pr-tests pipelines) and optionally `var.lt_runner_callback_token` for the job.
-
-**Long-term:** set `lt_enable_entra_ingest_app = true` after the apply identity has
-Graph `Application.ReadWrite.*` + `AppRoleAssignment.ReadWrite.All`. Terraform then
-creates `apex-lt-ingest-{environment}` + `LoadTest.Runner` role assignment; wire
-`LT_CALLBACK_TOKEN_AUDIENCE` / `LT_RUNNER_ALLOWED_CLIENT_IDS` and remove the shared
-secret.
-
-### KEDA scale-rule authentication
-
-The Container Apps Job event trigger must supply a Service Bus **connection**
-setting. Putting `clientId` in scale-rule metadata alone is not enough — KEDA
-fails with `error parsing azure service bus metadata: no connection setting given`
-and never starts executions (runs stay `dispatched`).
-
-Until the module is on **azurerm >= 4.73** (which supports scale-rule
-`identity_id`), Terraform wires a namespace SAS with **Manage** rights
-(`lt-keda-listen`) into a job secret `lt-keda-sb-connection` and references it
-from the scale rule `authentication` block (`trigger_parameter = connection`).
-KEDA's Service Bus scaler calls the management API for queue length — Listen-only
-returns `401 Manage,EntityRead claims required` and jobs never start.
-Runner **message receive** still uses the user-assigned MI (Data Receiver) —
-the SAS is only for KEDA queue-length polling.
-
-Smoke signal: Container Apps system logs must **not** show repeating
-`KEDAScalerFailed` / `ScaledJobCheckFailed` after apply.
-
-### Concurrency guardrail
-
-`lt_max_executions` (default **2**) sets the KEDA `max-executions` on the
-Container Apps Job. This enforces the PRD platform-wide concurrency limit of
-1–2. Messages beyond the cap wait on the Service Bus queue rather than
-launching extra executions.
-
-### VNet integration (required for non-prod target reachability)
-
-Provide `lt_vnet_subnet_id` pointing to a subnet delegated to
-`Microsoft.App/environments`. Without it, the CAE is provisioned without VNet
-integration (suitable for initial stand-up / validation); runner egress to
-VNet-peered non-prod targets will fail until the subnet is wired.
-
-```bash
-# Example var for dev
-lt_vnet_subnet_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Network/virtualNetworks/<vnet>/subnets/snet-apex-lt-dev"
-```
-
-### Runner image (Lane B)
-
-Terraform provisions a dedicated Basic ACR (`acrapexlt{environment}`) and wires
-the Container Apps Job to pull via the runner MI (`AcrPull` + `registry` block).
-
-CI publishes the Apex runner on every PR deploy (`pr-tests.yml`) and production
-staging deploy (`deploy.yml`) via `scripts/ci/publish-lt-k6-runner.sh`:
-
-1. `docker build -f runners/load-test-k6/Dockerfile` (requires prior `npm run build`)
-2. Push `apex-lt-k6:<git-sha>` and `:latest` to the env ACR
-3. `az containerapp job update --image …:<git-sha>`
-
-Terraform **ignores** job image drift after apply so CI updates are not reverted.
-The initial `var.lt_runner_image` placeholder (`grafana/k6:latest`) is only used
-until the first successful publish.
-
-**GitHub environment variables** (set per `dev` / `prd`):
-
-| Variable | Example (dev) |
-|----------|----------------|
-| `LT_ACR_NAME` | `acrapexltdev` |
-| `LT_CONTAINER_APP_JOB_NAME` | `caj-apex-lt-dev` |
-| `LT_RESOURCE_GROUP` | `rg-scrum-dev` (optional; PR defaults to this, prod defaults to `RESOURCE_GROUP_NAME`) |
-
-Grant the deploy SP **AcrPush** on the ACR (Terraform:
-`lt_acr_push_principal_ids = ["<sp-object-id>"]`, or one-time
-`az role assignment create --role AcrPush …`).
+Terraform provisions `azurerm_container_registry.lt` (Basic SKU) in `infra/ai-runs-acr.tf`.
+CI publishes worker images (AI-runs, interactive runtime, repo-read, cursor-cloud) to this
+registry. The historical resource address and name are unchanged from the retired Load Test
+module so existing pulls keep working.
 
 ```bash
 terraform output lt_acr_name
 terraform output lt_acr_login_server
 ```
 
-Optional: pin a digest in `lt_runner_image` for a controlled roll-forward; CI will
-still overwrite the live job image on the next deploy.
-
-### Non-prod verification (load-test module)
-
-After initializing against `backend/dev.hcl` and confirming the `MSS-DevTest` subscription:
-
-```bash
-terraform fmt -check
-terraform validate
-terraform plan
-
-# After apply:
-terraform output lt_servicebus_namespace_name
-terraform output lt_container_app_job_name
-terraform output lt_runner_identity_client_id
-```
-
-Smoke checks:
-1. Verify Service Bus namespace name starts with `sbns-apex-lt-` and is **not** the shared async namespace.
-2. Confirm Container Apps Job `caj-apex-lt-dev` references the expected runner image.
-3. Confirm KEDA scale rule `lt-servicebus-keda` is present on the job, binds to `lt-dispatch`, and authenticates via secret `lt-keda-sb-connection` (not metadata `clientId` alone).
-4. Confirm `max_executions` is 1 or 2. Confirm system logs are free of `KEDAScalerFailed`.
-5. Confirm `lt-artifacts` container exists on the shared storage account with the 90-day lifecycle rule.
-6. **Negative check:** Attempt queue receive and blob write with a non-module identity; both must be denied by Azure RBAC (VT-04).
+Grant deploy automation **AcrPush** via `lt_acr_push_principal_ids` (or a one-time
+`az role assignment create --role AcrPush …`). Worker managed identities receive
+**AcrPull** in their respective modules.
 
 ---
 
@@ -632,7 +445,7 @@ remains inert behind the disabled feature flag.
 | Runner MI | Azure Service Bus Data **Receiver** | `ai-runs-background` queue |
 | Runner MI | Key Vault Secrets **User** | Dedicated `kv-apex-ai-{environment}` vault, or `var.ai_runs_key_vault_id` override |
 | Each ID in `ai_runs_key_vault_secrets_officer_ids` | Key Vault Secrets **Officer** | Dedicated vault only, so apply can write `cursor-api-key` |
-| Runner MI | **AcrPull** | load-test ACR (`acrapexlt*`) |
+| Runner MI | **AcrPull** | shared ACR (`acrapexlt*`) |
 | Apex API (system identity) | Azure Service Bus Data **Sender** | `ai-runs-background` queue (no receive) |
 | Runner MI | `AiRun.Runner` app role | Entra app when `enable_ai_runs_entra_app=true` |
 | `mi-apex-insights-reader-dev` | Monitoring Reader, Log Analytics Reader, and Reader on MaxView production telemetry | Assigned outside this module. Apply does not create or remove those role assignments. |

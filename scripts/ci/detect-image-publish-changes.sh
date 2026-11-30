@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Detect whether runner/image sources changed between BASE_SHA and HEAD_SHA.
 # Writes GitHub Actions outputs:
-#   load_test_runner, ai_runs_worker, ai_runs_interactive, ai_runs_documents_v2,
+#   ai_runs_worker, ai_runs_interactive, ai_runs_documents_v2,
 #   ai_runs_visual, ai_orchestrator, repo_read_service  (true|false)
 #   <name>_tag  src-<hash> fingerprint of everything the image copies in, at
 #               HEAD_SHA. Dev deploys use it as IMAGE_TAG so an image whose
@@ -40,12 +40,6 @@ detect() {
     git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- "$@" || true
   fi
 }
-
-detect load_test_runner \
-  runners/load-test-k6/ \
-  scripts/ci/publish-lt-k6-runner.sh \
-  src/server/services/loadTestRunner/ \
-  src/shared/types/loadTest.ts
 
 detect ai_runs_worker \
   runners/ai-runs/ \

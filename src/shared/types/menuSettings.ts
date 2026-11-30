@@ -11,7 +11,6 @@ export type MenuItemKey =
   | 'feature-requests'
   | 'ai-cost'
   | 'design-module'
-  | 'load-tests'
   | 'diagrams'
   | 'work-board'
   | 'playbooks'
@@ -34,7 +33,6 @@ export const CONFIGURABLE_MENU_ITEMS: { key: MenuItemKey; label: string }[] = [
   { key: 'feature-requests', label: 'Apex Backlog' },
   { key: 'ai-cost', label: 'AI Cost Analytics' },
   { key: 'design-module', label: 'Design Module' },
-  { key: 'load-tests', label: 'Load Tests' },
   { key: 'diagrams', label: 'Diagrams' },
   { key: 'work-board', label: 'Work Board' },
   { key: 'playbooks', label: 'Playbooks' },

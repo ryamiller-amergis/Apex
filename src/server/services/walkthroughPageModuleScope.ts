@@ -200,25 +200,6 @@ const PAGE_MODULE_BY_MENU_KEY: Record<
       },
     ],
   },
-  'load-tests': {
-    pageEntries: [
-      {
-        component: 'src/client/components/LoadTestsListPage.tsx',
-        routePattern: '/load-tests',
-        suggestedRoute: '/load-tests',
-      },
-      {
-        component: 'src/client/components/LoadTestDefinitionBuilderView.tsx',
-        routePattern: '/load-tests/:definitionId',
-        suggestedRoute: '/load-tests',
-      },
-      {
-        component: 'src/client/components/LoadTestRunDetailView.tsx',
-        routePattern: '/load-tests/runs/:runId',
-        suggestedRoute: '/load-tests',
-      },
-    ],
-  },
   diagrams: {
     pageEntries: [
       {
@@ -355,11 +336,6 @@ const FIXED_PAGE_MODULES: readonly WalkthroughPageModuleContext[] = [
         component: 'src/client/components/AdminNotifications.tsx',
         routePattern: '/admin/notifications',
         suggestedRoute: '/admin/notifications',
-      },
-      {
-        component: 'src/client/components/LoadTestAllowlistSettings.tsx',
-        routePattern: '/admin/load-test-targets',
-        suggestedRoute: '/admin/load-test-targets',
       },
     ],
   },

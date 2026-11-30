@@ -4075,7 +4075,6 @@ export function isInteractiveWorkspaceBoundSkill(
   if (!normalized) return false;
   return (
     normalized.includes('walkthrough-') ||
-    normalized.includes('k6-load-test') ||
     normalized.includes('/ui-lab/') ||
     normalized.includes('design-module-') ||
     normalized.includes('feature-request-analysis') ||

@@ -1002,7 +1002,6 @@ describe('project-settings effort levels', () => {
       technicalEffort: 'medium',
       issueEffort: 'high',
       calendarAssistantEffort: 'low',
-      loadTestGenerationEffort: 'medium',
       designModuleEffort: 'high',
       designModuleScopingEffort: null,
       defaultEffort: 'medium',

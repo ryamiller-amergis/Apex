@@ -167,7 +167,6 @@ export interface ProjectEffortSettings {
   technicalEffort?: EffortLevel | null;
   issueEffort?: EffortLevel | null;
   calendarAssistantEffort?: EffortLevel | null;
-  loadTestGenerationEffort?: EffortLevel | null;
   designModuleEffort?: EffortLevel | null;
   designModuleScopingEffort?: EffortLevel | null;
   /** Reasoning effort override for ServiceNow incident triage runs. */
@@ -290,8 +289,6 @@ export interface ProjectSkillConfig extends ProjectEffortSettings {
   uiLabSkillPath?: string | null;
   calendarAssistantSkillPath?: string | null;
   calendarAssistantModel?: string | null;
-  loadTestGenerationSkillPath?: string | null;
-  loadTestGenerationModel?: string | null;
   /** Skill used to generate Design Module architecture documents. */
   designModuleSkillPath?: string | null;
   /** Model override for Design Module architecture document generation. */
@@ -398,8 +395,6 @@ export interface UpsertProjectSkillConfigRequest extends ProjectEffortSettings {
   uiLabSkillPath?: string | null;
   calendarAssistantSkillPath?: string | null;
   calendarAssistantModel?: string | null;
-  loadTestGenerationSkillPath?: string | null;
-  loadTestGenerationModel?: string | null;
   designModuleSkillPath?: string | null;
   designModuleModel?: string | null;
   designModuleScopingSkillPath?: string | null;
@@ -500,8 +495,6 @@ export interface ProjectSkillConfigResponse extends ProjectEffortSettings {
   homePillsConfigured?: boolean;
   approvalMode?: ApprovalMode;
   approvalModes?: ModuleApprovalModes;
-  loadTestGenerationSkillPath?: string | null;
-  loadTestGenerationModel?: string | null;
   designModuleSkillPath?: string | null;
   designModuleModel?: string | null;
   designModuleScopingSkillPath?: string | null;

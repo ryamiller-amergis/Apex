@@ -25,7 +25,7 @@ For a full product overview, see [`context.md`](./context.md). For agent and con
 - Shared local env files from the team (preferred) — or values to fill `.env` yourself
 - Azure DevOps access / PAT with Work Items (Read, Write) permissions
 - Azure AD app registration configured for local sign-in (redirect: `http://localhost:3001/auth/callback`)
-- Docker Desktop (required to build/run the load-test k6 runner image locally; not required for day-to-day `npm run dev`)
+- Docker Desktop (optional; only needed to build container worker images locally)
 
 ### Windows developer tooling (Chocolatey)
 
@@ -56,9 +56,8 @@ choco install postgresql16 -y          # local DB option; skip if you use a shar
 choco install azure-cli -y             # Azure AD/ACR/Key Vault/Service Bus auth from the host
 choco install terraform -y             # work under infra/ (fmt/validate/plan)
 
-# --- Load-test runner (FEAT-008) ---
-choco install docker-desktop -y        # required to `docker build` / run runners/load-test-k6
-choco install k6 -y                    # optional: host k6 without the Docker image
+# --- Optional container builds ---
+choco install docker-desktop -y        # `docker build` for runners/ when needed
 
 # --- E2E (Playwright browsers are installed via npm, not Chocolatey) ---
 # After npm install:
@@ -76,8 +75,7 @@ git --version
 psql --version           # if you installed local Postgres
 az version               # if you installed Azure CLI
 terraform version        # if you installed Terraform
-docker version           # if you will build the load-test runner
-k6 version               # optional host k6
+docker version           # if you will build container runners locally
 ```
 
 | Tool | Chocolatey package | Needed for |
@@ -87,8 +85,7 @@ k6 version               # optional host k6
 | PostgreSQL 14+ | `postgresql16` (or similar) | Local `DATABASE_URL` / `aipilot` DB |
 | Azure CLI | `azure-cli` | Optional cloud auth from the host |
 | Terraform | `terraform` | Optional `infra/` work |
-| Docker Desktop | `docker-desktop` | Load-test k6 runner image (`runners/load-test-k6`) |
-| k6 | `k6` | Optional host smoke without Docker |
+| Docker Desktop | `docker-desktop` | Optional local `docker build` for `runners/` |
 
 Playwright Chromium is **not** a Chocolatey package — after `npm install`, run `npm run playwright:install` when you need e2e.
 
