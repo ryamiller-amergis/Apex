@@ -40,6 +40,17 @@ describe('recommendImplementationSkill', () => {
     }).skillName).toBe('fullstack-node-bff');
   });
 
+  it('uses the project development skill over a built-in name when the repo has it installed', () => {
+    expect(recommendImplementationSkill({
+      workItemType: 'Technical Backlog Item',
+      skills,
+      configuredSkillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+    })).toMatchObject({
+      skillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+      skillName: 'dev-orchestrator',
+    });
+  });
+
   it('falls back to the project development skill when the preferred skill is missing', () => {
     expect(recommendImplementationSkill({
       workItemType: 'Technical Backlog Item',
