@@ -44,6 +44,16 @@ jest.mock('../services/playbookSteps/cursorAgentCompletion', () => ({
   cursorAgentCompletionOutput: (...a: unknown[]) => cursorAgentCompletionOutput(...a),
 }));
 
+const cloudAgentCompletionOutput = jest.fn();
+jest.mock('../services/playbookSteps/cloudAgentCompletion', () => ({
+  cloudAgentCompletionOutput: (...a: unknown[]) => cloudAgentCompletionOutput(...a),
+}));
+
+const notifyPlaybookRunExpired = jest.fn();
+jest.mock('../services/playbookExpiryNotifyService', () => ({
+  notifyPlaybookRunExpired: (...a: unknown[]) => notifyPlaybookRunExpired(...a),
+}));
+
 const recordInteractiveTurnFinished = jest.fn();
 const warnInteractiveExpiring = jest.fn();
 jest.mock('../services/playbookSteps/agentTaskChat', () => ({
@@ -107,6 +117,8 @@ beforeEach(() => {
   resumeStepRun.mockResolvedValue(true);
   failStepRun.mockResolvedValue(undefined);
   cursorAgentCompletionOutput.mockResolvedValue({ agentRunId: 'agent-run-1', completedAt: 'x' });
+  cloudAgentCompletionOutput.mockResolvedValue({ runId: 'agent-run-1', status: 'completed', pullRequestUrl: null });
+  notifyPlaybookRunExpired.mockResolvedValue(undefined);
 });
 
 describe('a finished agent run found by the sweep', () => {
@@ -179,6 +191,42 @@ describe('a finished agent run found by the sweep', () => {
     expect(resumeStepRun).toHaveBeenCalledTimes(1);
   });
 
+  it('resumes a cloud-agent step with its pull request output', async () => {
+    cloudAgentCompletionOutput.mockResolvedValue({
+      runId: 'agent-run-1',
+      status: 'completed',
+      pullRequestUrl: 'https://dev.azure.com/org/p/_git/r/pullrequest/7',
+    });
+    sweepFinds([stranded({ stepType: 'cloud-agent', outputInline: null })]);
+
+    const outcome = await runReconciliationPass({ clock: () => NOW });
+
+    expect(cloudAgentCompletionOutput).toHaveBeenCalledWith('agent-run-1');
+    expect(cursorAgentCompletionOutput).not.toHaveBeenCalled();
+    expect(resumeStepRun).toHaveBeenCalledWith({
+      stepRunId: 'step-run-1',
+      output: expect.objectContaining({ pullRequestUrl: 'https://dev.azure.com/org/p/_git/r/pullrequest/7' }),
+    });
+    expect(outcome).toMatchObject({ resumed: 1 });
+  });
+
+  it('records the other steps when one step cannot be recorded', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    cloudAgentCompletionOutput.mockRejectedValueOnce(new Error('bad output'));
+    sweepFinds([
+      stranded({ stepRunId: 'broken', stepType: 'cloud-agent', outputInline: null }),
+      stranded({ stepRunId: 'solo', outputInline: null }),
+    ]);
+
+    const outcome = await runReconciliationPass({ clock: () => NOW });
+
+    expect(resumeStepRun).toHaveBeenCalledTimes(1);
+    expect(resumeStepRun).toHaveBeenCalledWith(expect.objectContaining({ stepRunId: 'solo' }));
+    expect(outcome).toMatchObject({ resumed: 1 });
+    expect(outcome.error).toBeUndefined();
+    warn.mockRestore();
+  });
+
   it('handles a mix of both modes in one pass', async () => {
     sweepFinds([
       stranded({ stepRunId: 'chat', outputInline: draft, agentRunId: 'run-chat' }),
@@ -219,6 +267,52 @@ describe('an Agent task that passed its deadline', () => {
     expect(getDesignDoc).not.toHaveBeenCalled();
     expect(selectQueue).toHaveLength(0);
     expect(outcome).toMatchObject({ expired: 1, orphaned: 0 });
+  });
+});
+
+describe('a run the sweep expires', () => {
+  it('tells people which step ran out of time', async () => {
+    updateReturning.mockResolvedValue([
+      { id: 'gate-run-1', runId: 'run-1', stepId: 'approve-fix', stepType: 'approval-gate', outputInline: null },
+    ]);
+    sweepFinds([]);
+
+    await runReconciliationPass({ clock: () => NOW });
+
+    expect(notifyPlaybookRunExpired).toHaveBeenCalledWith({
+      runId: 'run-1',
+      stepRunId: 'gate-run-1',
+      stepId: 'approve-fix',
+      isGate: true,
+    });
+  });
+
+  it('does not tell anyone when the run had already ended', async () => {
+    updateReturning
+      .mockResolvedValueOnce([
+        { id: 'gate-run-1', runId: 'run-1', stepId: 'approve-fix', stepType: 'approval-gate', outputInline: null },
+      ])
+      .mockResolvedValueOnce([]);
+    sweepFinds([]);
+
+    await runReconciliationPass({ clock: () => NOW });
+
+    expect(notifyPlaybookRunExpired).not.toHaveBeenCalled();
+  });
+
+  it('tells the approvers of every gate that expired with the run in the same pass', async () => {
+    updateReturning
+      .mockResolvedValueOnce([
+        { id: 'gate-a', runId: 'run-1', stepId: 'approve-a', stepType: 'approval-gate', outputInline: null },
+        { id: 'gate-b', runId: 'run-1', stepId: 'approve-b', stepType: 'approval-gate', outputInline: null },
+      ])
+      .mockResolvedValueOnce([{ id: 'run-1' }])
+      .mockResolvedValueOnce([]);
+    sweepFinds([]);
+
+    await runReconciliationPass({ clock: () => NOW });
+
+    expect(notifyPlaybookRunExpired.mock.calls.map(([input]) => input.stepRunId)).toEqual(['gate-a', 'gate-b']);
   });
 });
 

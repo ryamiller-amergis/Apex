@@ -255,9 +255,10 @@ export async function decideGate(input: {
     || eligible.every((decision) => decision.decision === 'approved');
   if (!complete) return { outcome: 'recorded', advanced: false };
 
+  const note = input.comment?.trim();
   const moved = await resumeStepRun({
     stepRunId: gate.stepRunId,
-    output: { decision: input.decision, decidedBy: input.userId },
+    output: { decision: input.decision, decidedBy: input.userId, ...(note ? { note } : {}) },
   });
   return moved
     ? { outcome: 'recorded', advanced: true, stepId: gate.stepId }

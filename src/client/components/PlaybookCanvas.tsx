@@ -427,6 +427,7 @@ function PlaybookCanvasInner({
         elementsSelectable={!readOnly || Boolean(onSelectNode)}
         deleteKeyCode={readOnly ? null : ['Delete', 'Backspace']}
         fitView
+        minZoom={0.1}
         fitViewOptions={{ padding: 0.35, maxZoom: 1 }}
         attributionPosition="top-right"
         onNodeClick={(_, node) => onSelectNode?.(node.id)}

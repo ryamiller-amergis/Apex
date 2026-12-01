@@ -90,6 +90,20 @@ describe('VT-22 — an approval resumes the gate', () => {
     const call = resumeStepRun.mock.calls[0]?.[0] as { output?: Record<string, unknown> };
     expect(JSON.stringify(call?.output ?? {})).toContain('rejected');
   });
+
+  it('puts the decider\'s note on the output for the steps after the gate', async () => {
+    await decide({ note: '  Go with Option B.  ' });
+
+    const call = resumeStepRun.mock.calls[0]?.[0] as { output?: Record<string, unknown> };
+    expect(call?.output).toEqual({ decision: 'approved', decidedBy: INITIATOR, note: 'Go with Option B.' });
+  });
+
+  it('leaves the note off when it is blank', async () => {
+    await decide({ note: '   ' });
+
+    const call = resumeStepRun.mock.calls[0]?.[0] as { output?: Record<string, unknown> };
+    expect(call?.output).not.toHaveProperty('note');
+  });
 });
 
 describe('VT-23 — a second decision on the same gate is a no-op', () => {

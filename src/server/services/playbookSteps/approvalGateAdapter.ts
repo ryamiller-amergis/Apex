@@ -166,6 +166,8 @@ export async function submitApprovalDecision(input: {
   decision: ApprovalDecision;
   /** When given, the step must belong to this run. The route passes the id from its path. */
   runId?: string;
+  /** Later steps read it as `${steps.<gate>.note}`. */
+  note?: string;
 }): Promise<ApprovalSubmissionResult> {
   const [row] = await db
     .select({
@@ -228,9 +230,11 @@ export async function submitApprovalDecision(input: {
    * the two, the gate may have been decided or swept. `resumeStepRun` only moves a row still marked
    * suspended, so the second of two concurrent submissions moves nothing and is told so.
    */
+  const note = input.note?.trim();
   const output = parseStepOutput(STEP_TYPE, {
     decision: input.decision,
     decidedBy: input.deciderUserId,
+    ...(note ? { note } : {}),
   });
   const moved = await resumeStepRun({
     stepRunId: input.stepRunId,

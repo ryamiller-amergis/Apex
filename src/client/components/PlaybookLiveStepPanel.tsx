@@ -5,6 +5,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Clock, Loader2, Maximize2, Minimize2, X } from 'lucide-react';
+import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
 import type {
   PlaybookStepRun,
   PlaybookSuspensionDetail,
@@ -17,6 +18,7 @@ import {
 } from '../hooks/usePlaybookRuns';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 import { MarkdownWithMermaid } from './MarkdownWithMermaid';
+import { readableMarkdown } from '../utils/htmlToMarkdown';
 import { stepStatusLabel } from './playbookStatusFormat';
 import { stepMeta } from './playbookStepCatalog';
 import {
@@ -38,7 +40,7 @@ interface PlaybookLiveStepPanelProps {
   /** The agent report this approval is about, when an earlier step saved one. */
   report?: string | null;
   /** Pending while the graph is still loading. Unavailable when the graph failed to load. */
-  reportStatus?: 'pending' | 'ready' | 'unavailable';
+  reportStatus?: 'pending' | 'ready' | 'unavailable' | 'load-failed';
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
@@ -72,6 +74,12 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     && suspension?.stepId === step.stepId
     && suspension.reason === 'approval_gate';
   const decision = usePlaybookGateDecision(project, runId, step.id);
+  const [gateNote, setGateNote] = useState('');
+  const decideGate = (value: 'approved' | 'rejected') => decision.mutate({
+    decision: value,
+    ...(gateNote.trim() ? { comment: gateNote.trim() } : {}),
+  });
+  const gateSubject = deciding && typeof step.inputInline?.subject === 'string' ? step.inputInline.subject : '';
   // An Agent task is one step type; the chat draft on its row marks one that runs an interactive Skill.
   const chatting = isAgent && isInteractiveTaskDraft(step.outputInline) && step.status === 'suspended';
   const nowDoing = live && !(chatting && !step.agentRunId) ? activity.data?.agentRun?.label ?? null : null;
@@ -345,24 +353,45 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
               ) : null}
               {deciding ? (
                 <div className={styles.decision} {...{ 'data-testid': 'playbook-live-step-decision' }}>
+                  {gateSubject ? <p className={styles.decisionSubject}>{gateSubject}</p> : null}
                   <p className={styles.decisionLead}>
-                    Approve to let the next step run, or reject to stop this run.
+                    Read what the agent wrote, then decide. The steps after this approval decide what approve and reject do.
                   </p>
-                  {report ? <pre className={styles.decisionReport}>{report}</pre> : (
+                  {report ? (
+                    <div
+                      className={`${styles.decisionReport} ${styles.decisionReportRendered}`}
+                      {...{ 'data-testid': 'playbook-live-step-report' }}
+                    >
+                      <MarkdownWithMermaid content={readableMarkdown(report)} />
+                    </div>
+                  ) : (
                     <p className={styles.decisionMissing}>
                       {reportStatus === 'pending'
                         ? 'Loading the finding…'
                         : reportStatus === 'unavailable'
                           ? 'The playbook graph did not load, so the finding cannot be shown yet.'
+                          : reportStatus === 'load-failed'
+                            ? 'The finding could not be loaded. Open the agent step to read it.'
                           : 'The agent step did not save a report, so there is nothing here to read. Open the agent step and check its log.'}
                     </p>
                   )}
+                  <label className={styles.decisionNote}>
+                    Note for the next steps (optional)
+                    <textarea
+                      value={gateNote}
+                      onChange={(event) => setGateNote(event.target.value)}
+                      maxLength={PLAYBOOK_GATE_NOTE_MAX}
+                      placeholder="For example: Go with Option B."
+                      disabled={decision.isPending}
+                      {...{ 'data-testid': 'playbook-live-step-note' }}
+                    />
+                  </label>
                   <div className={styles.decisionActions}>
                     <button
                       type="button"
                       className={styles.approve}
                       disabled={decision.isPending}
-                      onClick={() => decision.mutate({ decision: 'approved' })}
+                      onClick={() => decideGate('approved')}
                       {...{ 'data-testid': 'playbook-live-step-approve' }}
                     >
                       {decision.isPending ? 'Saving…' : 'Approve'}
@@ -371,7 +400,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                       type="button"
                       className={styles.reject}
                       disabled={decision.isPending}
-                      onClick={() => decision.mutate({ decision: 'rejected' })}
+                      onClick={() => decideGate('rejected')}
                       {...{ 'data-testid': 'playbook-live-step-reject' }}
                     >
                       Reject

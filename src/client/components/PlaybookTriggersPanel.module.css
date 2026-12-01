@@ -96,6 +96,24 @@
   cursor: pointer;
 }
 
+.rowActionDanger {
+  color: var(--error-color);
+  border-color: color-mix(in srgb, var(--error-color) 40%, var(--border-color));
+}
+
+.rowAction:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.formTitle {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
 .save {
   border-color: var(--accent-color);
   background: var(--accent-color);

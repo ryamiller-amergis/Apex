@@ -1088,6 +1088,59 @@ export class AzureDevOpsService {
     });
   }
 
+  /** The identity that created a work item, to mention in a comment. */
+  async getWorkItemCreatorIdentity(id: number): Promise<{ id: string; displayName: string } | null> {
+    return retryWithBackoff(async () => {
+      const witApi = await this.connection.getWorkItemTrackingApi();
+      const workItem = await witApi.getWorkItem(id, ['System.CreatedBy'], undefined, undefined, this.project);
+      const createdBy = workItem?.fields?.['System.CreatedBy'] as { id?: string; displayName?: string } | undefined;
+      return createdBy?.id && createdBy.displayName ? { id: createdBy.id, displayName: createdBy.displayName } : null;
+    });
+  }
+
+  /**
+   * A team, group, or user to mention, found by its exact display name. A near match is not used,
+   * because mentioning the wrong group emails the wrong people.
+   */
+  async findMentionIdentity(name: string): Promise<{ id: string; displayName: string } | null> {
+    const trimmed = name.trim().replace(/^@+/, '').trim();
+    if (!trimmed) return null;
+    const wanted = trimmed.toLowerCase();
+    // Azure DevOps names a project group "[Project]\Group Name"; people type the part after it.
+    const bareName = (displayName: string) => displayName.trim().replace(/^\[[^\]]*\]\\/, '');
+    const coreApi = await this.connection.getCoreApi();
+    const teams = await coreApi.getTeams(this.project, undefined, 1000);
+    const team = (teams ?? []).find((item) => item.name?.trim().toLowerCase() === wanted);
+    if (team?.id && team.name) return { id: team.id, displayName: team.name };
+
+    const pat = process.env.ADO_PAT;
+    if (!pat) return null;
+    const org = this.organization.replace(/\/$/, '');
+    const response = await fetch(`${org}/_apis/IdentityPicker/Identities?api-version=5.0-preview.1`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`:${pat}`).toString('base64')}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: trimmed,
+        identityTypes: ['group', 'user'],
+        operationScopes: ['ims', 'source'],
+        options: { MinResults: 1, MaxResults: 10 },
+      }),
+    });
+    if (!response.ok) throw new Error(`Azure DevOps identity search failed: ${response.status}`);
+    const body = await response.json() as {
+      results?: Array<{ identities?: Array<{ localId?: string; displayName?: string }> }>;
+    };
+    const match = (body.results ?? [])
+      .flatMap((result) => result.identities ?? [])
+      .find((identity) => identity.displayName && bareName(identity.displayName).toLowerCase() === wanted);
+    return match?.localId && match.displayName
+      ? { id: match.localId, displayName: bareName(match.displayName) }
+      : null;
+  }
+
   /**
    * Append a tag to an ADO work item's System.Tags field (semicolon-separated).
    * No-ops if the tag is already present. Case-insensitive duplicate check.
@@ -1101,6 +1154,19 @@ export class AzureDevOpsService {
       if (currentTags.some(t => t.toLowerCase() === tag.toLowerCase())) return;
       const newTags = [...currentTags, tag].join('; ');
       await witApi.updateWorkItem({}, [{ op: 'add', path: '/fields/System.Tags', value: newTags }], id, this.project);
+    });
+  }
+
+  /** Remove a tag from System.Tags. No-ops if the tag is absent. Case-insensitive match. */
+  async removeTagFromWorkItem(id: number, tag: string): Promise<void> {
+    return retryWithBackoff(async () => {
+      const witApi = await this.connection.getWorkItemTrackingApi();
+      const workItem = await witApi.getWorkItem(id, ['System.Tags'], undefined, undefined, this.project);
+      const existing: string = workItem.fields?.['System.Tags'] ?? '';
+      const currentTags = existing.split(';').map(t => t.trim()).filter(Boolean);
+      const kept = currentTags.filter(t => t.toLowerCase() !== tag.toLowerCase());
+      if (kept.length === currentTags.length) return;
+      await witApi.updateWorkItem({}, [{ op: 'replace', path: '/fields/System.Tags', value: kept.join('; ') }], id, this.project);
     });
   }
 

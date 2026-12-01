@@ -18,6 +18,7 @@ import {
   customPromptForCloudAgentLaunch,
   guidedCloudJobById,
   injectCloudAgentCustomPrompt,
+  playbookCloudAgentPrompt,
   recommendImplementationSkill,
   resolveCloudAgentLaunchSelection,
   type CloudAgentLaunchIntent,
@@ -848,6 +849,8 @@ export interface StartCloudAgentRunInput {
   skillPath?: string;
   /** Text from the start dialog. Resume ignores this and reuses the saved prompt. */
   customPrompt?: unknown;
+  /** A Playbook step's instructions. Used instead of `customPrompt`, with a higher length limit. */
+  playbookPrompt?: string;
   availableSkills?: CloudAgentSkillChoice[];
   allowedModelIds?: string[];
 }
@@ -1651,6 +1654,7 @@ function guidedTaskTitle(task: string): string {
 }
 
 async function resolveCloudAgentCustomPrompt(input: StartCloudAgentRunInput): Promise<string | null> {
+  if (input.playbookPrompt !== undefined) return playbookCloudAgentPrompt(input.playbookPrompt);
   const intent = input.intent ?? 'start';
   const prior = intent === 'resume'
     ? await loadPriorCloudAgentSettings({
