@@ -65,8 +65,8 @@ export const UnscheduledList: React.FC<UnscheduledListProps> = ({
         unique.add(item.workItemType);
       }
     });
-    // Ensure Bug is always available as an option
     unique.add('Bug');
+    unique.add('Production Issue');
     return Array.from(unique).sort();
   }, [workItems]);
 
@@ -180,6 +180,7 @@ export const UnscheduledList: React.FC<UnscheduledListProps> = ({
       'Product Backlog Item': 3,
       'Technical Backlog Item': 4,
       'Bug': 5,
+      'Production Issue': 6,
     };
 
     const sortItems = (items: HierarchicalItem[]) => {
@@ -322,6 +323,7 @@ export const UnscheduledList: React.FC<UnscheduledListProps> = ({
                    type === 'Epic' ? '👑 Epic' :
                    type === 'Feature' ? '⭐ Feature' :
                    type === 'Bug' ? '🐛 Bug' :
+                   type === 'Production Issue' ? '🚨 Prod Issue' :
                    type}
                 </option>
               ))}

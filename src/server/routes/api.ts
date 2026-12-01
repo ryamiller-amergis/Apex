@@ -2094,7 +2094,9 @@ router.get('/releases/:version/notes', async (req: Request, res: Response) => {
     // Group by work item type
     const features = workItems.filter(wi => wi.workItemType === 'Feature');
     const epics = workItems.filter(wi => wi.workItemType === 'Epic');
-    const bugs = workItems.filter(wi => wi.workItemType === 'Bug');
+    const bugs = workItems.filter(
+      (wi) => wi.workItemType === 'Bug' || wi.workItemType === 'Production Issue',
+    );
     
     if (format === 'markdown') {
       // Generate markdown format

@@ -261,7 +261,7 @@ export function createProductionMyWorkSummaryService(): MyWorkSummaryService {
           'SELECT [System.Id] FROM WorkItems',
           `WHERE [System.TeamProject] = '${escapedProject}'`,
           ...(scope === 'mine' ? [`AND [System.AssignedTo] = '${escapedAssignee}'`] : []),
-          "AND [System.WorkItemType] IN ('Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug')",
+          "AND [System.WorkItemType] IN ('Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')",
           `AND ([System.State] NOT IN ('Done', 'Closed', 'Removed') OR [System.ChangedDate] >= '${sinceDate}')`,
         ].join(' '),
         fields: ['System.Id', 'System.State', 'System.AssignedTo'],

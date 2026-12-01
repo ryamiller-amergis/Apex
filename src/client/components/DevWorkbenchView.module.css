@@ -304,6 +304,11 @@
   color: var(--error-color);
 }
 
+.type-production-issue {
+  background: color-mix(in srgb, #d97706 16%, transparent);
+  color: #d97706;
+}
+
 .type-pbi {
   background: color-mix(in srgb, var(--success-color) 15%, transparent);
   color: var(--success-color);

@@ -256,6 +256,34 @@ describe('releaseChangelogService — skill, platform awareness, and hierarchica
     );
   });
 
+  it('places Production Issues under Fixes & Reliability in fallback markdown', () => {
+    const fallbackMd = buildFallbackReleaseChangelogMarkdown({
+      epic: {
+        version: 'MV 1.0',
+        targetDate: '2027-01-01',
+        descriptionExcerpt: '',
+      },
+      configuredPlatforms: [],
+      platformsIncluded: [],
+      items: [
+        {
+          id: 700,
+          title: 'Payment gateway timeout',
+          workItemType: 'Production Issue',
+          state: 'Done',
+          tags: '',
+          descriptionExcerpt: '',
+          children: [],
+          platforms: [],
+          inferredPlatforms: [],
+        },
+      ],
+    });
+    expect(fallbackMd).toContain('## Fixes & Reliability');
+    expect(fallbackMd).toContain('**Payment gateway timeout**');
+    expect(fallbackMd).not.toContain('## Highlights');
+  });
+
   it('infers configured platforms from unmistakable title/description keywords when unassigned', () => {
     const platforms = [DESKTOP, MOBILE];
 
