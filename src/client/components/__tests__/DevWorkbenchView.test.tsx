@@ -36,6 +36,7 @@ jest.mock('../../hooks/useDevWorkbench', () => ({
     error: null,
   }),
   useCloudAgentActivityStream: jest.fn(),
+  useCloudAgentContext: jest.fn(),
   useCloudAgentRun: jest.fn(),
   useCloudAgentRunHistory: jest.fn(),
   useDevSession: jest.fn(),
@@ -109,6 +110,7 @@ import {
   useStartLocalFeature,
   useStartCloudAgentRun,
   useCloudAgentActivityStream,
+  useCloudAgentContext,
   useCloudAgentRun,
   useCloudAgentRunHistory,
   useDevSession,
@@ -321,6 +323,11 @@ describe('DevWorkbenchView', () => {
     (useCloudAgentActivityStream as jest.Mock).mockReturnValue({
       events: [],
       isConnected: false,
+      error: null,
+    });
+    (useCloudAgentContext as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
       error: null,
     });
     (useDevSession as jest.Mock).mockReturnValue({ data: undefined });
@@ -854,6 +861,49 @@ describe('DevWorkbenchView', () => {
     expect(screen.queryByText('Execution')).not.toBeInTheDocument();
     expect(screen.getByText('Run history')).toBeInTheDocument();
     expect(screen.getByText('Technical details')).toBeInTheDocument();
+  });
+
+  it('loads the cloud agent context only after View context is clicked, then copies it', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    mockCloudSession(cloudRun('completed'));
+    (useCloudAgentContext as jest.Mock).mockReturnValue({
+      data: { markdown: '# Cloud agent context\n\n- Branch: `feature/x`\n' },
+      isLoading: false,
+      error: null,
+    });
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: /i);
+
+    expect(useCloudAgentContext).toHaveBeenLastCalledWith('bc-agent-1', false);
+    expect(screen.queryByTestId('my-work-cloud-context-text-42')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('my-work-toggle-cloud-context-42'));
+
+    expect(useCloudAgentContext).toHaveBeenLastCalledWith('bc-agent-1', true);
+    expect(screen.getByTestId('my-work-cloud-context-text-42')).toHaveTextContent('Branch: `feature/x`');
+
+    fireEvent.click(screen.getByTestId('my-work-copy-cloud-context-42'));
+    expect(writeText).toHaveBeenCalledWith('# Cloud agent context\n\n- Branch: `feature/x`\n');
+  });
+
+  it('says context is unavailable when it cannot be loaded', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    mockCloudSession(cloudRun('completed'));
+    (useCloudAgentContext as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error('boom'),
+    });
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: /i);
+    fireEvent.click(screen.getByTestId('my-work-toggle-cloud-context-42'));
+
+    expect(screen.getByText('Context is unavailable.')).toBeInTheDocument();
+    expect(screen.getByTestId('my-work-copy-cloud-context-42')).toBeDisabled();
   });
 
   it('streams agent updates and tool activity into the cloud run drawer', () => {

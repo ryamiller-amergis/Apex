@@ -1,8 +1,17 @@
 import {
+  MAX_RESULT_SUMMARY_CHARS,
   buildBranchCheckoutCommands,
   buildBranchContinuePrompt,
   isSafeBranchName,
+  latestCloudAgentSummary,
 } from '../localBranchPrompt';
+
+const agentTurn = (...texts: string[]) => ({
+  type: 'agentConversationTurn',
+  turn: {
+    steps: texts.map((text) => ({ type: 'assistantMessage', message: { text } })),
+  },
+});
 
 describe('isSafeBranchName', () => {
   it.each(['feature/apex-feat-001-ab12cd', 'cursor/fix-42', 'release-1.2'])('accepts %s', (name) => {
@@ -46,5 +55,43 @@ describe('buildBranchContinuePrompt', () => {
     expect(prompt).not.toContain('Work item:');
     expect(prompt).not.toContain('Cloud agent:');
     expect(prompt).not.toContain('Pull request:');
+  });
+
+  it('adds the final report when there is one', () => {
+    const prompt = buildBranchContinuePrompt({ branchName: 'feature/x', title: 'T', resultSummary: 'Done.' });
+    expect(prompt).toContain("The cloud agent's final report:\nDone.");
+  });
+});
+
+describe('latestCloudAgentSummary', () => {
+  it('returns null when there are no runs', () => {
+    expect(latestCloudAgentSummary([])).toBeNull();
+  });
+
+  it('returns the last assistant message of the newest run', () => {
+    const runs = [
+      { createdAt: 1, turns: [agentTurn('old report')] },
+      { createdAt: 2, turns: [agentTurn('first step', 'final report')] },
+    ];
+    expect(latestCloudAgentSummary(runs)).toBe('final report');
+  });
+
+  it('skips shell turns and empty messages', () => {
+    const runs = [{
+      createdAt: 1,
+      turns: [
+        agentTurn('report'),
+        { type: 'shellConversationTurn', turn: {} },
+        agentTurn('   '),
+      ],
+    }];
+    expect(latestCloudAgentSummary(runs)).toBe('report');
+  });
+
+  it('caps long text', () => {
+    const long = 'x'.repeat(MAX_RESULT_SUMMARY_CHARS + 50);
+    const result = latestCloudAgentSummary([{ createdAt: 1, turns: [agentTurn(long)] }]);
+    expect(result).toHaveLength(MAX_RESULT_SUMMARY_CHARS + 1);
+    expect(result?.endsWith('…')).toBe(true);
   });
 });

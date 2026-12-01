@@ -118,6 +118,14 @@ export interface ExecutionSnapshot {
      */
     opensPullRequest?: boolean;
     guidedJobId?: string;
+    /**
+     * Cursor cloud agent this run continues instead of creating a new one.
+     * Set only on a resume with the same skill and model, so the agent keeps
+     * the context it already has.
+     */
+    reuseCloudAgentId?: string;
+    /** Short continuation message sent to `reuseCloudAgentId`. */
+    followUpPrompt?: string;
     /** The person's task text for a guided job. */
     task?: string;
     /** Extra instructions the developer added when starting or retrying this run. */

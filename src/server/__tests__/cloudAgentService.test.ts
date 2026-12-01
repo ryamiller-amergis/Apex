@@ -97,6 +97,7 @@ import {
   applyCloudAgentCompletion,
   buildCloudAgentPrompt,
   cancelCloudAgentRun,
+  steerCloudAgentRun,
   CloudAgentConflictError,
   cloudAgentPreIdentityTimeoutAt,
   evaluateCloudAgentEligibility,
@@ -104,6 +105,7 @@ import {
   getCloudAgentRunStatus,
   reconcileRunningCloudAgentRuns,
   startCloudAgentRun,
+  warmContinuationForWorkItem,
   type CloudAgentServiceDeps,
 } from '../services/cloudAgentService';
 import type { RunCheckResult } from '../../shared/types/agentRunLifecycle';
@@ -960,6 +962,71 @@ describe('Cloud Agent work-item PR integration (PBI-009 / TBI-008)', () => {
     expect(mockTransitionWorkItemForPullRequest).toHaveBeenCalledTimes(1);
     expect(mockTransitionWorkItemForPullRequest).toHaveBeenCalledWith('MaxView', 123);
     errorLog.mockRestore();
+  });
+});
+
+describe('steerCloudAgentRun', () => {
+  const mockSteer = jest.fn();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSteer.mockResolvedValue('delivered');
+  });
+
+  it('sends the message to the running Cursor run and returns the outcome', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run());
+
+    const result = await steerCloudAgentRun(SESSION_ID, USER_ID, 'Use the existing helper', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }));
+
+    expect(result).toEqual({ ok: true, outcome: 'delivered' });
+    expect(mockSteer).toHaveBeenCalledWith({
+      project: 'MaxView',
+      cloudAgentId: 'bc-agent-1',
+      cursorRunId: 'cursor-run-1',
+      prompt: 'Use the existing helper',
+    });
+  });
+
+  it('rejects a run that has already finished', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run({ status: 'completed' }));
+
+    await expect(steerCloudAgentRun(SESSION_ID, USER_ID, 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toThrow('already finished');
+    expect(mockSteer).not.toHaveBeenCalled();
+  });
+
+  it('rejects a run that has not started on Cursor yet', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run({ status: 'queued', cloudAgentIdentity: null, dispatchMessageId: null }));
+
+    await expect(steerCloudAgentRun(SESSION_ID, USER_ID, 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toThrow('has not started yet');
+    expect(mockSteer).not.toHaveBeenCalled();
+  });
+
+  it('reports an account that cannot steer cloud runs as a conflict', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run());
+    mockSteer.mockResolvedValue('unavailable');
+
+    await expect(steerCloudAgentRun(SESSION_ID, USER_ID, 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toThrow('cannot send messages');
+  });
+
+  it('does not reveal another developer\'s session', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(undefined);
+
+    await expect(steerCloudAgentRun(SESSION_ID, 'other-user', 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toMatchObject({ status: 404 });
+    expect(mockSteer).not.toHaveBeenCalled();
   });
 });
 
@@ -2440,5 +2507,57 @@ describe('reconcileRunningCloudAgentRuns', () => {
       dispatchMessageId: 'cursor-run-2',
     }));
     warn.mockRestore();
+  });
+});
+
+describe('warmContinuationForWorkItem', () => {
+  const snapshot = {
+    skillPath: '.cursor/skills/implement/SKILL.md',
+    model: 'claude-sonnet',
+    cloudAgent: { branchName: 'feature/wi-42-add-export' },
+  };
+  const source = {
+    cloudAgentIdentity: 'agent-42',
+    executionSnapshot: snapshot as never,
+  };
+
+  it('continues the earlier cloud agent on its branch when skill and model match', () => {
+    expect(warmContinuationForWorkItem({
+      source,
+      skillPath: '.cursor/skills/implement/SKILL.md',
+      model: 'claude-sonnet',
+    })).toEqual({ ok: true, cloudAgentId: 'agent-42', branchName: 'feature/wi-42-add-export' });
+  });
+
+  it('starts a new agent when the skill or model changed', () => {
+    expect(warmContinuationForWorkItem({
+      source,
+      skillPath: '.cursor/skills/other/SKILL.md',
+      model: 'claude-sonnet',
+    })).toEqual({ ok: false, reason: 'the skill or model changed' });
+    expect(warmContinuationForWorkItem({
+      source,
+      skillPath: '.cursor/skills/implement/SKILL.md',
+      model: 'gpt-5',
+    })).toEqual({ ok: false, reason: 'the skill or model changed' });
+  });
+
+  it('starts a new agent when the run never got a cloud agent', () => {
+    expect(warmContinuationForWorkItem({
+      source: { cloudAgentIdentity: null, executionSnapshot: snapshot as never },
+      skillPath: snapshot.skillPath,
+      model: snapshot.model,
+    })).toEqual({ ok: false, reason: 'the run has no cloud agent' });
+  });
+
+  it('starts a new agent when the run has no saved branch', () => {
+    expect(warmContinuationForWorkItem({
+      source: {
+        cloudAgentIdentity: 'agent-42',
+        executionSnapshot: { ...snapshot, cloudAgent: {} } as never,
+      },
+      skillPath: snapshot.skillPath,
+      model: snapshot.model,
+    })).toEqual({ ok: false, reason: 'the run has no branch' });
   });
 });

@@ -14,6 +14,8 @@ import {
   useCancelCloudAgentRun,
   useCloudAgentLaunchOptions,
   useStartCloudAgentRun,
+  useSteerCloudAgentRun,
+  type CloudAgentSteerOutcome,
 } from '../hooks/useDevWorkbench';
 import { useFeatureFlag, useFeatureFlags } from '../hooks/useFeatureFlags';
 import { CLOUD_AGENT_GUIDED_LAUNCH_FLAG, MY_WORK_CLOUD_AGENT_FLAG } from '../../shared/types/featureFlags';
@@ -44,6 +46,8 @@ import { LeftoverWorkList } from './LeftoverWorkList';
 import { CurrentRunChecksSummary } from './CurrentRunChecksSummary';
 import OpenBranchLocallyModal from './OpenBranchLocallyModal';
 import { isSafeBranchName } from '../utils/localBranchPrompt';
+import { copyToClipboard } from '../utils/clipboard';
+import { CloudAgentContextSection } from './CloudAgentContextSection';
 import {
   isInterviewableWorkItemType,
   toFeatureRequestInterviewPrefill,
@@ -312,23 +316,13 @@ interface CloudRunDrawerProps {
   sessionId: string | null;
   isLive: boolean;
   onClose: () => void;
+  /** Sends a follow-up to the cloud agent of the chosen earlier run. */
+  onContinueRun: (runId: string) => void;
+  continuePending: boolean;
   'data-testid'?: string;
 }
 
-/** Copies text without relying on clipboard permission being granted. */
-function copyToClipboard(value: string): void {
-  navigator.clipboard?.writeText(value).catch(() => {
-    const textarea = document.createElement('textarea');
-    textarea.value = value;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'absolute';
-    textarea.style.left = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand('copy');
-    document.body.removeChild(textarea);
-  });
-}
+const LIVE_RUN_STATUSES: ReadonlyArray<CloudAgentRunSummary['status']> = ['queued', 'dispatched', 'running'];
 
 const CopyableId: React.FC<{
   label: string;
@@ -445,12 +439,74 @@ function emptyActivityCopy(run: CloudAgentRunSummary): { title: string; detail: 
   }
 }
 
+const STEER_OUTCOME_NOTICE: Record<CloudAgentSteerOutcome, string> = {
+  delivered: 'Delivered to the running agent.',
+  queued: 'Cursor queued this as the next step.',
+  not_delivered: 'Cursor could not take it during this step. Send it again after the run finishes.',
+};
+
+/** Sends a message to a running Cloud Agent run. The activity stream shows the agent's reply. */
+const CloudRunSteerComposer: React.FC<{ sessionId: string; itemId: number }> = ({ sessionId, itemId }) => {
+  const steer = useSteerCloudAgentRun();
+  const [text, setText] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const trimmed = text.trim();
+
+  const handleSend = async () => {
+    if (!trimmed) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await steer.mutateAsync({ sessionId, prompt: trimmed });
+      setText('');
+      setNotice(STEER_OUTCOME_NOTICE[result.outcome]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send to the agent.');
+    }
+  };
+
+  return (
+    <div className={styles['run-steer']} {...{ 'data-testid': `my-work-cloud-run-steer-${itemId}` }}>
+      <label className={styles['run-steer-label']} htmlFor={`cloud-run-steer-${itemId}`}>
+        Send to the running agent
+      </label>
+      <div className={styles['run-steer-row']}>
+        <textarea
+          id={`cloud-run-steer-${itemId}`}
+          className={styles['run-steer-input']}
+          rows={2}
+          maxLength={4000}
+          value={text}
+          disabled={steer.isPending}
+          placeholder="Add a correction or a question for the agent"
+          onChange={(event) => setText(event.target.value)}
+          {...{ 'data-testid': `my-work-cloud-run-steer-input-${itemId}` }}
+        />
+        <button
+          className={styles['cloud-resume-btn']}
+          type="button"
+          disabled={!trimmed || steer.isPending}
+          onClick={() => void handleSend()}
+          {...{ 'data-testid': `my-work-cloud-run-steer-send-${itemId}` }}
+        >
+          {steer.isPending ? 'Sending…' : 'Send'}
+        </button>
+      </div>
+      {notice ? <p className={styles['run-steer-notice']} role="status">{notice}</p> : null}
+      {error ? <p className={styles['run-steer-error']} role="alert">{error}</p> : null}
+    </div>
+  );
+};
+
 const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
   item,
   run,
   sessionId,
   isLive,
   onClose,
+  onContinueRun,
+  continuePending,
   'data-testid': testId,
 }) => {
   const [drawerWidth, setDrawerWidth] = useState(readStoredRunDrawerWidth);
@@ -624,6 +680,10 @@ const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
             </div>
           </details>
 
+          {run.cloudAgentId ? (
+            <CloudAgentContextSection cloudAgentId={run.cloudAgentId} itemId={item.id} />
+          ) : null}
+
           <section className={styles['run-history']} aria-labelledby={`cloud-run-history-${item.id}`}>
             <div className={styles['run-history-heading']}>
               <h3 id={`cloud-run-history-${item.id}`}>Run history</h3>
@@ -662,12 +722,27 @@ const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
                     ) : (
                       <span>No PR</span>
                     )}
+                    {historyRun.cloudAgentId && !LIVE_RUN_STATUSES.includes(historyRun.status) ? (
+                      <button
+                        type="button"
+                        className={styles['run-context-btn']}
+                        disabled={continuePending}
+                        title="Send a follow-up to this cloud agent on its branch"
+                        onClick={() => onContinueRun(historyRun.runId)}
+                        {...{ 'data-testid': `my-work-continue-cloud-run-${historyRun.runId}` }}
+                      >
+                        Continue this agent
+                      </button>
+                    ) : null}
                   </div>
                 ))}
               </div>
             )}
           </section>
 
+          {isLive && run.status !== 'queued' && sessionId ? (
+            <CloudRunSteerComposer sessionId={sessionId} itemId={item.id} />
+          ) : null}
           <section
             className={`${styles['run-activity']}${
               !isLive && activity.events.length === 0 ? ` ${styles['run-activity-compact']}` : ''
@@ -805,6 +880,8 @@ const CloudAgentEnabledRowAction: React.FC<{
 
   const handleStartOrResume = async (choice?: {
     intent: 'start' | 'resume' | 'retry';
+    /** Resume only: the earlier run whose cloud agent should continue. */
+    sourceRunId?: string;
     skillPath?: string;
     model?: string;
     customPrompt?: string;
@@ -814,8 +891,9 @@ const CloudAgentEnabledRowAction: React.FC<{
       const result = await startCloud.mutateAsync({
         workItemId: item.id,
         project,
+        intent: choice?.intent ?? 'start',
+        ...(choice?.sourceRunId ? { sourceRunId: choice.sourceRunId } : {}),
         ...(launchChooser ? {
-          intent: choice?.intent ?? 'start',
           skillPath: choice?.skillPath,
           model: choice?.model,
           ...(choice?.customPrompt ? { customPrompt: choice.customPrompt } : {}),
@@ -1000,7 +1078,7 @@ const CloudAgentEnabledRowAction: React.FC<{
                 {...{ 'data-testid': `my-work-open-branch-locally-${item.id}` }}
               >
                 <span aria-hidden="true">⎇</span>
-                Open branch locally
+                {currentRun.status === 'completed' ? 'Open in Cursor' : 'Open branch locally'}
               </button>
             ) : null}
             {isLive ? (
@@ -1018,19 +1096,7 @@ const CloudAgentEnabledRowAction: React.FC<{
                 className={styles['cloud-resume-btn']}
                 type="button"
                 disabled={startCloud.isPending}
-                onClick={() => {
-                  // @feature-flag:cloud-agent-guided-launch start winner=enabled
-                  if (launchChooser) {
-                    // @feature-flag:cloud-agent-guided-launch enabled-start
-                    void handleStartOrResume({ intent: 'resume' });
-                    // @feature-flag:cloud-agent-guided-launch enabled-end
-                  } else {
-                    // @feature-flag:cloud-agent-guided-launch disabled-start
-                    void handleStartOrResume();
-                    // @feature-flag:cloud-agent-guided-launch disabled-end
-                  }
-                  // @feature-flag:cloud-agent-guided-launch end
-                }}
+                onClick={() => void handleStartOrResume({ intent: 'resume' })}
                 {...{ 'data-testid': `my-work-resume-cloud-run-${item.id}` }}
               >
                 <span aria-hidden="true">↻</span>
@@ -1063,6 +1129,11 @@ const CloudAgentEnabledRowAction: React.FC<{
           sessionId={sessionId}
           isLive={isLive}
           onClose={() => setDrawerOpen(false)}
+          continuePending={startCloud.isPending}
+          onContinueRun={(runId) => {
+            setDrawerOpen(false);
+            void handleStartOrResume({ intent: 'resume', sourceRunId: runId });
+          }}
           {...{ 'data-testid': `my-work-cloud-run-drawer-${item.id}` }}
         />
       ) : null}

@@ -3,7 +3,14 @@
  * Status, activity, and cancel read that same agent. This path does not
  * launch a container job.
  */
-import { Agent, type Run, type SDKImage, type SDKMessage } from '@cursor/sdk';
+import {
+  Agent,
+  FeatureUnavailableError,
+  type ConversationTurn,
+  type Run,
+  type SDKImage,
+  type SDKMessage,
+} from '@cursor/sdk';
 import type { SkillProvider } from '../../shared/types/projectSettings';
 import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
 // My Work cloud agents start with Agent.create. The container script
@@ -304,6 +311,72 @@ export async function launchCloudAgent(
   }
 }
 
+/**
+ * Sends one more turn to a cloud agent that already exists. The agent keeps
+ * its conversation, so the turn does not rebuild the context from scratch.
+ */
+export async function sendFollowUpToCloudAgent(input: {
+  cloudAgentId: string;
+  prompt: string;
+  model: string;
+}): Promise<LaunchCloudAgentResult> {
+  const agent = await Agent.resume(input.cloudAgentId, {
+    apiKey: cursorUserLevelApiKey(),
+    model: { id: input.model },
+  });
+  try {
+    const run = await agent.send(input.prompt);
+    return {
+      cloudAgentId: agent.agentId,
+      cursorRunId: run.id,
+      jobName: 'cursor-sdk',
+    };
+  } finally {
+    await agent[Symbol.asyncDispose]().catch((err) => {
+      console.warn(
+        '[cloud-agent] could not dispose the resumed Cursor agent handle',
+        err instanceof Error ? err.message : err,
+      );
+    });
+  }
+}
+
+export interface CloudAgentConversationRun {
+  runId: string;
+  status: string;
+  createdAt: number | null;
+  turns: ConversationTurn[];
+  /** The run's final result from Cursor. It does not depend on replaying the chat. */
+  resultText?: string | null;
+}
+
+/**
+ * Reads the chat of a cloud agent's most recent runs. Callers must check that
+ * the user may read this agent before calling.
+ */
+export async function readCloudAgentConversation(input: {
+  cloudAgentId: string;
+  limit?: number;
+}): Promise<CloudAgentConversationRun[]> {
+  const page = await Agent.listRuns(input.cloudAgentId, {
+    runtime: 'cloud',
+    apiKey: cursorUserLevelApiKey(),
+    limit: input.limit ?? 10,
+  });
+  const runs: CloudAgentConversationRun[] = [];
+  for (const run of page.items) {
+    if (!run.supports('conversation')) continue;
+    runs.push({
+      runId: run.id,
+      status: run.status,
+      createdAt: run.createdAt ?? null,
+      turns: await run.conversation(),
+      resultText: run.result?.trim() || null,
+    });
+  }
+  return runs;
+}
+
 export async function getCloudAgentRun(input: {
   project: string;
   cloudAgentId: string;
@@ -398,13 +471,35 @@ export async function* streamCloudAgentRun(input: {
   if (!run.supports('stream')) {
     throw new Error(run.unsupportedReason('stream') ?? 'This Cursor run cannot be streamed.');
   }
-  let index = 0;
-  for await (const message of run.stream()) {
-    const event = sdkMessageToActivity(message, index);
-    index += 1;
-    if (event) yield event;
+  // A transient error ends the SDK stream. Reopen it a few times. A reopened
+  // stream replays the run from the start, as the client already expects, so
+  // the messages handled before the error are skipped. Event ids stay the same.
+  let handled = 0;
+  for (let attempt = 1; ; attempt += 1) {
+    let replayed = 0;
+    try {
+      for await (const message of run.stream()) {
+        replayed += 1;
+        if (replayed <= handled) continue;
+        const event = sdkMessageToActivity(message, handled);
+        handled += 1;
+        if (event) yield event;
+      }
+      return;
+    } catch (err) {
+      if (attempt >= STREAM_REOPEN_ATTEMPTS) throw err;
+      console.warn('[cloud-agent] run stream failed; reopening', JSON.stringify({
+        cursorRunId: input.cursorRunId,
+        attempt,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      await new Promise((resolve) => setTimeout(resolve, STREAM_REOPEN_DELAY_MS * attempt));
+    }
   }
 }
+
+const STREAM_REOPEN_ATTEMPTS = 3;
+const STREAM_REOPEN_DELAY_MS = 1000;
 
 export async function cancelCursorCloudAgentRun(input: {
   project: string;
@@ -422,4 +517,33 @@ export async function cancelCursorCloudAgentRun(input: {
     throw new Error(run.unsupportedReason('cancel') ?? 'This Cursor run cannot be cancelled.');
   }
   await run.cancel();
+}
+
+/**
+ * What Cursor did with a message sent into a running cloud run.
+ * - delivered: the running turn took it.
+ * - queued: Cursor started it as the next follow-up run.
+ * - not_delivered: the turn could not take it; send it again once the run ends.
+ * - unavailable: the Cursor account cannot steer cloud runs.
+ */
+export type CursorSteerOutcome = 'delivered' | 'queued' | 'not_delivered' | 'unavailable';
+
+export async function steerCursorCloudAgentRun(input: {
+  project: string;
+  cloudAgentId: string;
+  cursorRunId: string;
+  prompt: string;
+}): Promise<CursorSteerOutcome> {
+  const run = await loadCloudRun(input.cloudAgentId, input.cursorRunId);
+  // The SDK types `steer` as optional and `supports()` does not list it, so check the method itself.
+  if (typeof run.steer !== 'function') return 'unavailable';
+  try {
+    const outcome = await run.steer(input.prompt);
+    if (outcome === 'complete_delivered') return 'delivered';
+    if (outcome === 'revert_to_followup') return 'not_delivered';
+    return 'queued';
+  } catch (err) {
+    if (err instanceof FeatureUnavailableError) return 'unavailable';
+    throw err;
+  }
 }

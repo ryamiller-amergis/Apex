@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { apiFetch } from '../utils/apiFetch';
 import { buildCursorPromptDeeplink } from '../utils/cursorDeeplink';
-import { buildBranchCheckoutCommands, buildBranchContinuePrompt } from '../utils/localBranchPrompt';
+import {
+  buildBranchCheckoutCommands,
+  buildBranchContinuePrompt,
+  latestCloudAgentSummary,
+  type ConversationRunLike,
+} from '../utils/localBranchPrompt';
+import { CloudAgentContextSection } from './CloudAgentContextSection';
 import styles from './StartLocalDevModal.module.css';
 
 interface OpenBranchLocallyModalProps {
@@ -39,9 +46,42 @@ export const OpenBranchLocallyModal: React.FC<OpenBranchLocallyModalProps> = ({
 }) => {
   const [copied, setCopied] = useState<'commands' | 'prompt' | null>(null);
   const [openAttempted, setOpenAttempted] = useState(false);
+  const [resultSummary, setResultSummary] = useState<string | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(Boolean(cloudAgentId));
+
+  // The cloud agent's final message is the report on its work. If the chat cannot
+  // be read, the prompt still names the branch and the agent.
+  useEffect(() => {
+    if (!cloudAgentId) {
+      setSummaryLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setSummaryLoading(true);
+    apiFetch<ConversationRunLike[]>(
+      `/api/dev-workbench/cloud-agents/${encodeURIComponent(cloudAgentId)}/conversation`,
+    )
+      .then((runs) => {
+        if (!cancelled) setResultSummary(latestCloudAgentSummary(runs));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setSummaryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudAgentId]);
 
   const commands = buildBranchCheckoutCommands(branchName);
-  const prompt = buildBranchContinuePrompt({ branchName, title, workItemId, cloudAgentId, prUrl });
+  const prompt = buildBranchContinuePrompt({
+    branchName,
+    title,
+    workItemId,
+    cloudAgentId,
+    prUrl,
+    resultSummary,
+  });
   const { desktop, web } = buildCursorPromptDeeplink(prompt);
 
   const handleCopy = (kind: 'commands' | 'prompt') => {
@@ -106,6 +146,11 @@ export const OpenBranchLocallyModal: React.FC<OpenBranchLocallyModalProps> = ({
             >
               Open in Cursor
             </button>
+            {summaryLoading ? (
+              <p className={styles.webFallbackNote} {...{ 'data-testid': `${testId}-summary-loading` }}>
+                Reading the cloud agent&apos;s report…
+              </p>
+            ) : null}
             {openAttempted ? (
               <p className={styles.webFallbackNote}>
                 Cursor didn&apos;t open?{' '}
@@ -132,6 +177,14 @@ export const OpenBranchLocallyModal: React.FC<OpenBranchLocallyModalProps> = ({
               {copied === 'commands' ? '✓ Copied' : 'Copy git commands'}
             </button>
           </div>
+
+          {cloudAgentId ? (
+            <CloudAgentContextSection
+              cloudAgentId={cloudAgentId}
+              itemId={cloudAgentId}
+              defaultOpen
+            />
+          ) : null}
 
           <details className={styles.promptDetails}>
             <summary className={styles.sectionLabel}>Preview kickoff prompt</summary>

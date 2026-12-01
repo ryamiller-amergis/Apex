@@ -562,6 +562,26 @@
   flex-shrink: 0;
 }
 
+/* Narrow screens: each filter group gets its own row with the label above
+   its pills, so labels and pills from adjacent groups no longer run together. */
+@media (max-width: 900px) {
+  .filters {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .filter-group {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .filter-divider {
+    display: none;
+  }
+}
+
 .clear-filters-btn {
   padding: 5px 14px;
   border-radius: 20px;
@@ -1189,6 +1209,11 @@
   padding: 24px;
 }
 
+/* Sections keep their natural height so the body scrolls instead of squishing them. */
+.run-drawer-body > * {
+  flex-shrink: 0;
+}
+
 .run-overview {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1427,10 +1452,134 @@
   text-decoration: underline;
 }
 
+.run-context {
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.run-context-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.run-context-heading h3 {
+  margin: 0 0 3px;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+
+.run-context-heading p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+}
+
+.run-context-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.run-context-btn {
+  padding: 5px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.run-context-btn:hover:not(:disabled) {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+
+.run-context-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.run-context-btn[data-copied='true'] {
+  border-color: var(--success-color);
+  color: var(--success-color);
+}
+
+.run-steer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.run-steer-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.run-steer-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.run-steer-input {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+  resize: vertical;
+}
+
+.run-steer-input:disabled {
+  opacity: 0.6;
+}
+
+.run-steer-notice {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.run-steer-error {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--danger-color, #c62828);
+}
+
+.run-context-text {
+  max-height: 320px;
+  margin: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .run-activity {
   display: flex;
-  min-height: 260px;
-  flex: 1;
+  height: min(480px, 60vh);
+  flex: 0 0 auto;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--border-color);
@@ -1439,6 +1588,7 @@
 }
 
 .run-activity-compact {
+  height: auto;
   min-height: 0;
   flex: 0 0 auto;
 }
@@ -1528,13 +1678,13 @@
 
 .run-activity-event strong {
   color: var(--text-primary);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .run-activity-event span {
   color: var(--text-muted);
-  font-size: 0.6875rem;
-  line-height: 1.45;
+  font-size: 0.75rem;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }

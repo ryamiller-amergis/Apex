@@ -382,6 +382,8 @@ export const devSessions = pgTable('dev_sessions', {
   currentRunPrUrl: text('current_run_pr_url'),
   currentRunPrStatus: text('current_run_pr_status').$type<'none' | 'open' | 'abandoned' | 'merged'>().default('none'),
   leftoverWork: jsonb('leftover_work').$type<LeftoverWorkSummary>(),
+  /** Handoff from the latest finished run on this item. See cloudAgentRunHandoff.ts. */
+  lastRunHandoff: text('last_run_handoff'),
 }, (t) => ({
   currentRunPrStatusCheck: check(
     'dev_sessions_current_run_pr_status_check',

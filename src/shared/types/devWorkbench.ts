@@ -233,6 +233,8 @@ export interface StartCloudAgentRunRequest {
   workItemId: number;
   project: string;
   intent?: CloudAgentLaunchIntent;
+  /** Resume only: the earlier run whose cloud agent should continue. Defaults to the session's current run. */
+  sourceRunId?: string;
   skillPath?: string;
   model?: string;
   /** Optional instructions added to the cloud agent prompt for this start or retry. */
