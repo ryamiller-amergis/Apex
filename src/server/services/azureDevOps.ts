@@ -464,7 +464,7 @@ export class AzureDevOpsService {
     return retryWithBackoff(async () => {
       const witApi = await this.connection.getWorkItemTrackingApi();
       const project = this.project.replace(/'/g, "''");
-      const wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${project}' AND ([System.WorkItemType] = 'Epic' OR [System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug') ORDER BY [System.ChangedDate] DESC`;
+      const wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${project}' AND ([System.WorkItemType] = 'Epic' OR [System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue') ORDER BY [System.ChangedDate] DESC`;
       const top = 20_000;
       const queryResult = await witApi.queryByWiql(
         { query: wiql },
@@ -506,7 +506,7 @@ export class AzureDevOpsService {
       const witApi = await this.connection.getWorkItemTrackingApi();
 
       // Build WIQL query to include Product Backlog Items, Technical Backlog Items, Epics, Features, and Bugs
-      let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Epic' OR [System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Bug')`;
+      let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Epic' OR [System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue')`;
 
       if (this.areaPath) {
         // Use exact match (=) instead of UNDER to avoid getting child area paths
@@ -734,7 +734,7 @@ export class AzureDevOpsService {
       if (!root) return null;
 
       const targets = items.filter((item) =>
-        item.workItemType === 'Product Backlog Item' || item.workItemType === 'Bug',
+        item.workItemType === 'Product Backlog Item' || item.workItemType === 'Bug' || item.workItemType === 'Production Issue',
       );
       const technicalContext = items.filter(
         (item) => item.workItemType === 'Technical Backlog Item',
@@ -1259,7 +1259,7 @@ export class AzureDevOpsService {
       // NOTE: Do NOT add date filters to WIQL – ADO WIQL date literals are unreliable.
       // Date filtering is applied in JS after fetching revision history.
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
-      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Task', 'Feature', 'User Story')`;
+      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue', 'Task', 'Feature', 'User Story')`;
 
       if (this.areaPath) {
         wiql += ` AND [System.AreaPath] UNDER '${this.areaPath}'`;
@@ -1569,9 +1569,10 @@ export class AzureDevOpsService {
 
       // Return all PBIs, Technical Backlog Items, and Bugs
       const childItems = allWorkItems.filter(item => 
-        item.workItemType === 'Product Backlog Item' || 
+        item.workItemType === 'Product Backlog Item' ||
         item.workItemType === 'Technical Backlog Item' ||
-        item.workItemType === 'Bug'
+        item.workItemType === 'Bug' ||
+        item.workItemType === 'Production Issue'
       );
 
       return childItems;
@@ -1634,7 +1635,7 @@ export class AzureDevOpsService {
       const witApi = await this.connection.getWorkItemTrackingApi();
 
       // Build WIQL query to get PBIs, Technical Backlog Items, and Bugs with due dates
-      let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug') AND [Microsoft.VSTS.Scheduling.DueDate] <> ''`;
+      let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue') AND [Microsoft.VSTS.Scheduling.DueDate] <> ''`;
 
       if (this.areaPath) {
         wiql += ` AND [System.AreaPath] UNDER '${this.areaPath}'`;
@@ -3347,7 +3348,7 @@ export class AzureDevOpsService {
     return retryWithBackoff(async () => {
       const witApi = await this.connection.getWorkItemTrackingApi();
       const hasTypeFilter = !!typeFilter && typeFilter !== 'All';
-      const defaultTypes = ['Epic', 'Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug'];
+      const defaultTypes = ['Epic', 'Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue'];
       const fields = [
         'System.Id',
         'System.Title',
@@ -5052,7 +5053,7 @@ export class AzureDevOpsService {
       const witApi = await this.connection.getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
-      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug')`;
+      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')`;
 
       if (this.areaPath) {
         wiql += ` AND [System.AreaPath] UNDER '${this.areaPath}'`;
@@ -5178,7 +5179,7 @@ export class AzureDevOpsService {
       const witApi = await this.connection.getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
-      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug')`;
+      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')`;
       if (this.areaPath) {
         wiql += ` AND [System.AreaPath] UNDER '${this.areaPath}'`;
       }
@@ -5297,7 +5298,7 @@ export class AzureDevOpsService {
       // Only items currently in UAT - Ready For Test
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
       wiql += ` AND [System.State] = 'UAT - Ready For Test'`;
-      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug')`;
+      wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')`;
       if (this.areaPath) {
         wiql += ` AND [System.AreaPath] UNDER '${this.areaPath}'`;
       }
@@ -5388,7 +5389,7 @@ export class AzureDevOpsService {
       const witApi = await this.connection.getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
-      wiql += ` AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug')`;
+      wiql += ` AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue')`;
       wiql += ` AND [System.Tags] CONTAINS 'ai-code'`;
       wiql += ` AND [System.State] <> 'Removed'`;
 
@@ -5731,7 +5732,7 @@ export class AzureDevOpsService {
       //   - ChangedDate within the caller-supplied window
       // Numerator (ai-code): only Product Backlog Items with the ai-code tag are counted
       // (mirrors the saved ADO query for the 27 numerator).
-      let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND [System.WorkItemType] NOT IN ('Epic', 'Feature', 'Task', 'Bug', 'Technical Backlog Item')`;
+      let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND [System.WorkItemType] NOT IN ('Epic', 'Feature', 'Task', 'Bug', 'Production Issue', 'Technical Backlog Item')`;
       if (this.areaPath) {
         wiql += ` AND [System.AreaPath] UNDER '${this.areaPath}'`;
       }
@@ -5950,7 +5951,7 @@ export class AzureDevOpsService {
       }
 
       // Restrict to PBI/TBI/Bug
-      const allowedTypes = new Set(['Product Backlog Item', 'Technical Backlog Item', 'Bug']);
+      const allowedTypes = new Set(['Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue']);
       kickoffItems = kickoffItems.filter(wi =>
         allowedTypes.has(wi.fields?.['System.WorkItemType'])
       );
@@ -5992,7 +5993,7 @@ export class AzureDevOpsService {
       }
 
       // Compute denominator: all PBI/TBI/Bug changed within the time window, grouped by developer
-      let wiqlDenominator = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug')`;
+      let wiqlDenominator = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue')`;
       if (this.areaPath) {
         wiqlDenominator += ` AND [System.AreaPath] UNDER '${this.areaPath}'`;
       }
@@ -6032,7 +6033,7 @@ export class AzureDevOpsService {
         if (developerFilter && developer !== developerFilter) continue;
 
         if (!devKickoffMap.has(developer)) devKickoffMap.set(developer, []);
-        const workItemType = wi.fields['System.WorkItemType'] as 'Product Backlog Item' | 'Technical Backlog Item' | 'Bug';
+        const workItemType = wi.fields['System.WorkItemType'] as 'Product Backlog Item' | 'Technical Backlog Item' | 'Bug' | 'Production Issue';
         devKickoffMap.get(developer)!.push({
           workItemId: wi.id,
           title: wi.fields['System.Title'] ?? '',
@@ -7462,7 +7463,7 @@ export class AzureDevOpsService {
     return retryWithBackoff(async () => {
       const escaped = displayName.replace(/'/g, "''");
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = '${escaped}' AND [System.TeamProject] = '${project}'`;
-      wiql += ` AND [System.WorkItemType] IN ('Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug')`;
+      wiql += ` AND [System.WorkItemType] IN ('Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')`;
       if (activeOnly) {
         wiql += ` AND [System.State] NOT IN ('Done', 'Closed', 'Removed')`;
       }

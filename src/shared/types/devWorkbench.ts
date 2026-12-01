@@ -111,8 +111,8 @@ export interface DevStartEligibility {
  *   type, regardless of APEX origin.
  * - Everyone else may only start APEX-generated Features — i.e. work item type
  *   `Feature` carrying the {@link APEX_ORIGIN_TAG} — so the required design docs
- *   are available for reference. PBIs, TBIs, and Bugs must be started from their
- *   parent Feature.
+ *   are available for reference. PBIs, TBIs, Bugs, and Production Issues must be
+ *   started from their parent Feature.
  */
 export function evaluateDevStartEligibility(
   item: Pick<AssignedWorkItem, 'workItemType' | 'state' | 'tags'>,
@@ -132,7 +132,7 @@ export function evaluateDevStartEligibility(
   if (item.workItemType !== 'Feature') {
     return {
       allowed: false,
-      reason: 'Start Development is only available on Features. Start PBIs, TBIs, and Bugs from their parent Feature.',
+      reason: 'Start Development is only available on Features. Start PBIs, TBIs, Bugs, and Production Issues from their parent Feature.',
     };
   }
 

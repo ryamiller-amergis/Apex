@@ -270,6 +270,16 @@
   color: white;
 }
 
+.work-item-type-badge[data-type="bug"] {
+  background: #d32f2f;
+  color: white;
+}
+
+.work-item-type-badge[data-type="production issue"] {
+  background: #b45309;
+  color: white;
+}
+
 .work-item-title {
   flex: 1;
   color: var(--text-primary);

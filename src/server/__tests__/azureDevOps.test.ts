@@ -997,7 +997,7 @@ describe('AzureDevOpsService', () => {
       );
 
       const wiql = mockWitApi.queryByWiql.mock.calls[0][0].query as string;
-      expect(wiql).toContain("[System.WorkItemType] IN ('Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug')");
+      expect(wiql).toContain("[System.WorkItemType] IN ('Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')");
       expect(wiql).toContain("[System.State] NOT IN ('Done', 'Closed', 'Removed')");
 
       expect(result).toHaveLength(2);

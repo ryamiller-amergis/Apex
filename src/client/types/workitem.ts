@@ -133,7 +133,7 @@ export interface DesignDocKickoffStats {
   kickoffDetails: Array<{
     workItemId: number;
     title: string;
-    workItemType: 'Product Backlog Item' | 'Technical Backlog Item' | 'Bug';
+    workItemType: 'Product Backlog Item' | 'Technical Backlog Item' | 'Bug' | 'Production Issue';
     filePath: string;
     commitDate: string;
     prId?: number;

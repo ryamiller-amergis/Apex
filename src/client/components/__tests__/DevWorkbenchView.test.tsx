@@ -1749,6 +1749,14 @@ describe('filterAssignedWorkItems', () => {
       project: 'MaxView',
     },
     {
+      id: 88,
+      title: 'Prod outage in billing',
+      workItemType: 'Production Issue',
+      state: 'Active',
+      assignedTo: 'jane@example.com',
+      project: 'MaxView',
+    },
+    {
       id: 77,
       title: 'Review comments',
       workItemType: 'Product Backlog Item',
@@ -1796,20 +1804,20 @@ describe('filterAssignedWorkItems', () => {
   }
 
   it('returns every item when search and filters are clear', () => {
-    expect(filter({})).toEqual([42, 99, 77, 12, 55]);
+    expect(filter({})).toEqual([42, 99, 88, 77, 12, 55]);
   });
 
   it('matches title and id, including a leading hash', () => {
     expect(filter({ search: 'LOGIN' })).toEqual([42]);
     expect(filter({ search: '#99' })).toEqual([99]);
     expect(filter({ search: '77' })).toEqual([77]);
-    expect(filter({ search: '   ' })).toEqual([42, 99, 77, 12, 55]);
+    expect(filter({ search: '   ' })).toEqual([42, 99, 88, 77, 12, 55]);
     expect(filter({ search: 'missing' })).toEqual([]);
   });
 
   it('filters by New, In Progress or Active, and In Pull Request', () => {
     expect(filter({ status: 'new' })).toEqual([42, 55]);
-    expect(filter({ status: 'in_progress' })).toEqual([99, 12]);
+    expect(filter({ status: 'in_progress' })).toEqual([99, 88, 12]);
     expect(filter({ status: 'in_pr' })).toEqual([77, 55]);
   });
 
@@ -1849,15 +1857,16 @@ describe('filterAssignedWorkItems', () => {
         project: 'MaxView',
       },
     ];
-    const ids = (type: 'all' | 'bug' | 'tbi' | 'pbi' | 'feature') => filterAssignedWorkItems(withTbi, {
+    const ids = (type: 'all' | 'bug' | 'production_issue' | 'tbi' | 'pbi' | 'feature') => filterAssignedWorkItems(withTbi, {
       status: 'all',
       type,
       cloud: 'all',
       search: '',
     }).map((item) => item.id);
 
-    expect(ids('all')).toEqual([42, 99, 77, 12, 55, 8]);
+    expect(ids('all')).toEqual([42, 99, 88, 77, 12, 55, 8]);
     expect(ids('bug')).toEqual([99]);
+    expect(ids('production_issue')).toEqual([88]);
     expect(ids('tbi')).toEqual([8]);
     expect(ids('pbi')).toEqual([77, 12]);
     expect(ids('feature')).toEqual([42, 55]);
