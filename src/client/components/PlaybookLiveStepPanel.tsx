@@ -17,6 +17,7 @@ import {
 } from '../hooks/usePlaybookRuns';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 import { MarkdownWithMermaid } from './MarkdownWithMermaid';
+import { readableMarkdown } from '../utils/htmlToMarkdown';
 import { stepStatusLabel } from './playbookStatusFormat';
 import { stepMeta } from './playbookStepCatalog';
 import {
@@ -72,6 +73,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     && suspension?.stepId === step.stepId
     && suspension.reason === 'approval_gate';
   const decision = usePlaybookGateDecision(project, runId, step.id);
+  const gateSubject = deciding && typeof step.inputInline?.subject === 'string' ? step.inputInline.subject : '';
   // An Agent task is one step type; the chat draft on its row marks one that runs an interactive Skill.
   const chatting = isAgent && isInteractiveTaskDraft(step.outputInline) && step.status === 'suspended';
   const nowDoing = live && !(chatting && !step.agentRunId) ? activity.data?.agentRun?.label ?? null : null;
@@ -345,10 +347,18 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
               ) : null}
               {deciding ? (
                 <div className={styles.decision} {...{ 'data-testid': 'playbook-live-step-decision' }}>
+                  {gateSubject ? <p className={styles.decisionSubject}>{gateSubject}</p> : null}
                   <p className={styles.decisionLead}>
-                    Approve to let the next step run, or reject to stop this run.
+                    Read what the agent wrote, then decide. The steps after this approval decide what approve and reject do.
                   </p>
-                  {report ? <pre className={styles.decisionReport}>{report}</pre> : (
+                  {report ? (
+                    <div
+                      className={`${styles.decisionReport} ${styles.decisionReportRendered}`}
+                      {...{ 'data-testid': 'playbook-live-step-report' }}
+                    >
+                      <MarkdownWithMermaid content={readableMarkdown(report)} />
+                    </div>
+                  ) : (
                     <p className={styles.decisionMissing}>
                       {reportStatus === 'pending'
                         ? 'Loading the finding…'

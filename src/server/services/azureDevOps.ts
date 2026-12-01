@@ -1088,6 +1088,55 @@ export class AzureDevOpsService {
     });
   }
 
+  /** The identity that created a work item, to mention in a comment. */
+  async getWorkItemCreatorIdentity(id: number): Promise<{ id: string; displayName: string } | null> {
+    return retryWithBackoff(async () => {
+      const witApi = await this.connection.getWorkItemTrackingApi();
+      const workItem = await witApi.getWorkItem(id, ['System.CreatedBy'], undefined, undefined, this.project);
+      const createdBy = workItem?.fields?.['System.CreatedBy'] as { id?: string; displayName?: string } | undefined;
+      return createdBy?.id && createdBy.displayName ? { id: createdBy.id, displayName: createdBy.displayName } : null;
+    });
+  }
+
+  /**
+   * A team, group, or user to mention, found by its exact display name. A near match is not used,
+   * because mentioning the wrong group emails the wrong people.
+   */
+  async findMentionIdentity(name: string): Promise<{ id: string; displayName: string } | null> {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const wanted = trimmed.toLowerCase();
+    const coreApi = await this.connection.getCoreApi();
+    const teams = await coreApi.getTeams(this.project);
+    const team = (teams ?? []).find((item) => item.name?.trim().toLowerCase() === wanted);
+    if (team?.id && team.name) return { id: team.id, displayName: team.name };
+
+    const pat = process.env.ADO_PAT;
+    if (!pat) return null;
+    const org = this.organization.replace(/\/$/, '');
+    const response = await fetch(`${org}/_apis/IdentityPicker/Identities?api-version=5.0-preview.1`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`:${pat}`).toString('base64')}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: trimmed,
+        identityTypes: ['group', 'user'],
+        operationScopes: ['ims', 'source'],
+        options: { MinResults: 1, MaxResults: 10 },
+      }),
+    });
+    if (!response.ok) throw new Error(`Azure DevOps identity search failed: ${response.status}`);
+    const body = await response.json() as {
+      results?: Array<{ identities?: Array<{ localId?: string; displayName?: string }> }>;
+    };
+    const match = (body.results ?? [])
+      .flatMap((result) => result.identities ?? [])
+      .find((identity) => identity.displayName?.trim().toLowerCase() === wanted);
+    return match?.localId && match.displayName ? { id: match.localId, displayName: match.displayName } : null;
+  }
+
   /**
    * Append a tag to an ADO work item's System.Tags field (semicolon-separated).
    * No-ops if the tag is already present. Case-insensitive duplicate check.

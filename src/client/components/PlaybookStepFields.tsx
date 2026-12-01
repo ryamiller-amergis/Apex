@@ -1204,6 +1204,25 @@ const ApexActionFields: React.FC<PlaybookStepFieldsProps> = (props) => {
             placeholder: 'For example: apex-${steps.triage.outcome}',
             hint: 'Optional. Added after the comment is posted. An Azure DevOps comment trigger can wait for this tag.',
           })}
+          <Field label="Mentions" htmlFor={`${node.id}-mentionCreator`} hint="Mentioned people get an Azure DevOps notification. The mentions go at the top of the comment." {...{ 'data-testid': `playbook-field-${node.id}-mentionCreator` }}>
+            <label className={styles.checkOption}>
+              <input
+                id={`${node.id}-mentionCreator`}
+                type="checkbox"
+                className={styles.fieldCheckbox}
+                checked={parameters.mentionCreator === true}
+                disabled={disabled}
+                onChange={(event) => setParameter('mentionCreator', event.target.checked ? true : undefined)}
+                {...{ 'data-testid': "playbook-inspector-param-mentionCreator" }}
+              />
+              Mention the person who filed the work item
+            </label>
+          </Field>
+          {bindingField('mentions', 'Mention groups', {
+            optional: true,
+            placeholder: 'For example: MaxView Production Support, MaxView Dev Team',
+            hint: 'Optional. Exact Azure DevOps team, group, or user names, separated by commas. A name Apex cannot find is skipped and noted in the step result.',
+          })}
         </>
       ) : null}
       {operation === 'set-document-status' ? (

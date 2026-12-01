@@ -136,13 +136,17 @@ export const PlaybookLiveRunPage: React.FC<PlaybookLiveRunPageProps> = ({ projec
         </div>
       </header>
 
-      <PlaybookGateReviewPanel
-        project={project}
-        run={run.data}
-        {...{ 'data-testid': 'playbook-gate-review-panel' }}
-      />
-
       <div className={styles.liveFrame}>
+        <PlaybookGateReviewPanel
+          project={project}
+          run={run.data}
+          variant="floating"
+          report={graphQuery.data && run.data.suspension?.stepId
+            ? approvalReportForStep(run.data.steps, graph.edges, run.data.suspension.stepId)
+            : null}
+          onOpenDetails={(stepRunId) => openStep(stepRunId, true)}
+          {...{ 'data-testid': 'playbook-gate-review-panel' }}
+        />
         {graphQuery.isPending ? (
           <p className={styles.loading}>Loading graph…</p>
         ) : (

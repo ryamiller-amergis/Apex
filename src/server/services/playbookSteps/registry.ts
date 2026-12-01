@@ -364,6 +364,10 @@ export function apexActionParameterSchema(operation: string): z.ZodTypeAny {
       format: z.enum(['html', 'markdown']).optional(),
       /** Added to the work item after the comment is posted. */
       tag: z.string().trim().max(100).regex(/^[^;,]*$/, 'A tag cannot contain ; or ,').optional(),
+      /** Mentions whoever created the work item, so Azure DevOps notifies them. */
+      mentionCreator: z.boolean().optional(),
+      /** Azure DevOps team, group, or user display names, separated by commas. Each one is mentioned. */
+      mentions: z.string().trim().max(500).optional(),
     });
   }
   if (operation === 'set-document-status') {

@@ -11,6 +11,47 @@ import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import { completeStepRun, type PlaybookStepExecutionContext, type PlaybookStepOutcome } from './stepRuns';
 
 const STEP_TYPE = 'apex-action';
+const IDENTITY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface CommentParameters {
+  workItemId: number;
+  text: string;
+  format?: 'html' | 'markdown';
+  tag?: string;
+  mentionCreator?: boolean;
+  mentions?: string;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * Azure DevOps mention markup for each person or group to notify. A name that cannot be found is
+ * reported rather than failing the step, so the reply still reaches the work item.
+ */
+async function commentMentions(
+  ado: AzureDevOpsService,
+  body: CommentParameters,
+): Promise<{ html: string; missing: string[] }> {
+  const found = new Map<string, string>();
+  const missing: string[] = [];
+  const add = (identity: { id: string; displayName: string } | null, label: string) => {
+    if (identity && IDENTITY_ID.test(identity.id)) found.set(identity.id.toLowerCase(), identity.displayName);
+    else missing.push(label);
+  };
+  if (body.mentionCreator) {
+    add(await ado.getWorkItemCreatorIdentity(body.workItemId).catch(() => null), 'the person who filed it');
+  }
+  const names = (body.mentions ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+  for (const name of names) {
+    add(await ado.findMentionIdentity(name).catch(() => null), name);
+  }
+  const html = [...found.entries()]
+    .map(([id, displayName]) => `<a href="#" data-vss-mention="version:2.0,${id}">@${escapeHtml(displayName)}</a>`)
+    .join(' ');
+  return { html, missing };
+}
 
 export async function executeApexActionStep(
   context: PlaybookStepExecutionContext,
@@ -65,15 +106,20 @@ async function runApexAction(
     };
   }
   if (operation === 'post-ado-comment') {
-    const body = parameters as { workItemId: number; text: string; format?: 'html' | 'markdown'; tag?: string };
+    const body = parameters as CommentParameters;
     const ado = new AzureDevOpsService(context.project);
+    const html = body.format === 'markdown' ? markdownToAdoHtml(body.text) : body.text;
+    const mentions = await commentMentions(ado, body);
     const comment = await ado.addWorkItemComment(
       body.workItemId,
-      body.format === 'markdown' ? markdownToAdoHtml(body.text) : body.text,
+      mentions.html ? `<p>${mentions.html}</p>${html}` : html,
     );
-    if (!body.tag) return { summary: `Posted Azure DevOps comment ${comment.id}.` };
+    const missed = mentions.missing.length
+      ? ` Could not find ${mentions.missing.join(', ')} in Azure DevOps to mention.`
+      : '';
+    if (!body.tag) return { summary: `Posted Azure DevOps comment ${comment.id}.${missed}` };
     await ado.addTagToWorkItem(body.workItemId, body.tag);
-    return { summary: `Posted Azure DevOps comment ${comment.id} and tagged the work item ${body.tag}.` };
+    return { summary: `Posted Azure DevOps comment ${comment.id} and tagged the work item ${body.tag}.${missed}` };
   }
   const body = parameters as { documentType: 'design_doc' | 'prd'; documentId: string; status: 'approved' };
   if (body.documentType === 'design_doc') {

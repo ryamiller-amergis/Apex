@@ -3,9 +3,19 @@
  */
 const addWorkItemComment = jest.fn();
 const addTagToWorkItem = jest.fn();
+const getWorkItemCreatorIdentity = jest.fn();
+const findMentionIdentity = jest.fn();
 jest.mock('../services/azureDevOps', () => ({
-  AzureDevOpsService: jest.fn().mockImplementation(() => ({ addWorkItemComment, addTagToWorkItem })),
+  AzureDevOpsService: jest.fn().mockImplementation(() => ({
+    addWorkItemComment,
+    addTagToWorkItem,
+    getWorkItemCreatorIdentity,
+    findMentionIdentity,
+  })),
 }));
+
+const REPORTER = { id: '11111111-2222-3333-4444-555555555555', displayName: 'Maurice Talbot' };
+const SUPPORT = { id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', displayName: 'MaxView Production Support' };
 jest.mock('../services/designDocService', () => ({ reviewDesignDoc: jest.fn() }));
 jest.mock('../services/prdService', () => ({ reviewPrd: jest.fn() }));
 jest.mock('../services/playbookSteps/stepRuns', () => ({ completeStepRun: jest.fn().mockResolvedValue(undefined) }));
@@ -63,5 +73,67 @@ describe('post-ado-comment', () => {
   it('refuses a tag that would split into two', async () => {
     await expect(executeApexActionStep(context({ workItemId: 4821, text: 'Hi', tag: 'a;b' }))).rejects.toThrow();
     expect(addWorkItemComment).not.toHaveBeenCalled();
+  });
+});
+
+describe('post-ado-comment mentions', () => {
+  it('mentions the person who filed it and each named group above the comment', async () => {
+    getWorkItemCreatorIdentity.mockResolvedValue(REPORTER);
+    findMentionIdentity.mockResolvedValue(SUPPORT);
+
+    await executeApexActionStep(context({
+      workItemId: 4821,
+      text: '<p>A fix is ready.</p>',
+      mentionCreator: true,
+      mentions: ' MaxView Production Support ',
+    }));
+
+    expect(getWorkItemCreatorIdentity).toHaveBeenCalledWith(4821);
+    expect(findMentionIdentity).toHaveBeenCalledWith('MaxView Production Support');
+    expect(addWorkItemComment).toHaveBeenCalledWith(
+      4821,
+      `<p><a href="#" data-vss-mention="version:2.0,${REPORTER.id}">@Maurice Talbot</a> `
+        + `<a href="#" data-vss-mention="version:2.0,${SUPPORT.id}">@MaxView Production Support</a></p>`
+        + '<p>A fix is ready.</p>',
+    );
+  });
+
+  it('mentions no one unless asked', async () => {
+    await executeApexActionStep(context({ workItemId: 4821, text: 'Hi' }));
+
+    expect(getWorkItemCreatorIdentity).not.toHaveBeenCalled();
+    expect(findMentionIdentity).not.toHaveBeenCalled();
+    expect(addWorkItemComment).toHaveBeenCalledWith(4821, 'Hi');
+  });
+
+  it('still posts when a group cannot be found, and says which one', async () => {
+    findMentionIdentity.mockImplementation(async (name: string) => (name === 'MaxView Production Support' ? SUPPORT : null));
+
+    const result = await executeApexActionStep(context({
+      workItemId: 4821,
+      text: 'Hi',
+      mentions: 'MaxView Production Support, No Such Team',
+    }));
+
+    expect(addWorkItemComment.mock.calls[0][1]).toContain('@MaxView Production Support');
+    expect(addWorkItemComment.mock.calls[0][1]).not.toContain('No Such Team');
+    expect(result).toMatchObject({ output: { summary: expect.stringContaining('Could not find No Such Team') } });
+  });
+
+  it('still posts when the lookup fails', async () => {
+    getWorkItemCreatorIdentity.mockRejectedValue(new Error('Azure DevOps unavailable'));
+
+    const result = await executeApexActionStep(context({ workItemId: 4821, text: 'Hi', mentionCreator: true }));
+
+    expect(addWorkItemComment).toHaveBeenCalledWith(4821, 'Hi');
+    expect(result).toMatchObject({ output: { summary: expect.stringContaining('the person who filed it') } });
+  });
+
+  it('escapes a display name so it cannot add markup', async () => {
+    findMentionIdentity.mockResolvedValue({ id: SUPPORT.id, displayName: '<b>Team</b>' });
+
+    await executeApexActionStep(context({ workItemId: 4821, text: 'Hi', mentions: 'Team' }));
+
+    expect(addWorkItemComment.mock.calls[0][1]).toContain('@&lt;b&gt;Team&lt;/b&gt;');
   });
 });

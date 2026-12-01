@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { PlaybookGateReviewPanel } from '../PlaybookGateReviewPanel';
+import { PlaybookGateReviewPanel, formatGateDeadline } from '../PlaybookGateReviewPanel';
 import type { PlaybookRunDetail } from '../../../shared/types/playbook';
 
 const mutate = jest.fn();
@@ -98,7 +98,7 @@ describe('PlaybookGateReviewPanel', () => {
       },
     });
     render(<PlaybookGateReviewPanel project="Apex" run={run} />);
-    expect(screen.getByText('Resolved inputs')).toBeInTheDocument();
+    expect(screen.getByText('What the next step will use')).toBeInTheDocument();
     expect(screen.getByTestId('playbook-gate-empty-inputs')).toBeInTheDocument();
   });
 
@@ -106,9 +106,50 @@ describe('PlaybookGateReviewPanel', () => {
     render(<PlaybookGateReviewPanel project="Apex" run={unpooledRun} />);
     expect(usePlaybookGate).toHaveBeenCalledWith('Apex', null, null);
     expect(screen.getByTestId('playbook-gate-mode')).toHaveTextContent(
-      'Decided by whoever started this run',
+      'Decided by the person who started this run',
     );
     fireEvent.click(screen.getByTestId('playbook-gate-approve'));
     expect(mutate).toHaveBeenCalledWith({ decision: 'approved' });
+  });
+
+  it('shows the report as formatted text, not raw HTML', () => {
+    render(
+      <PlaybookGateReviewPanel
+        project="Apex"
+        run={unpooledRun}
+        report="<p>Hi team,</p><p>We confirmed a <strong>code defect</strong>.</p>"
+      />,
+    );
+    const report = screen.getByTestId('playbook-gate-report');
+    expect(report).not.toHaveTextContent('<p>');
+    // setupTests replaces react-markdown with its source text, so this is the Markdown it is given.
+    expect(report).toHaveTextContent('We confirmed a **code defect**.');
+  });
+
+  it('minimizes the floating card to a pill and opens it again', () => {
+    const onOpenDetails = jest.fn();
+    render(
+      <PlaybookGateReviewPanel project="Apex" run={unpooledRun} variant="floating" onOpenDetails={onOpenDetails} />,
+    );
+    fireEvent.click(screen.getByTestId('playbook-gate-open-details'));
+    expect(onOpenDetails).toHaveBeenCalledWith('step-run-1');
+
+    fireEvent.click(screen.getByTestId('playbook-gate-minimize'));
+    expect(screen.queryByTestId('playbook-gate-approve')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('playbook-gate-expand'));
+    expect(screen.getByTestId('playbook-gate-approve')).toBeInTheDocument();
+  });
+});
+
+describe('formatGateDeadline', () => {
+  const now = Date.parse('2026-12-01T15:00:00.000Z');
+
+  it('says how long is left', () => {
+    expect(formatGateDeadline('2026-12-01T15:46:00.000Z', now)).toMatch(/^Due in 46 min · /);
+    expect(formatGateDeadline('2026-12-01T21:00:00.000Z', now)).toMatch(/^Due in 6 h · /);
+  });
+
+  it('says when the deadline has passed', () => {
+    expect(formatGateDeadline('2026-12-01T14:00:00.000Z', now)).toMatch(/^Past due since /);
   });
 });

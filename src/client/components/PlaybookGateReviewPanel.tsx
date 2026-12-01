@@ -1,75 +1,166 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ChevronDown, Clock, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import type { PlaybookRunDetail, PlaybookStepRun } from '../../shared/types/playbook';
 import {
   PlaybookRunApiError,
   usePlaybookGate,
   usePlaybookGateDecision,
 } from '../hooks/usePlaybookRuns';
+import { MarkdownWithMermaid } from './MarkdownWithMermaid';
+import { readableMarkdown } from '../utils/htmlToMarkdown';
+import styles from './PlaybookGateReviewPanel.module.css';
 
 type DecisionMutation = ReturnType<typeof usePlaybookGateDecision>;
 
-const GateDecisionButtons: React.FC<{ decision: DecisionMutation }> = ({ decision }) => (
+export function formatGateDeadline(iso: string, now = Date.now()): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const when = at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const minutes = Math.round((at.getTime() - now) / 60_000);
+  if (minutes <= 0) return `Past due since ${when}`;
+  const left = minutes < 60
+    ? `${minutes} min`
+    : minutes < 48 * 60
+      ? `${Math.round(minutes / 60)} h`
+      : `${Math.round(minutes / 1440)} days`;
+  return `Due in ${left} · ${when}`;
+}
+
+const GateDecisionButtons: React.FC<{
+  decision: DecisionMutation;
+  onOpenDetails?: () => void;
+}> = ({ decision, onOpenDetails }) => (
   <>
-    <div role="group" aria-label="Approval decision">
+    <div className={styles.actions} role="group" aria-label="Approval decision">
       <button
         type="button"
+        className={styles.approve}
         onClick={() => decision.mutate({ decision: 'approved' })}
         disabled={decision.isPending}
         data-testid="playbook-gate-approve"
       >
-        Approve
+        {decision.isPending ? 'Saving…' : 'Approve'}
       </button>
       <button
         type="button"
+        className={styles.reject}
         onClick={() => decision.mutate({ decision: 'rejected' })}
         disabled={decision.isPending}
         data-testid="playbook-gate-reject"
       >
         Reject
       </button>
+      {onOpenDetails ? (
+        <button
+          type="button"
+          className={styles.details}
+          onClick={onOpenDetails}
+          data-testid="playbook-gate-open-details"
+        >
+          Open details
+        </button>
+      ) : null}
     </div>
     {decision.isError && (
-      <p role="alert" data-testid="playbook-gate-decision-error">
+      <p className={styles.error} role="alert" data-testid="playbook-gate-decision-error">
         {decision.error.message}
       </p>
     )}
   </>
 );
 
-/**
- * A gate with no resolved approver pool, decided by the run's initiator.
- *
- * Kept as its own branch because the schema-rendered gate needs `gatedStepId` and a pool to say
- * anything at all, and both are absent here. Routing these through that endpoint returns 404 with
- * the production-adapters flag off and a render error with it on, which reads as "you cannot view
- * this gate" for a gate the initiator is in fact allowed to decide.
- */
-const UnpooledGateReview: React.FC<{
+const GateCard: React.FC<{
   gateStep: PlaybookStepRun;
-  decision: DecisionMutation;
-  testId: string;
-}> = ({ gateStep, decision, testId }) => {
-  const subject = typeof gateStep.inputInline?.subject === 'string'
-    ? gateStep.inputInline.subject
-    : `Review ${gateStep.stepId}`;
+  subject: string;
+  mode: string;
+  pooled: boolean;
+  deadline: string | null;
+  floating: boolean;
+  'data-testid': string;
+  children: React.ReactNode;
+}> = ({ gateStep, subject, mode, pooled, deadline, floating, 'data-testid': testId, children }) => {
+  const [minimized, setMinimized] = useState(false);
+  const due = deadline ? formatGateDeadline(deadline) : '';
+  const ModeIcon = pooled ? Users : UserCheck;
+
+  if (floating && minimized) {
+    return (
+      <button
+        type="button"
+        className={styles.pill}
+        onClick={() => setMinimized(false)}
+        aria-label={`Approval needed: ${subject}`}
+        data-testid="playbook-gate-expand"
+      >
+        <ShieldCheck size={15} aria-hidden />
+        Approval needed
+        {due ? <span className={styles.pillDue}>{due.split(' · ')[0]}</span> : null}
+      </button>
+    );
+  }
 
   return (
-    <section aria-labelledby={`gate-title-${gateStep.id}`} data-testid={testId}>
-      <h3 id={`gate-title-${gateStep.id}`}>{subject}</h3>
-      <p data-testid="playbook-gate-mode">Decided by whoever started this run</p>
-      {gateStep.expiresAt && (
-        <p data-testid="playbook-gate-deadline">Deadline {gateStep.expiresAt}</p>
-      )}
-      <GateDecisionButtons decision={decision} />
+    <section
+      className={`${styles.card} ${floating ? styles.floating : ''}`}
+      aria-labelledby={`gate-title-${gateStep.id}`}
+      data-testid={testId}
+    >
+      <header className={styles.header}>
+        <span className={styles.icon} aria-hidden><ShieldCheck size={16} /></span>
+        <div className={styles.headText}>
+          <span className={styles.eyebrow}>Approval needed</span>
+          <h3 id={`gate-title-${gateStep.id}`} className={styles.subject}>{subject}</h3>
+        </div>
+        {floating ? (
+          <button
+            type="button"
+            className={styles.minimize}
+            onClick={() => setMinimized(true)}
+            aria-label="Minimize approval"
+            title="Minimize"
+            data-testid="playbook-gate-minimize"
+          >
+            <ChevronDown size={16} aria-hidden />
+          </button>
+        ) : null}
+      </header>
+      <div className={styles.meta}>
+        <span className={styles.metaItem} data-testid="playbook-gate-mode">
+          <ModeIcon size={13} aria-hidden />
+          {mode}
+        </span>
+        {due ? (
+          <span
+            className={styles.metaItem}
+            data-tone={due.startsWith('Past due') ? 'late' : undefined}
+            data-testid="playbook-gate-deadline"
+          >
+            <Clock size={13} aria-hidden />
+            {due}
+          </span>
+        ) : null}
+      </div>
+      {children}
     </section>
   );
 };
 
+const ReportPreview: React.FC<{ report: string | null | undefined }> = ({ report }) => (report ? (
+  <div className={styles.preview} data-testid="playbook-gate-report">
+    <MarkdownWithMermaid content={readableMarkdown(report)} />
+  </div>
+) : null);
+
 export const PlaybookGateReviewPanel: React.FC<{
   project: string;
   run: PlaybookRunDetail;
+  /** Floating sits over the live run graph and can be minimized. Card sits in the page flow. */
+  variant?: 'card' | 'floating';
+  /** What the agent wrote before this approval, shown so the decision can be made from the card. */
+  report?: string | null;
+  onOpenDetails?: (stepRunId: string) => void;
   'data-testid'?: string;
-}> = ({ project, run, ...rest }) => {
+}> = ({ project, run, variant = 'card', report, onOpenDetails, ...rest }) => {
   const gateStep = run.steps.find(
     (step) => step.stepId === run.suspension?.stepId && step.status === 'suspended',
   );
@@ -86,18 +177,40 @@ export const PlaybookGateReviewPanel: React.FC<{
   if (!isApprovalGate || !gateStep) return null;
 
   const testId = rest['data-testid'] ?? 'playbook-gate-detail';
+  const floating = variant === 'floating';
+  const openDetails = onOpenDetails ? () => onOpenDetails(gateStep.id) : undefined;
 
+  // A gate with no resolved approver pool is decided by the run's initiator. It skips the
+  // schema-rendered endpoint, which needs `gatedStepId` and a pool and would otherwise answer 404
+  // or a render error for a gate the initiator is in fact allowed to decide.
   if (!isPooled) {
-    return <UnpooledGateReview gateStep={gateStep} decision={decision} testId={testId} />;
+    const subject = typeof gateStep.inputInline?.subject === 'string'
+      ? gateStep.inputInline.subject
+      : `Review ${gateStep.stepId}`;
+    return (
+      <GateCard
+        key={gateStep.id}
+        gateStep={gateStep}
+        subject={subject}
+        mode="Decided by the person who started this run"
+        pooled={false}
+        deadline={gateStep.expiresAt ?? null}
+        floating={floating}
+        data-testid={testId}
+      >
+        <ReportPreview report={report} />
+        <GateDecisionButtons decision={decision} onOpenDetails={openDetails} />
+      </GateCard>
+    );
   }
 
   if (gate.isPending) {
-    return <p data-testid="playbook-gate-loading">Loading approval details…</p>;
+    return <p className={styles.status} data-testid="playbook-gate-loading">Loading approval details…</p>;
   }
   if (gate.isError) {
     const malformed = gate.error instanceof PlaybookRunApiError && gate.error.status === 409;
     return (
-      <div role="alert" data-testid="playbook-gate-render-error">
+      <div className={styles.status} role="alert" data-testid="playbook-gate-render-error">
         {malformed
           ? 'The resolved inputs could not be rendered. Approval is unavailable.'
           : 'You cannot view this approval gate.'}
@@ -107,20 +220,23 @@ export const PlaybookGateReviewPanel: React.FC<{
   if (!gate.data) return null;
 
   return (
-    <section
-      aria-labelledby={`gate-title-${gateStep.id}`}
+    <GateCard
+      key={gateStep.id}
+      gateStep={gateStep}
+      subject={gate.data.subject}
+      mode={gate.data.approvalMode === 'all_required' ? 'All approvers required' : 'Any one approver'}
+      pooled
+      deadline={gate.data.deadline ?? gateStep.expiresAt ?? null}
+      floating={floating}
       data-testid={testId}
     >
-      <h3 id={`gate-title-${gateStep.id}`}>{gate.data.subject}</h3>
-      <p data-testid="playbook-gate-mode">
-        {gate.data.approvalMode === 'all_required' ? 'All approvers required' : 'Any one approver'}
-      </p>
-      <fieldset data-testid="playbook-gate-resolved-inputs">
-        <legend>Resolved inputs</legend>
+      <ReportPreview report={report} />
+      <fieldset className={styles.inputs} data-testid="playbook-gate-resolved-inputs">
+        <legend>What the next step will use</legend>
         {gate.data.hasInputFields ? (
           <dl>
             {gate.data.fields.map((field) => (
-              <div key={field.path} data-testid={`playbook-gate-field-${field.path}`}>
+              <div key={field.path} className={styles.field} data-testid={`playbook-gate-field-${field.path}`}>
                 <dt>{field.label}</dt>
                 <dd>{field.value || 'Empty'}</dd>
               </div>
@@ -131,10 +247,10 @@ export const PlaybookGateReviewPanel: React.FC<{
         )}
       </fieldset>
       {gate.data.canDecide ? (
-        <GateDecisionButtons decision={decision} />
+        <GateDecisionButtons decision={decision} onOpenDetails={openDetails} />
       ) : (
-        <p data-testid="playbook-gate-decision-recorded">Your decision is recorded.</p>
+        <p className={styles.recorded} data-testid="playbook-gate-decision-recorded">Your decision is recorded.</p>
       )}
-    </section>
+    </GateCard>
   );
 };
