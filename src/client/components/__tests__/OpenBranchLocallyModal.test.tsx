@@ -13,12 +13,14 @@ describe('OpenBranchLocallyModal', () => {
   const writeText = jest.fn().mockResolvedValue(undefined);
   const apiFetchMock = apiFetch as jest.MockedFunction<typeof apiFetch>;
 
-  /** Answers the two cloud agent reads by URL: the context summary and the chat. */
+  // The context section reads through useDevWorkbench, which has its own fetch
+  // wrapper and calls the global fetch. The shared apiFetch mock never sees it.
+  const fetchMock = jest.fn();
+  const originalFetch = global.fetch;
+
+  /** The modal reads the cloud agent chat through the shared apiFetch. */
   const routeApi = (conversation: () => Promise<unknown>) => {
-    apiFetchMock.mockImplementation(((url: string) =>
-      url.endsWith('/context')
-        ? Promise.resolve({ markdown: CONTEXT_MARKDOWN })
-        : conversation()) as typeof apiFetch);
+    apiFetchMock.mockImplementation((() => conversation()) as typeof apiFetch);
   };
 
   beforeEach(() => {
@@ -26,6 +28,13 @@ describe('OpenBranchLocallyModal', () => {
     Object.assign(navigator, { clipboard: { writeText } });
     apiFetchMock.mockReset();
     routeApi(() => Promise.resolve([]));
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ ok: true, json: () => Promise.resolve({ markdown: CONTEXT_MARKDOWN }) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
   });
 
   const renderModal = (onClose = jest.fn()) => {
@@ -70,7 +79,10 @@ describe('OpenBranchLocallyModal', () => {
   it('shows the cloud agent context open and copies it', async () => {
     renderModal();
     await waitFor(() =>
-      expect(apiFetchMock).toHaveBeenCalledWith('/api/dev-workbench/cloud-agents/bc-123/context'),
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/dev-workbench/cloud-agents/bc-123/context',
+        expect.objectContaining({ credentials: 'include' }),
+      ),
     );
     await waitFor(() =>
       expect(screen.getByTestId('my-work-cloud-context-text-bc-123')).toHaveTextContent('Cloud agent context'),
