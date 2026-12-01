@@ -84,6 +84,7 @@ export async function executeCloudAgentStep(
       project: context.project,
       workItemId,
       ...(config.model?.trim() ? { model: config.model.trim() } : {}),
+      ...(config.prompt?.trim() ? { playbookPrompt: config.prompt } : {}),
       isSuperAdmin: Boolean(user?.email && isSuperAdminEmail(user.email)),
       ...(authorId ? { pullRequestAuthorId: authorId } : {}),
       item: {
