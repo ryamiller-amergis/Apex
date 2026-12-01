@@ -8,7 +8,7 @@ import type {
 } from '../../shared/types/playbook';
 import { layoutPlaybookGraph, positionsOverlap } from '../utils/playbookCanvasLayout';
 import { relativeTime, runStatusLabel } from './playbookStatusFormat';
-import { usePlaybookRun } from '../hooks/usePlaybookRuns';
+import { usePlaybookRun, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
 import { usePlaybookRunInvalidation } from '../hooks/usePlaybookRunInvalidation';
 import {
   usePlaybookVersionGraph,
@@ -20,10 +20,29 @@ import { PlaybookGateReviewPanel } from './PlaybookGateReviewPanel';
 import { PlaybookCanvas } from './PlaybookCanvas';
 import { PlaybookLiveStepPanel } from './PlaybookLiveStepPanel';
 import { stepMeta } from './playbookStepCatalog';
-import { approvalReportForStep } from '../utils/playbookApprovalReport';
+import {
+  approvalReportSource,
+  reportText,
+  type ApprovalReportSource,
+} from '../utils/playbookApprovalReport';
 import styles from './PlaybookCanvas.module.css';
 
 const EMPTY_GRAPH: PlaybookGraph = { nodes: [], edges: [] };
+
+/** The approval's report, fetched when the earlier step's output was too large to keep on its row. */
+function useApprovalReport(
+  project: string,
+  runId: string,
+  source: ApprovalReportSource | null,
+): { report: string | null; status: 'pending' | 'ready' | 'load-failed' } {
+  const savedStepRunId = source?.kind === 'saved' ? source.stepRunId : null;
+  const saved = usePlaybookStepOutput(project, runId, savedStepRunId, savedStepRunId !== null);
+  if (source?.kind === 'inline') return { report: source.report, status: 'ready' };
+  if (!savedStepRunId) return { report: null, status: 'ready' };
+  if (saved.isError) return { report: null, status: 'load-failed' };
+  const report = reportText(saved.data);
+  return { report, status: report || saved.data ? 'ready' : 'pending' };
+}
 
 interface PlaybookLiveRunPageProps {
   project: string;
@@ -74,6 +93,32 @@ export const PlaybookLiveRunPage: React.FC<PlaybookLiveRunPageProps> = ({ projec
     };
   }, [savedPositions, versionGraph]);
 
+  const graph = graphQuery.data?.graph ?? EMPTY_GRAPH;
+  const steps = run.data?.steps ?? [];
+  const selectedStep = steps.find((step) => step.id === selectedStepRunId) ?? null;
+  const activeStep = [...steps]
+    .reverse()
+    .find((step) => step.status === 'running' || step.status === 'suspended');
+  const retryableStep = steps.find(
+    (step) => step.stepId === run.data?.currentStepId && step.status === 'failed_retryable',
+  );
+  // With nothing picked, the panel follows whatever needs attention: the running step, or the one
+  // that failed and can be retried.
+  const panelStep = selectedStep ?? (panelDismissed ? null : activeStep ?? retryableStep ?? null);
+  const graphReady = Boolean(graphQuery.data);
+  const gateReport = useApprovalReport(
+    project,
+    runId,
+    graphReady && run.data?.suspension?.stepId
+      ? approvalReportSource(steps, graph.edges, run.data.suspension.stepId)
+      : null,
+  );
+  const panelReport = useApprovalReport(
+    project,
+    runId,
+    graphReady && panelStep ? approvalReportSource(steps, graph.edges, panelStep.stepId) : null,
+  );
+
   if (run.isPending) {
     return <p className={styles.loading}>Loading run…</p>;
   }
@@ -82,18 +127,7 @@ export const PlaybookLiveRunPage: React.FC<PlaybookLiveRunPageProps> = ({ projec
     return <p className={styles.error}>Could not load this run.</p>;
   }
 
-  const graph = graphQuery.data?.graph ?? EMPTY_GRAPH;
   const positions = tidiedPositions ?? layoutQuery.data?.positions ?? {};
-  const selectedStep = run.data.steps.find((step) => step.id === selectedStepRunId) ?? null;
-  const activeStep = [...run.data.steps]
-    .reverse()
-    .find((step) => step.status === 'running' || step.status === 'suspended');
-  const retryableStep = run.data.steps.find(
-    (step) => step.stepId === run.data.currentStepId && step.status === 'failed_retryable',
-  );
-  // With nothing picked, the panel follows whatever needs attention: the running step, or the one
-  // that failed and can be retried.
-  const panelStep = selectedStep ?? (panelDismissed ? null : activeStep ?? retryableStep ?? null);
 
   const openStep = (stepRunId: string, expand: boolean) => {
     setSelectedStepRunId(stepRunId);
@@ -141,9 +175,7 @@ export const PlaybookLiveRunPage: React.FC<PlaybookLiveRunPageProps> = ({ projec
           project={project}
           run={run.data}
           variant="floating"
-          report={graphQuery.data && run.data.suspension?.stepId
-            ? approvalReportForStep(run.data.steps, graph.edges, run.data.suspension.stepId)
-            : null}
+          report={gateReport.report}
           onOpenDetails={(stepRunId) => openStep(stepRunId, true)}
           {...{ 'data-testid': 'playbook-gate-review-panel' }}
         />
@@ -177,10 +209,10 @@ export const PlaybookLiveRunPage: React.FC<PlaybookLiveRunPageProps> = ({ projec
             runId={runId}
             step={panelStep}
             suspension={run.data.suspension}
-            report={graphQuery.data
-              ? approvalReportForStep(run.data.steps, graph.edges, panelStep.stepId)
-              : null}
-            reportStatus={graphQuery.data ? 'ready' : graphQuery.isError ? 'unavailable' : 'pending'}
+            report={panelReport.report}
+            reportStatus={!graphReady
+              ? graphQuery.isError ? 'unavailable' : 'pending'
+              : panelReport.status}
             expanded={panelExpanded}
             onExpandedChange={setPanelExpanded}
             onClose={() => {

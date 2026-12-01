@@ -40,7 +40,7 @@ interface PlaybookLiveStepPanelProps {
   /** The agent report this approval is about, when an earlier step saved one. */
   report?: string | null;
   /** Pending while the graph is still loading. Unavailable when the graph failed to load. */
-  reportStatus?: 'pending' | 'ready' | 'unavailable';
+  reportStatus?: 'pending' | 'ready' | 'unavailable' | 'load-failed';
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
@@ -370,6 +370,8 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                         ? 'Loading the finding…'
                         : reportStatus === 'unavailable'
                           ? 'The playbook graph did not load, so the finding cannot be shown yet.'
+                          : reportStatus === 'load-failed'
+                            ? 'The finding could not be loaded. Open the agent step to read it.'
                           : 'The agent step did not save a report, so there is nothing here to read. Open the agent step and check its log.'}
                     </p>
                   )}
