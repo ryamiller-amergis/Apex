@@ -3,9 +3,12 @@
  * Epic 1 and Epic 2 import these vocabularies. A pin test fails if a list changes.
  */
 import type { InterviewBriefSections } from './interview';
-import type { ArtifactRef } from './loadTest';
 
-export type { ArtifactRef };
+/** Blob pointer for workflow artifacts (build verification evidence, etc.). */
+export type ArtifactRef = {
+  container: string;
+  key: string;
+};
 
 /** Counts as an active build for the per-project and platform caps. */
 export const BUILD_RUN_SLOT_STATUSES = [

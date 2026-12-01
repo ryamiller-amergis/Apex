@@ -169,9 +169,6 @@ export function mapRouteToModule(routeTemplate: string | null | undefined): {
   if (route.startsWith('/ui-lab') || route.startsWith('/api/ui-lab')) {
     return { module: 'UI Lab', canonicalRoute: '/ui-lab' };
   }
-  if (route.startsWith('/load-tests') || route.startsWith('/api/load-tests')) {
-    return { module: 'Load Testing', canonicalRoute: '/load-tests' };
-  }
   if (route.startsWith('/standup') || route.startsWith('/api/standup')) {
     return { module: 'Daily Standups', canonicalRoute: '/standup' };
   }
@@ -1659,7 +1656,7 @@ export function buildDefaultSeedTelemetryRows(now = new Date()): {
     // Donald Knuth — My Work
     pushEvent(h, users[4]!.oid, '/my-work', 'ui_action', 200);
 
-    // Exceptions on Design Prototypes, Load Testing, Scrum Calendar
+    // Exceptions on Design Prototypes, Diagrams, Scrum Calendar
     pushEvent(
       h,
       users[0]!.oid,
@@ -1671,10 +1668,10 @@ export function buildDefaultSeedTelemetryRows(now = new Date()): {
     pushEvent(
       h,
       users[1]!.oid,
-      '/load-tests/new',
+      '/diagrams/new',
       'error',
       422,
-      'LoadTestTargetAllowlistError: target origin not in verified allowlist',
+      'DiagramCreateValidationError: title is required',
     );
     pushEvent(
       h,
@@ -1686,24 +1683,24 @@ export function buildDefaultSeedTelemetryRows(now = new Date()): {
     );
   }
 
-  // Prior cohort users in Design Prototypes, Load Testing, and UI Lab who churned in current window
+  // Prior cohort users in Design Prototypes, Diagrams, and UI Lab who churned in current window
   const priorOffsets = [10, 30, 200, 380, 800, 1500];
   for (const ph of priorOffsets) {
     pushEvent(ph, users[2]!.oid, '/backlog/design-prototypes/:id', 'ui_action', 200);
     pushEvent(ph, users[3]!.oid, '/backlog/design-prototypes/:id', 'ui_action', 200);
-    pushEvent(ph, users[3]!.oid, '/load-tests', 'ui_action', 200);
-    pushEvent(ph, users[4]!.oid, '/load-tests', 'ui_action', 200);
+    pushEvent(ph, users[3]!.oid, '/diagrams', 'ui_action', 200);
+    pushEvent(ph, users[4]!.oid, '/diagrams', 'ui_action', 200);
     pushEvent(ph, users[4]!.oid, '/ui-lab', 'ui_action', 200);
     pushEvent(ph, users[0]!.oid, '/ui-lab', 'ui_action', 200);
   }
-  // Returning user in UI Lab & Load Testing so retention is between 33% and 67%
+  // Returning user in UI Lab & Diagrams so retention is between 33% and 67%
   pushEvent(2, users[0]!.oid, '/ui-lab', 'ui_action', 200);
-  pushEvent(2, users[1]!.oid, '/load-tests', 'ui_action', 200);
-  pushEvent(10, users[1]!.oid, '/load-tests', 'ui_action', 200);
-  pushEvent(200, users[1]!.oid, '/load-tests', 'ui_action', 200);
-  pushEvent(380, users[1]!.oid, '/load-tests', 'ui_action', 200);
-  pushEvent(800, users[1]!.oid, '/load-tests', 'ui_action', 200);
-  pushEvent(1500, users[1]!.oid, '/load-tests', 'ui_action', 200);
+  pushEvent(2, users[1]!.oid, '/diagrams', 'ui_action', 200);
+  pushEvent(10, users[1]!.oid, '/diagrams', 'ui_action', 200);
+  pushEvent(200, users[1]!.oid, '/diagrams', 'ui_action', 200);
+  pushEvent(380, users[1]!.oid, '/diagrams', 'ui_action', 200);
+  pushEvent(800, users[1]!.oid, '/diagrams', 'ui_action', 200);
+  pushEvent(1500, users[1]!.oid, '/diagrams', 'ui_action', 200);
 
   const todayStr = now.toISOString().slice(0, 10);
   const rollups: RawDigestRollupRow[] = [

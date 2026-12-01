@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.44.0",
+    "date": "2026-11-30",
+    "title": "Remove Load Testing Module",
+    "changes": [
+      {
+        "type": "breaking",
+        "description": "Removed the Load Testing module (load test definitions, runs, targets, k6 runner, and related menu entries). Existing load test data is dropped when the release migration runs"
+      }
+    ]
+  },
+  {
     "version": "1.43.0",
     "date": "2026-11-16",
     "title": "Planning Releases and Platforms",

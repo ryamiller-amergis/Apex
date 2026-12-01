@@ -7,8 +7,6 @@ export type DocumentDeepLinkKind =
   | 'design-plan'
   | 'ui-lab'
   | 'diagram'
-  | 'load-test'
-  | 'load-test-run'
   | 'dev-session'
   | 'feature-request'
   | 'work-item'
@@ -52,9 +50,6 @@ export function parseDocumentDeepLink(pathname: string, search = ''): DocumentDe
     { pattern: /^\/backlog\/design-plan\/([^/]+)$/, kind: 'design-plan', guardedView: 'backlog' },
     { pattern: /^\/ui-lab\/([^/]+)$/, kind: 'ui-lab', guardedView: 'ui-lab' },
     { pattern: /^\/diagrams\/([^/]+)$/, kind: 'diagram', guardedView: 'diagrams' },
-    { pattern: /^\/load-tests\/runs\/([^/]+)$/, kind: 'load-test-run', guardedView: 'load-tests' },
-    { pattern: /^\/load-tests\/([^/]+)\/runs$/, kind: 'load-test', guardedView: 'load-tests' },
-    { pattern: /^\/load-tests\/([^/]+)$/, kind: 'load-test', guardedView: 'load-tests' },
     { pattern: /^\/my-work\/session\/([^/]+)$/, kind: 'dev-session', guardedView: 'my-work' },
   ];
 
