@@ -23,6 +23,7 @@ const OUTPUT_FIELD_LABELS: Record<string, string> = {
   completedAt: 'Finished at',
   decision: 'Decision',
   decidedBy: 'Decided by',
+  note: 'Reviewer note',
   workItemId: 'Work item id',
   workItemType: 'Work item type',
   summary: 'Summary',

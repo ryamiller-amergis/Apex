@@ -271,6 +271,7 @@ export async function dispatchPlaybookTrigger(input: {
     return { status: 'skipped', runId: null, definitionVersionId: null, duplicate: false };
   }
 
+  let createdRunId: string | null = null;
   try {
     const mapping = playbookTriggerMappingSchema.array().parse(subscription.inputMapping) as PlaybookTriggerMapping[];
     const runInput = withAdoWorkItemRunInput(
@@ -313,6 +314,7 @@ export async function dispatchPlaybookTrigger(input: {
         : {}),
       triggerSubscriptionId: subscription.id,
       triggerReceiptId: receiptId,
+      onRunCreated: async (runId) => { createdRunId = runId; },
     });
     await markReceipt(receiptId, { status: 'started', runId: started.runId, error: null });
     recordPlaybookTriggerEvent('start', {
@@ -326,6 +328,18 @@ export async function dispatchPlaybookTrigger(input: {
     return { status: 'started', runId: started.runId, definitionVersionId: started.definitionVersionId, duplicate: false };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Trigger dispatch failed.';
+    // A run that started and then failed in its first steps is the run for this event.
+    // Retrying would start another run for the same work item.
+    if (createdRunId !== null) {
+      await markReceipt(receiptId, { status: 'failed', runId: createdRunId, error: message });
+      recordPlaybookTriggerEvent('dispatch', {
+        subscriptionId: subscription.id,
+        receiptId,
+        runId: createdRunId,
+        status: 'failed',
+      });
+      return { status: 'failed', runId: createdRunId, definitionVersionId: null, duplicate: false };
+    }
     const [current] = await db.select({ attempts: playbookTriggerReceipts.attempts })
       .from(playbookTriggerReceipts)
       .where(eq(playbookTriggerReceipts.id, receiptId));

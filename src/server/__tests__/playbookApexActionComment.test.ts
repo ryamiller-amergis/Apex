@@ -120,13 +120,25 @@ describe('post-ado-comment mentions', () => {
     expect(result).toMatchObject({ output: { summary: expect.stringContaining('Could not find No Such Team') } });
   });
 
-  it('still posts when the lookup fails', async () => {
+  it('still posts when the lookup fails, and logs why', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     getWorkItemCreatorIdentity.mockRejectedValue(new Error('Azure DevOps unavailable'));
 
     const result = await executeApexActionStep(context({ workItemId: 4821, text: 'Hi', mentionCreator: true }));
 
     expect(addWorkItemComment).toHaveBeenCalledWith(4821, 'Hi');
     expect(result).toMatchObject({ output: { summary: expect.stringContaining('the person who filed it') } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not look up'), 'Azure DevOps unavailable');
+    warn.mockRestore();
+  });
+
+  it('ignores an @ typed in front of a group name', async () => {
+    findMentionIdentity.mockResolvedValue(SUPPORT);
+
+    await executeApexActionStep(context({ workItemId: 4821, text: 'Hi', mentions: '@MaxView Production Support' }));
+
+    expect(findMentionIdentity).toHaveBeenCalledWith('MaxView Production Support');
+    expect(addWorkItemComment.mock.calls[0][1]).toContain(`data-vss-mention="version:2.0,${SUPPORT.id}"`);
   });
 
   it('escapes a display name so it cannot add markup', async () => {

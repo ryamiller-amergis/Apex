@@ -1103,11 +1103,13 @@ export class AzureDevOpsService {
    * because mentioning the wrong group emails the wrong people.
    */
   async findMentionIdentity(name: string): Promise<{ id: string; displayName: string } | null> {
-    const trimmed = name.trim();
+    const trimmed = name.trim().replace(/^@+/, '').trim();
     if (!trimmed) return null;
     const wanted = trimmed.toLowerCase();
+    // Azure DevOps names a project group "[Project]\Group Name"; people type the part after it.
+    const bareName = (displayName: string) => displayName.trim().replace(/^\[[^\]]*\]\\/, '');
     const coreApi = await this.connection.getCoreApi();
-    const teams = await coreApi.getTeams(this.project);
+    const teams = await coreApi.getTeams(this.project, undefined, 1000);
     const team = (teams ?? []).find((item) => item.name?.trim().toLowerCase() === wanted);
     if (team?.id && team.name) return { id: team.id, displayName: team.name };
 
@@ -1133,8 +1135,10 @@ export class AzureDevOpsService {
     };
     const match = (body.results ?? [])
       .flatMap((result) => result.identities ?? [])
-      .find((identity) => identity.displayName?.trim().toLowerCase() === wanted);
-    return match?.localId && match.displayName ? { id: match.localId, displayName: match.displayName } : null;
+      .find((identity) => identity.displayName && bareName(identity.displayName).toLowerCase() === wanted);
+    return match?.localId && match.displayName
+      ? { id: match.localId, displayName: bareName(match.displayName) }
+      : null;
   }
 
   /**

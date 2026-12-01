@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ChevronDown, Clock, ShieldCheck, UserCheck, Users } from 'lucide-react';
+import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
 import type { PlaybookRunDetail, PlaybookStepRun } from '../../shared/types/playbook';
 import {
   PlaybookRunApiError,
@@ -29,45 +30,64 @@ export function formatGateDeadline(iso: string, now = Date.now()): string {
 const GateDecisionButtons: React.FC<{
   decision: DecisionMutation;
   onOpenDetails?: () => void;
-}> = ({ decision, onOpenDetails }) => (
-  <>
-    <div className={styles.actions} role="group" aria-label="Approval decision">
-      <button
-        type="button"
-        className={styles.approve}
-        onClick={() => decision.mutate({ decision: 'approved' })}
-        disabled={decision.isPending}
-        data-testid="playbook-gate-approve"
-      >
-        {decision.isPending ? 'Saving…' : 'Approve'}
-      </button>
-      <button
-        type="button"
-        className={styles.reject}
-        onClick={() => decision.mutate({ decision: 'rejected' })}
-        disabled={decision.isPending}
-        data-testid="playbook-gate-reject"
-      >
-        Reject
-      </button>
-      {onOpenDetails ? (
+}> = ({ decision, onOpenDetails }) => {
+  const [note, setNote] = useState('');
+  const decide = (value: 'approved' | 'rejected') => decision.mutate({
+    decision: value,
+    ...(note.trim() ? { comment: note.trim() } : {}),
+  });
+  return (
+    <>
+      <label className={styles.note}>
+        <span>Note for the next steps (optional)</span>
+        <textarea
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          maxLength={PLAYBOOK_GATE_NOTE_MAX}
+          rows={3}
+          placeholder="For example: Go with Option B."
+          disabled={decision.isPending}
+          data-testid="playbook-gate-note"
+        />
+      </label>
+      <div className={styles.actions} role="group" aria-label="Approval decision">
         <button
           type="button"
-          className={styles.details}
-          onClick={onOpenDetails}
-          data-testid="playbook-gate-open-details"
+          className={styles.approve}
+          onClick={() => decide('approved')}
+          disabled={decision.isPending}
+          data-testid="playbook-gate-approve"
         >
-          Open details
+          {decision.isPending ? 'Saving…' : 'Approve'}
         </button>
-      ) : null}
-    </div>
-    {decision.isError && (
-      <p className={styles.error} role="alert" data-testid="playbook-gate-decision-error">
-        {decision.error.message}
-      </p>
-    )}
-  </>
-);
+        <button
+          type="button"
+          className={styles.reject}
+          onClick={() => decide('rejected')}
+          disabled={decision.isPending}
+          data-testid="playbook-gate-reject"
+        >
+          Reject
+        </button>
+        {onOpenDetails ? (
+          <button
+            type="button"
+            className={styles.details}
+            onClick={onOpenDetails}
+            data-testid="playbook-gate-open-details"
+          >
+            Open details
+          </button>
+        ) : null}
+      </div>
+      {decision.isError && (
+        <p className={styles.error} role="alert" data-testid="playbook-gate-decision-error">
+          {decision.error.message}
+        </p>
+      )}
+    </>
+  );
+};
 
 const GateCard: React.FC<{
   gateStep: PlaybookStepRun;

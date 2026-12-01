@@ -22,6 +22,7 @@ import { z } from 'zod';
 import { PLAYBOOK_CONNECTOR_IDS } from '../../../shared/types/playbookConnectors';
 import { isInteractiveTaskDraft } from '../../../shared/utils/playbookAgentTask';
 import {
+  PLAYBOOK_GATE_NOTE_MAX,
   PLAYBOOK_MAX_OUTCOMES,
   PLAYBOOK_OUTCOME_PATTERN,
   PLAYBOOK_STEP_SIDE_EFFECTS,
@@ -139,6 +140,8 @@ const APPROVAL_GATE_INPUT_SCHEMA = z.object({
 const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
   decision: z.enum(['approved', 'rejected']),
   decidedBy: z.string(),
+  /** What the decider wrote for the steps after the gate, for example which fix option to take. */
+  note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
 });
 
 const CONNECTOR_INPUT_SCHEMA = z.object({

@@ -5,6 +5,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Clock, Loader2, Maximize2, Minimize2, X } from 'lucide-react';
+import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
 import type {
   PlaybookStepRun,
   PlaybookSuspensionDetail,
@@ -73,6 +74,11 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     && suspension?.stepId === step.stepId
     && suspension.reason === 'approval_gate';
   const decision = usePlaybookGateDecision(project, runId, step.id);
+  const [gateNote, setGateNote] = useState('');
+  const decideGate = (value: 'approved' | 'rejected') => decision.mutate({
+    decision: value,
+    ...(gateNote.trim() ? { comment: gateNote.trim() } : {}),
+  });
   const gateSubject = deciding && typeof step.inputInline?.subject === 'string' ? step.inputInline.subject : '';
   // An Agent task is one step type; the chat draft on its row marks one that runs an interactive Skill.
   const chatting = isAgent && isInteractiveTaskDraft(step.outputInline) && step.status === 'suspended';
@@ -367,12 +373,23 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                           : 'The agent step did not save a report, so there is nothing here to read. Open the agent step and check its log.'}
                     </p>
                   )}
+                  <label className={styles.decisionNote}>
+                    Note for the next steps (optional)
+                    <textarea
+                      value={gateNote}
+                      onChange={(event) => setGateNote(event.target.value)}
+                      maxLength={PLAYBOOK_GATE_NOTE_MAX}
+                      placeholder="For example: Go with Option B."
+                      disabled={decision.isPending}
+                      {...{ 'data-testid': 'playbook-live-step-note' }}
+                    />
+                  </label>
                   <div className={styles.decisionActions}>
                     <button
                       type="button"
                       className={styles.approve}
                       disabled={decision.isPending}
-                      onClick={() => decision.mutate({ decision: 'approved' })}
+                      onClick={() => decideGate('approved')}
                       {...{ 'data-testid': 'playbook-live-step-approve' }}
                     >
                       {decision.isPending ? 'Saving…' : 'Approve'}
@@ -381,7 +398,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                       type="button"
                       className={styles.reject}
                       disabled={decision.isPending}
-                      onClick={() => decision.mutate({ decision: 'rejected' })}
+                      onClick={() => decideGate('rejected')}
                       {...{ 'data-testid': 'playbook-live-step-reject' }}
                     >
                       Reject

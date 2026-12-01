@@ -306,6 +306,14 @@
   color: var(--error-color);
 }
 
+.decisionNote {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 .decision textarea {
   width: 100%;
   min-height: 72px;

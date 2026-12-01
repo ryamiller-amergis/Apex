@@ -112,6 +112,13 @@ describe('PlaybookGateReviewPanel', () => {
     expect(mutate).toHaveBeenCalledWith({ decision: 'approved' });
   });
 
+  it('sends the note with the decision', () => {
+    render(<PlaybookGateReviewPanel project="Apex" run={unpooledRun} />);
+    fireEvent.change(screen.getByTestId('playbook-gate-note'), { target: { value: ' Go with Option B. ' } });
+    fireEvent.click(screen.getByTestId('playbook-gate-reject'));
+    expect(mutate).toHaveBeenCalledWith({ decision: 'rejected', comment: 'Go with Option B.' });
+  });
+
   it('shows the report as formatted text, not raw HTML', () => {
     render(
       <PlaybookGateReviewPanel

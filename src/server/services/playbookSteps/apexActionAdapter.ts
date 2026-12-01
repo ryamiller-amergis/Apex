@@ -40,12 +40,23 @@ async function commentMentions(
     if (identity && IDENTITY_ID.test(identity.id)) found.set(identity.id.toLowerCase(), identity.displayName);
     else missing.push(label);
   };
+  const lookupFailed = (label: string) => (error: unknown) => {
+    console.warn(
+      `[playbook] could not look up ${label} to mention on work item ${body.workItemId}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  };
   if (body.mentionCreator) {
-    add(await ado.getWorkItemCreatorIdentity(body.workItemId).catch(() => null), 'the person who filed it');
+    const label = 'the person who filed it';
+    add(await ado.getWorkItemCreatorIdentity(body.workItemId).catch(lookupFailed(label)), label);
   }
-  const names = (body.mentions ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+  const names = (body.mentions ?? '')
+    .split(',')
+    .map((name) => name.trim().replace(/^@+/, '').trim())
+    .filter(Boolean);
   for (const name of names) {
-    add(await ado.findMentionIdentity(name).catch(() => null), name);
+    add(await ado.findMentionIdentity(name).catch(lookupFailed(name)), name);
   }
   const html = [...found.entries()]
     .map(([id, displayName]) => `<a href="#" data-vss-mention="version:2.0,${id}">@${escapeHtml(displayName)}</a>`)
