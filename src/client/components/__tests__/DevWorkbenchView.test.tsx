@@ -592,6 +592,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 42,
         project: 'MaxView',
+        intent: 'start',
       });
     });
   });
@@ -620,6 +621,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 42,
         project: 'MaxView',
+        intent: 'start',
       });
       expect(screen.getByTestId('my-work-cloud-run-status-42')).toHaveTextContent('Starting');
       expect(screen.getByTestId('my-work-cancel-cloud-run-42')).toBeInTheDocument();
@@ -725,6 +727,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 20,
         project: 'MaxView',
+        intent: 'start',
       });
     });
   });
@@ -1392,6 +1395,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 42,
         project: 'MaxView',
+        intent: 'resume',
       });
     });
   });

@@ -29,6 +29,7 @@ jest.mock('../db/drizzle', () => ({
       designPrototypes: { findFirst: (...args: unknown[]) => mockDesignPrototypesFindFirst(...args) },
       devSessions: { findFirst: (...args: unknown[]) => mockDevSessionFindFirst(...args) },
       agentRuns: { findFirst: (...args: unknown[]) => mockAgentRunFindFirst(...args) },
+      appUsers: { findFirst: async () => undefined },
     },
     select: (...args: unknown[]) => mockSelect(...args),
     transaction: (...args: unknown[]) => mockTransaction(...args),

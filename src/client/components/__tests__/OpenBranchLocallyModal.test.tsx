@@ -69,7 +69,9 @@ describe('OpenBranchLocallyModal', () => {
 
   it('shows the cloud agent context open and copies it', async () => {
     renderModal();
-    expect(apiFetchMock).toHaveBeenCalledWith('/api/dev-workbench/cloud-agents/bc-123/context');
+    await waitFor(() =>
+      expect(apiFetchMock).toHaveBeenCalledWith('/api/dev-workbench/cloud-agents/bc-123/context'),
+    );
     await waitFor(() =>
       expect(screen.getByTestId('my-work-cloud-context-text-bc-123')).toHaveTextContent('Cloud agent context'),
     );
