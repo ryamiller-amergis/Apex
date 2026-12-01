@@ -2934,6 +2934,7 @@ const ReleaseView: React.FC<ReleaseViewProps> = ({
                     <option value="Product Backlog Item">Product Backlog Item</option>
                     <option value="Technical Backlog Item">Technical Backlog Item</option>
                     <option value="Bug">Bug</option>
+                    <option value="Production Issue">Production Issue</option>
                   </select>
                 </div>
               </div>

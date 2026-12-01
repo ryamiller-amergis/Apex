@@ -61,8 +61,8 @@ export const LinkItemsModal: React.FC<LinkItemsModalProps> = ({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content modal-large" onClick={e => e.stopPropagation()}>
+    <div className="modal-overlay" {...{ 'data-testid': 'link-items-modal-overlay' }} onClick={onClose}>
+      <div className="modal-content modal-large" {...{ 'data-testid': 'link-items-modal' }} onClick={e => e.stopPropagation()}>
         <h3>Link Items to Release</h3>
 
         <div className="search-section">
@@ -75,17 +75,24 @@ export const LinkItemsModal: React.FC<LinkItemsModalProps> = ({
                 onChange={e => setSearchQuery(e.target.value)}
                 placeholder="Search by ID, title, or keyword..."
                 className="search-input"
+                {...{ 'data-testid': 'link-items-search' }}
               />
             </div>
             <div className="form-group">
               <label>Type:</label>
-              <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="filter-select">
+              <select
+                value={typeFilter}
+                onChange={e => setTypeFilter(e.target.value)}
+                className="filter-select"
+                {...{ 'data-testid': 'link-items-type-filter' }}
+              >
                 <option value="All">All Types</option>
                 <option value="Epic">Epic</option>
                 <option value="Feature">Feature</option>
                 <option value="Product Backlog Item">Product Backlog Item</option>
                 <option value="Technical Backlog Item">Technical Backlog Item</option>
                 <option value="Bug">Bug</option>
+                <option value="Production Issue">Production Issue</option>
               </select>
             </div>
           </div>
@@ -103,6 +110,7 @@ export const LinkItemsModal: React.FC<LinkItemsModalProps> = ({
                   <span>{searchResults.length} items found</span>
                   <button
                     className="btn-select-all"
+                    {...{ 'data-testid': 'link-items-select-all' }}
                     onClick={() =>
                       setSelectedIds(
                         selectedIds.length === searchResults.length
@@ -120,6 +128,7 @@ export const LinkItemsModal: React.FC<LinkItemsModalProps> = ({
                       type="checkbox"
                       checked={selectedIds.includes(item.id)}
                       onChange={() => toggleItem(item.id)}
+                      {...{ 'data-testid': `link-items-result-${item.id}` }}
                     />
                     <div className="result-item-details">
                       <div className="result-item-header">
@@ -142,10 +151,17 @@ export const LinkItemsModal: React.FC<LinkItemsModalProps> = ({
         </div>
 
         <div className="modal-actions">
-          <button onClick={handleLink} className="btn-primary" disabled={selectedIds.length === 0 || isLinking}>
+          <button
+            onClick={handleLink}
+            className="btn-primary"
+            disabled={selectedIds.length === 0 || isLinking}
+            {...{ 'data-testid': 'link-items-submit' }}
+          >
             {isLinking ? 'Linking...' : `Link ${selectedIds.length} Item${selectedIds.length !== 1 ? 's' : ''}`}
           </button>
-          <button onClick={onClose} className="btn-secondary">Cancel</button>
+          <button onClick={onClose} className="btn-secondary" {...{ 'data-testid': 'link-items-cancel' }}>
+            Cancel
+          </button>
         </div>
       </div>
     </div>

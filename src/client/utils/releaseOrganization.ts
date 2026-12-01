@@ -870,6 +870,11 @@ export function groupExpandedWorkItems(options: {
         t === 'User Story',
     },
     {
+      key: 'production-issues',
+      label: 'Production Issues',
+      matches: (t) => t === 'Production Issue',
+    },
+    {
       key: 'bugs-other',
       label: 'Bugs / Other',
       matches: (t) =>
@@ -877,7 +882,8 @@ export function groupExpandedWorkItems(options: {
         t !== 'Feature' &&
         t !== 'Product Backlog Item' &&
         t !== 'Technical Backlog Item' &&
-        t !== 'User Story',
+        t !== 'User Story' &&
+        t !== 'Production Issue',
     },
   ];
 

@@ -424,6 +424,10 @@
   background-color: #DC143C;
 }
 
+.prod-issue-badge {
+  background-color: #B45309;
+}
+
 .status-badge {
   padding: 2px 8px;
   border-radius: 3px;

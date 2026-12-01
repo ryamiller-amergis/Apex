@@ -62,7 +62,7 @@ describe('evaluateDevStartEligibility', () => {
     });
 
     it('blocks non-Feature types even when tagged apex and in an allowed state', () => {
-      for (const workItemType of ['Product Backlog Item', 'Technical Backlog Item', 'Bug']) {
+      for (const workItemType of ['Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue']) {
         const result = evaluateDevStartEligibility(
           { workItemType, state: 'Active', tags: 'apex' },
           { isSuperAdmin: false },
@@ -75,7 +75,7 @@ describe('evaluateDevStartEligibility', () => {
 
   describe('super admins (platform admins)', () => {
     it('allows any work item type in an allowed state regardless of APEX origin', () => {
-      for (const workItemType of ['Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug']) {
+      for (const workItemType of ['Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue']) {
         const result = evaluateDevStartEligibility(
           { workItemType, state: 'New', tags: '' },
           { isSuperAdmin: true },
