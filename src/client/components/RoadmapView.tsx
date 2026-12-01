@@ -431,7 +431,7 @@ const RoadmapView: React.FC<RoadmapViewProps> = ({ workItems, project, areaPath,
             <p>Percentages represent the completion rate of child items within each roadmap item:</p>
             <ul>
               <li><strong>Epics:</strong> Features are counted as complete when marked as "Done" or "Closed"</li>
-              <li><strong>Features:</strong> Child items (PBIs/TBIs/Bugs) are counted as complete when marked as "Ready For Release", "UAT - Test Done", "Done", or "Closed"</li>
+              <li><strong>Features:</strong> Child items (PBIs/TBIs/Bugs/Production Issues) are counted as complete when marked as "Ready For Release", "UAT - Test Done", "Done", or "Closed"</li>
               <li><strong>In-Progress Items:</strong> Items actively being worked on count as 50% toward completion</li>
               <li><strong>Progress Bar:</strong> Visual representation of completion percentage</li>
             </ul>
@@ -613,6 +613,7 @@ const RoadmapView: React.FC<RoadmapViewProps> = ({ workItems, project, areaPath,
                                    child.workItemType === 'Technical Backlog Item' ? 'TBI' : 
                                    child.workItemType === 'Feature' ? 'Feature' :
                                    child.workItemType === 'Bug' ? 'Bug' :
+                                   child.workItemType === 'Production Issue' ? 'Prod Issue' :
                                    child.workItemType}
                                 </span>
                                 <span 
@@ -776,7 +777,8 @@ const RoadmapView: React.FC<RoadmapViewProps> = ({ workItems, project, areaPath,
                               {grandChildren.map(grandChild => {
                                 const isPBIorTBI = grandChild.workItemType === 'Product Backlog Item' || 
                                                     grandChild.workItemType === 'Technical Backlog Item' ||
-                                                    grandChild.workItemType === 'Bug';
+                                                    grandChild.workItemType === 'Bug' ||
+                                                    grandChild.workItemType === 'Production Issue';
                                 
                                 return (
                                   <div key={grandChild.id} className="timeline-row child-row nested-child">
@@ -787,6 +789,7 @@ const RoadmapView: React.FC<RoadmapViewProps> = ({ workItems, project, areaPath,
                                           {grandChild.workItemType === 'Product Backlog Item' ? 'PBI' : 
                                            grandChild.workItemType === 'Technical Backlog Item' ? 'TBI' : 
                                            grandChild.workItemType === 'Bug' ? 'Bug' :
+                                           grandChild.workItemType === 'Production Issue' ? 'Prod Issue' :
                                            grandChild.workItemType}
                                         </span>
                                         <span 

@@ -289,6 +289,20 @@ describe('releaseOrganization — expanded work item filtering & grouping', () =
     expect(summaries[1]).toMatchObject({ greenItems: 0, totalItems: 2, leftToValidate: 2 });
   });
 
+  it('groups Production Issues in their own section when present', () => {
+    const withProdIssue = [
+      ...items,
+      makeWorkItem({ id: 4, title: 'Login outage', state: 'In Progress', workItemType: 'Production Issue', tags: '' }),
+    ];
+    const byType = groupExpandedWorkItems({
+      items: withProdIssue,
+      groupBy: 'type',
+      platforms: [DESKTOP, MOBILE],
+      workItemPlatformIds: {},
+    });
+    expect(byType.map((s) => s.key)).toEqual(['features', 'backlog-items', 'production-issues', 'bugs-other']);
+  });
+
   it('rolls up Feature child PBIs into validation counts and platform readiness even when Feature state is In Progress', () => {
     const featureWithChildren = makeWorkItem({
       id: 700,

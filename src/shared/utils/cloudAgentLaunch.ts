@@ -78,6 +78,7 @@ const IMPLEMENTATION_SKILL_PREFERENCES: Record<string, readonly string[]> = {
   'Technical Backlog Item': ['fullstack-node-bff', 'dev-orchestrator'],
   TBI: ['fullstack-node-bff', 'dev-orchestrator'],
   Bug: ['dev-orchestrator'],
+  'Production Issue': ['dev-orchestrator'],
   Feature: ['dev-orchestrator'],
 };
 

@@ -1164,7 +1164,7 @@ export function filterApexBacklogBySearch(
 }
 
 export type AdoStatusFilter = 'all' | 'new' | 'in_progress' | 'in_pr';
-export type AdoTypeFilter = 'all' | 'bug' | 'tbi' | 'pbi' | 'feature';
+export type AdoTypeFilter = 'all' | 'bug' | 'production_issue' | 'tbi' | 'pbi' | 'feature';
 export type AdoCloudFilter = 'all' | 'running' | 'completed' | 'failed';
 
 export const ADO_STATUS_FILTERS: { id: AdoStatusFilter; label: string; title: string }[] = [
@@ -1177,6 +1177,7 @@ export const ADO_STATUS_FILTERS: { id: AdoStatusFilter; label: string; title: st
 export const ADO_TYPE_FILTERS: { id: AdoTypeFilter; label: string; title: string }[] = [
   { id: 'all', label: 'Any', title: 'Every work item type' },
   { id: 'bug', label: 'Bug', title: 'Bugs' },
+  { id: 'production_issue', label: 'Prod Issue', title: 'Production Issues' },
   { id: 'tbi', label: 'TBI', title: 'Technical Backlog Items' },
   { id: 'pbi', label: 'PBI', title: 'Product Backlog Items' },
   { id: 'feature', label: 'Feature', title: 'Features' },
@@ -1184,6 +1185,7 @@ export const ADO_TYPE_FILTERS: { id: AdoTypeFilter; label: string; title: string
 
 const WORK_ITEM_TYPE_NAMES: Record<Exclude<AdoTypeFilter, 'all'>, readonly string[]> = {
   bug: ['bug'],
+  production_issue: ['production issue'],
   tbi: ['technical backlog item', 'tbi'],
   pbi: ['product backlog item', 'pbi'],
   feature: ['feature'],
@@ -1238,6 +1240,8 @@ function workItemTypeAbbrev(workItemType: string): string {
       return 'PBI';
     case 'technical backlog item':
       return 'TBI';
+    case 'production issue':
+      return 'Prod Issue';
     default:
       return workItemType;
   }
@@ -1249,6 +1253,8 @@ function workItemTypeBadgeClass(workItemType: string): string {
       return styles['type-feature'];
     case 'bug':
       return styles['type-bug'];
+    case 'production issue':
+      return styles['type-production-issue'];
     case 'product backlog item':
       return styles['type-pbi'];
     case 'technical backlog item':

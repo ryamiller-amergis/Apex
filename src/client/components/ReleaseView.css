@@ -1450,6 +1450,10 @@
   background: #d32f2f;
 }
 
+.child-item-card.type-production-issue::before {
+  background: #b45309;
+}
+
 .child-item-card.type-task::before {
   background: #0078d4;
 }
@@ -1527,6 +1531,12 @@
   background: rgba(211, 47, 47, 0.1);
   color: #d32f2f;
   border-color: #d32f2f;
+}
+
+.child-item-type.type-production-issue {
+  background: rgba(180, 83, 9, 0.12);
+  color: #b45309;
+  border-color: #b45309;
 }
 
 .child-item-type.type-task {
@@ -1837,6 +1847,12 @@
   background: rgba(211, 47, 47, 0.1);
   color: #d32f2f;
   border: 1px solid rgba(211, 47, 47, 0.3);
+}
+
+.nested-item-type.type-production-issue {
+  background: rgba(180, 83, 9, 0.12);
+  color: #b45309;
+  border: 1px solid rgba(180, 83, 9, 0.3);
 }
 
 .nested-item-type.type-task {

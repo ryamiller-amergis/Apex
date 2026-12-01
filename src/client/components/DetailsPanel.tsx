@@ -809,7 +809,7 @@ export const DetailsPanel: React.FC<DetailsPanelProps> = ({
             )}
           </div>
         )}
-        {(workItem.workItemType === 'Epic' || workItem.workItemType === 'Feature' || workItem.workItemType === 'Bug') && (
+        {(workItem.workItemType === 'Epic' || workItem.workItemType === 'Feature' || workItem.workItemType === 'Bug' || workItem.workItemType === 'Production Issue') && (
           <div className="detail-row">
             <span className="detail-label">Target Date:</span>
             {isEditingTargetDate ? (
@@ -827,7 +827,8 @@ export const DetailsPanel: React.FC<DetailsPanelProps> = ({
               <div className="detail-date-display">
                 <span className="detail-value" style={{ 
                   color: workItem.workItemType === 'Epic' ? '#7B68EE' : 
-                         workItem.workItemType === 'Feature' ? '#FFA500' : '#DC143C', 
+                         workItem.workItemType === 'Feature' ? '#FFA500' : 
+                         workItem.workItemType === 'Production Issue' ? '#B45309' : '#DC143C', 
                   fontWeight: 600 
                 }}>
                   {workItem.targetDate || 'Not set'}
@@ -1260,7 +1261,7 @@ export const DetailsPanel: React.FC<DetailsPanelProps> = ({
           )}
 
           {/* Bug Fields: Repro Steps, Discussion */}
-          {workItem.workItemType === 'Bug' && (
+          {(workItem.workItemType === 'Bug' || workItem.workItemType === 'Production Issue') && (
             <>
               <RichTextField label="Repro Steps" content={workItem.reproSteps} defaultExpanded={true}  {...{ 'data-testid': 'details-panel-repro-steps-rich-text-field' }} />
               <RichTextField label="Discussion" content={isLoadingDiscussions ? 'Loading discussions...' : discussions}  {...{ 'data-testid': 'details-panel-discussion-rich-text-field' }} />
