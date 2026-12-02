@@ -614,8 +614,20 @@ function isTransientGitError(error: unknown): boolean {
   ].some((fragment) => message.includes(fragment));
 }
 
-/** Room a cold clone needs; the largest mirror (MaxView) is about 6.8 GiB. */
-export const REPO_CACHE_MIN_FREE_BYTES = 10 * 1024 ** 3;
+const DEFAULT_REPO_CACHE_MIN_FREE_BYTES = 10 * 1024 ** 3;
+
+export function resolveRepoCacheMinFreeBytes(env: NodeJS.ProcessEnv = process.env): number {
+  const configured = Number(env.REPO_CACHE_MIN_FREE_BYTES);
+  return Number.isFinite(configured) && configured > 0
+    ? configured
+    : DEFAULT_REPO_CACHE_MIN_FREE_BYTES;
+}
+
+/**
+ * Room a cold clone needs; the largest mirror (MaxView) is about 6.8 GiB.
+ * `REPO_CACHE_MIN_FREE_BYTES` overrides it for a host whose volume is smaller than the default.
+ */
+export const REPO_CACHE_MIN_FREE_BYTES = resolveRepoCacheMinFreeBytes();
 
 function gibibytes(bytes: number): string {
   return (bytes / 1024 ** 3).toFixed(1);
