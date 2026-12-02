@@ -18,12 +18,14 @@ const mockPersistLeftoverWork = jest.fn(async () => ({ firstWrite: true }));
 const mockWriteLeftoverWorkToAdo = jest.fn(async () => undefined);
 const mockRecordCloudAgentUsage = jest.fn();
 const mockCreateNotification = jest.fn().mockResolvedValue({});
+const mockLoadSkillBundle = jest.fn().mockResolvedValue(null);
 
 jest.mock('../db/drizzle', () => ({
   db: {
     query: {
       devSessions: { findFirst: (...args: unknown[]) => mockDevSessionFindFirst(...args) },
       agentRuns: { findFirst: (...args: unknown[]) => mockAgentRunFindFirst(...args) },
+      appUsers: { findFirst: jest.fn().mockResolvedValue(null) },
     },
     select: jest.fn(),
     update: () => ({
@@ -59,6 +61,12 @@ jest.mock('../services/featureFlagService', () => ({
 jest.mock('../services/projectSettingsService', () => ({
   getSkillConfig: jest.fn().mockResolvedValue(null),
 }));
+jest.mock('../services/cloudAgentDeliverySettings', () => ({
+  getCloudAgentDelivery: jest.fn().mockResolvedValue({
+    targetBranch: null,
+    requiredReviewers: [],
+  }),
+}));
 jest.mock('../services/localDevContextService', () => ({
   buildLocalDevContext: (...args: unknown[]) => mockBuildLocalDevContext(...args),
 }));
@@ -77,6 +85,9 @@ jest.mock('../services/notificationService', () => ({
 jest.mock('../services/cloudAgentUsageService', () => ({
   recordCloudAgentUsage: (...args: unknown[]) => mockRecordCloudAgentUsage(...args),
 }));
+jest.mock('../services/cloudAgentSkillBundle', () => ({
+  loadCloudAgentSkillBundle: (...args: unknown[]) => mockLoadSkillBundle(...args),
+}));
 jest.mock('../services/workItemPrLinkService', () => ({
   ...jest.requireActual('../services/workItemPrLinkService'),
   linkWorkItemToPullRequest: (...args: unknown[]) => mockLinkWorkItemToPullRequest(...args),
@@ -86,6 +97,7 @@ import {
   applyCloudAgentCompletion,
   buildCloudAgentPrompt,
   cancelCloudAgentRun,
+  steerCloudAgentRun,
   CloudAgentConflictError,
   cloudAgentPreIdentityTimeoutAt,
   evaluateCloudAgentEligibility,
@@ -93,11 +105,13 @@ import {
   getCloudAgentRunStatus,
   reconcileRunningCloudAgentRuns,
   startCloudAgentRun,
+  warmContinuationForWorkItem,
   type CloudAgentServiceDeps,
 } from '../services/cloudAgentService';
 import type { RunCheckResult } from '../../shared/types/agentRunLifecycle';
 import { shouldClaimAllChecksPassed } from '../../shared/utils/runCheckResults';
 import { getSkillConfig } from '../services/projectSettingsService';
+import { getCloudAgentDelivery } from '../services/cloudAgentDeliverySettings';
 
 const eligibleItem = {
   workItemType: 'Feature',
@@ -429,6 +443,7 @@ describe('startCloudAgentRun Resume prompt (TBI-007 DoD-1)', () => {
     mockUpdateWhere.mockResolvedValueOnce([{ id: 'run-resume' }]);
     mockAgentRunFindFirst.mockResolvedValueOnce(undefined);
 
+    const buildPrompt = jest.fn().mockResolvedValue('base execution prompt');
     const result = await startCloudAgentRun({
       userId: USER_ID,
       project: 'MaxView',
@@ -442,7 +457,7 @@ describe('startCloudAgentRun Resume prompt (TBI-007 DoD-1)', () => {
         skillBranch: 'main',
         developmentSkillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
       }),
-      buildPrompt: jest.fn().mockResolvedValue('base execution prompt'),
+      buildPrompt,
     }));
 
     expect(result).toEqual({ sessionId: SESSION_ID, runId: 'run-resume' });
@@ -462,8 +477,13 @@ describe('startCloudAgentRun Resume prompt (TBI-007 DoD-1)', () => {
           skillName: 'dev-orchestrator',
           branchName: 'feat/42-wi-42',
           customPrompt: 'Keep the public API stable.',
+          pullRequestAuthorId: USER_ID,
+          delivery: 'implementation',
         }),
       }),
+    }));
+    expect(buildPrompt).toHaveBeenCalledWith(expect.objectContaining({
+      apexOpensPullRequest: true,
     }));
     expect(txSet).toHaveBeenCalledWith(expect.objectContaining({
       currentRunId: 'run-resume',
@@ -730,6 +750,20 @@ describe('Cloud Agent work-item PR integration (PBI-009 / TBI-008)', () => {
     expect(prompt).toContain('Make the git author and committer Avery Chen <avery@example.com>');
   });
 
+  it('makes the commit author the pull request author when Apex opens the pull request', async () => {
+    const prompt = await buildCloudAgentPrompt({
+      project: 'MaxView',
+      workItemId: 123,
+      workItemTitle: 'Shift Scheduler',
+      targetBranch: 'develop',
+      apexOpensPullRequest: true,
+      createdByName: 'Jane Developer',
+      createdByEmail: 'jane@example.com',
+    });
+
+    expect(prompt).toContain('Make the git author and committer Jane Developer <jane@example.com>, the pull request author.');
+  });
+
   it('tells the agent to open the pull request with the description skeleton', async () => {
     const prompt = await buildCloudAgentPrompt({
       project: 'MaxView',
@@ -779,6 +813,64 @@ describe('Cloud Agent work-item PR integration (PBI-009 / TBI-008)', () => {
       workItemId: 123,
     });
     expect(prompt).toContain('Model override: `claude-sonnet-4-6`');
+  });
+
+  it('puts the chosen skill in the prompt so the agent does not look for it in its clone', async () => {
+    (getSkillConfig as jest.Mock).mockResolvedValueOnce({
+      skillProvider: 'ado',
+      skillRepo: 'MaxView',
+      skillBranch: 'main',
+      developmentSkillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+      developmentModel: null,
+    });
+    mockLoadSkillBundle.mockResolvedValueOnce({
+      skillName: 'dev-orchestrator',
+      files: [
+        { path: 'SKILL.md', content: '# Orchestrator' },
+        { path: 'coordinator.md', content: 'Coordinate.' },
+      ],
+      omitted: [],
+    });
+
+    const prompt = await buildCloudAgentPrompt({ project: 'MaxView', workItemId: 123 });
+
+    expect(prompt).toContain('## Skill loaded by Apex');
+    expect(prompt).toContain('<skill-file path="coordinator.md">');
+    expect(prompt).toContain('Apex loaded the skill below');
+    expect(prompt).not.toContain('Load the skill from the repository');
+    expect(prompt.startsWith('/dev-orchestrator')).toBe(false);
+  });
+
+  it('stops the launch when a chosen skill cannot be read from the skill repository', async () => {
+    (getSkillConfig as jest.Mock).mockResolvedValueOnce({
+      skillProvider: 'ado',
+      skillRepo: 'MaxView',
+      skillBranch: 'main',
+      developmentSkillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+      developmentModel: null,
+    });
+    mockLoadSkillBundle.mockRejectedValueOnce(new Error('item not found'));
+
+    await expect(buildCloudAgentPrompt({ project: 'MaxView', workItemId: 123 }))
+      .rejects.toThrow(/could not be read from MaxView \(main\): item not found/);
+  });
+
+  it('falls back to the repository when the unconfigured default skill cannot be read', async () => {
+    (getSkillConfig as jest.Mock).mockResolvedValueOnce({
+      skillProvider: 'ado',
+      skillRepo: 'MaxView',
+      skillBranch: 'main',
+    });
+    mockLoadSkillBundle.mockRejectedValueOnce(new Error('item not found'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const prompt = await buildCloudAgentPrompt({ project: 'MaxView', workItemId: 123 });
+      expect(prompt).toContain('No development skill is configured for this project.');
+      expect(prompt).not.toContain('## Skill loaded by Apex');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('AC-3 / DoD-2: persists completion without linking when no PR exists', async () => {
@@ -870,6 +962,71 @@ describe('Cloud Agent work-item PR integration (PBI-009 / TBI-008)', () => {
     expect(mockTransitionWorkItemForPullRequest).toHaveBeenCalledTimes(1);
     expect(mockTransitionWorkItemForPullRequest).toHaveBeenCalledWith('MaxView', 123);
     errorLog.mockRestore();
+  });
+});
+
+describe('steerCloudAgentRun', () => {
+  const mockSteer = jest.fn();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSteer.mockResolvedValue('delivered');
+  });
+
+  it('sends the message to the running Cursor run and returns the outcome', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run());
+
+    const result = await steerCloudAgentRun(SESSION_ID, USER_ID, 'Use the existing helper', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }));
+
+    expect(result).toEqual({ ok: true, outcome: 'delivered' });
+    expect(mockSteer).toHaveBeenCalledWith({
+      project: 'MaxView',
+      cloudAgentId: 'bc-agent-1',
+      cursorRunId: 'cursor-run-1',
+      prompt: 'Use the existing helper',
+    });
+  });
+
+  it('rejects a run that has already finished', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run({ status: 'completed' }));
+
+    await expect(steerCloudAgentRun(SESSION_ID, USER_ID, 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toThrow('already finished');
+    expect(mockSteer).not.toHaveBeenCalled();
+  });
+
+  it('rejects a run that has not started on Cursor yet', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run({ status: 'queued', cloudAgentIdentity: null, dispatchMessageId: null }));
+
+    await expect(steerCloudAgentRun(SESSION_ID, USER_ID, 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toThrow('has not started yet');
+    expect(mockSteer).not.toHaveBeenCalled();
+  });
+
+  it('reports an account that cannot steer cloud runs as a conflict', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(session());
+    mockAgentRunFindFirst.mockResolvedValue(run());
+    mockSteer.mockResolvedValue('unavailable');
+
+    await expect(steerCloudAgentRun(SESSION_ID, USER_ID, 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toThrow('cannot send messages');
+  });
+
+  it('does not reveal another developer\'s session', async () => {
+    mockDevSessionFindFirst.mockResolvedValue(undefined);
+
+    await expect(steerCloudAgentRun(SESSION_ID, 'other-user', 'hi', makeDeps({
+      steerCursorCloudAgentRun: mockSteer,
+    }))).rejects.toMatchObject({ status: 404 });
+    expect(mockSteer).not.toHaveBeenCalled();
   });
 });
 
@@ -2173,9 +2330,72 @@ describe('reconcileRunningCloudAgentRuns', () => {
       }));
       expect(mockCreateNotification).toHaveBeenCalledWith(
         'author-oid',
-        expect.objectContaining({ type: 'system' }),
-        { dedupeKey: `playbook-pr-author-fallback:${RUN_ID}` },
+        {
+          type: 'system',
+          title: 'Sign in to Apex to own your Playbook pull requests',
+          body: 'A Playbook pull request was opened by the Apex service account because your Azure DevOps sign-in has expired. Open Apex to renew it.',
+          link: '/playbooks',
+        },
+        { dedupeKey: `pr-author-fallback:${RUN_ID}` },
       );
+    });
+
+    it('names My Work in the sign-in notice when that feature started the run', async () => {
+      mockLiveRows([liveExecution({
+        executionSnapshot: {
+          provider: 'ado',
+          repository: 'MaxView',
+          cloudAgent: {
+            workItemId: 42,
+            branchName: 'feat/42-add-search',
+            baseBranch: 'main',
+            pullRequestAuthorId: 'author-oid',
+            delivery: 'implementation',
+          },
+        },
+      })]);
+      await reconcileRunningCloudAgentRuns(makeDeps({
+        getCloudAgentRun: jest.fn().mockResolvedValue(observation({
+          status: 'finished',
+          branchName: 'feat/42-add-search',
+        })),
+        openCloudAgentPullRequest: jest.fn().mockResolvedValue(PR_URL),
+        getStoredAdoTokenForUser: jest.fn().mockResolvedValue(null),
+      }));
+
+      expect(mockCreateNotification).toHaveBeenCalledWith(
+        'author-oid',
+        expect.objectContaining({
+          title: 'Sign in to Apex to own your My Work pull requests',
+          link: '/my-work',
+        }),
+        { dedupeKey: `pr-author-fallback:${RUN_ID}` },
+      );
+    });
+
+    it('adds the project required reviewers when Apex opens the pull request', async () => {
+      mockLiveRows([playbookExecution()]);
+      (getSkillConfig as jest.Mock).mockResolvedValueOnce({ id: 'settings-1' });
+      (getCloudAgentDelivery as jest.Mock).mockResolvedValueOnce({
+        targetBranch: 'develop',
+        requiredReviewers: ['Release Approvers'],
+      });
+      const openCloudAgentPullRequest = jest.fn().mockResolvedValue(PR_URL);
+
+      await reconcileRunningCloudAgentRuns(makeDeps({
+        getCloudAgentRun: jest.fn().mockResolvedValue(observation({
+          status: 'finished',
+          branchName: 'feat/42-add-search',
+        })),
+        openCloudAgentPullRequest,
+        getStoredAdoTokenForUser: jest.fn().mockResolvedValue('author-token'),
+      }));
+
+      expect(openCloudAgentPullRequest).toHaveBeenCalledWith(expect.objectContaining({
+        targetBranch: 'develop',
+        adoUserToken: 'author-token',
+        requiredReviewers: ['Release Approvers'],
+      }));
     });
 
     it('keeps waiting when the pull request could not be opened', async () => {
@@ -2287,5 +2507,57 @@ describe('reconcileRunningCloudAgentRuns', () => {
       dispatchMessageId: 'cursor-run-2',
     }));
     warn.mockRestore();
+  });
+});
+
+describe('warmContinuationForWorkItem', () => {
+  const snapshot = {
+    skillPath: '.cursor/skills/implement/SKILL.md',
+    model: 'claude-sonnet',
+    cloudAgent: { branchName: 'feature/wi-42-add-export' },
+  };
+  const source = {
+    cloudAgentIdentity: 'agent-42',
+    executionSnapshot: snapshot as never,
+  };
+
+  it('continues the earlier cloud agent on its branch when skill and model match', () => {
+    expect(warmContinuationForWorkItem({
+      source,
+      skillPath: '.cursor/skills/implement/SKILL.md',
+      model: 'claude-sonnet',
+    })).toEqual({ ok: true, cloudAgentId: 'agent-42', branchName: 'feature/wi-42-add-export' });
+  });
+
+  it('starts a new agent when the skill or model changed', () => {
+    expect(warmContinuationForWorkItem({
+      source,
+      skillPath: '.cursor/skills/other/SKILL.md',
+      model: 'claude-sonnet',
+    })).toEqual({ ok: false, reason: 'the skill or model changed' });
+    expect(warmContinuationForWorkItem({
+      source,
+      skillPath: '.cursor/skills/implement/SKILL.md',
+      model: 'gpt-5',
+    })).toEqual({ ok: false, reason: 'the skill or model changed' });
+  });
+
+  it('starts a new agent when the run never got a cloud agent', () => {
+    expect(warmContinuationForWorkItem({
+      source: { cloudAgentIdentity: null, executionSnapshot: snapshot as never },
+      skillPath: snapshot.skillPath,
+      model: snapshot.model,
+    })).toEqual({ ok: false, reason: 'the run has no cloud agent' });
+  });
+
+  it('starts a new agent when the run has no saved branch', () => {
+    expect(warmContinuationForWorkItem({
+      source: {
+        cloudAgentIdentity: 'agent-42',
+        executionSnapshot: { ...snapshot, cloudAgent: {} } as never,
+      },
+      skillPath: snapshot.skillPath,
+      model: snapshot.model,
+    })).toEqual({ ok: false, reason: 'the run has no branch' });
   });
 });

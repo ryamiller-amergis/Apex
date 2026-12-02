@@ -8,6 +8,13 @@ import { db } from '../db/drizzle';
 import { playbookTriggerSubscriptions } from '../db/schema';
 import { verifyRawKey } from './apiKeyLifecycleService';
 import { dispatchPlaybookTrigger } from './playbookTriggerDispatchService';
+import {
+  adoCommentAuthor,
+  adoServiceIdentity,
+  isSameAdoIdentity,
+  type AdoIdentity,
+} from './adoServiceIdentity';
+import { htmlToText } from './playbookSteps/workItemContext';
 
 export const PLAYBOOK_WEBHOOK_MAX_BYTES = 256 * 1024;
 const WINDOW_MS = 60_000;
@@ -94,14 +101,15 @@ export async function acceptExternalPlaybookTrigger(input: {
     return { status: 400, body: { error: 'Body must be JSON.' } };
   }
 
-  const workItemType = subscription.kind === 'azure_devops'
-    ? readAdoWorkItemTypeFilter(subscription.eventFilter)
+  const filter = subscription.kind === 'azure_devops'
+    ? readAdoWorkItemFilter(subscription.eventFilter)
     : null;
-  const filtered = workItemType ? adoWorkItemCreatedReceipt(parsed, workItemType) : null;
-  if (workItemType && filtered === 'skip') {
+  const filtered = filter ? await adoWorkItemReceipt(parsed, filter) : null;
+  if (filtered && filtered !== 'skip' && 'status' in filtered) return filtered;
+  if (filter && filtered === 'skip') {
     return { status: 202, body: { status: 'skipped' } };
   }
-  const ado = workItemType
+  const ado = filter
     ? (filtered === 'skip' ? null : filtered)
     : (subscription.kind === 'azure_devops' ? adoServiceHookReceipt(parsed) : null);
   if (subscription.kind === 'azure_devops' && !ado) {
@@ -121,6 +129,40 @@ export async function acceptExternalPlaybookTrigger(input: {
     },
   });
   return { status: 202, body: { status: result.status, duplicate: result.duplicate } };
+}
+
+type AdoReceipt = { idempotencyKey: string; entityId: string; data: Record<string, unknown> };
+
+/**
+ * A comment from the Apex service account is skipped, so a run's own comments never start a run.
+ * When the author cannot be checked, Azure DevOps is asked to send the delivery again later.
+ */
+async function adoWorkItemReceipt(
+  body: Record<string, unknown>,
+  filter: AdoWorkItemFilter,
+): Promise<AdoReceipt | 'skip' | null | { status: number; body: Record<string, unknown> }> {
+  if (filter.eventType === 'workitem.created') return adoWorkItemCreatedReceipt(body, filter.workItemType);
+  const receipt = adoWorkItemCommentedReceipt(body, filter);
+  if (receipt === null || receipt === 'skip') return receipt;
+  if (!receipt.author.id && !receipt.author.account) {
+    console.warn('[playbook-trigger] skipped an Azure DevOps comment with no author id or account', JSON.stringify({
+      idempotencyKey: receipt.idempotencyKey,
+    }));
+    return 'skip';
+  }
+  let service: AdoIdentity;
+  try {
+    service = await adoServiceIdentity();
+  } catch (error) {
+    console.warn(
+      '[playbook-trigger] could not read the Azure DevOps service account identity:',
+      error instanceof Error ? error.message : String(error),
+    );
+    return { status: 503, body: { error: 'Could not check who wrote the comment. Try again later.' } };
+  }
+  if (isSameAdoIdentity(receipt.author, service)) return 'skip';
+  const { author: _author, ...rest } = receipt;
+  return rest;
 }
 
 function secretEquals(expected: string, presented: string): boolean {
@@ -154,6 +196,20 @@ export function readAdoWorkItemTypeFilter(value: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
+export type AdoWorkItemFilter =
+  | { eventType: 'workitem.created'; workItemType: string }
+  | { eventType: 'workitem.commented'; workItemType: string; tag: string };
+
+/** A saved filter without an event type predates comment triggers and means created. */
+export function readAdoWorkItemFilter(value: unknown): AdoWorkItemFilter | null {
+  const workItemType = readAdoWorkItemTypeFilter(value);
+  if (!workItemType) return null;
+  const { eventType, tag } = value as { eventType?: unknown; tag?: unknown };
+  if (eventType !== 'workitem.commented') return { eventType: 'workitem.created', workItemType };
+  const trimmedTag = typeof tag === 'string' ? tag.trim() : '';
+  return trimmedTag ? { eventType, workItemType, tag: trimmedTag } : null;
+}
+
 function resourceRecord(body: Record<string, unknown>): Record<string, unknown> {
   const resource = body.resource;
   if (!resource || typeof resource !== 'object' || Array.isArray(resource)) return {};
@@ -185,8 +241,60 @@ export function adoWorkItemCreatedReceipt(
   data: Record<string, unknown>;
 } | 'skip' | null {
   if (body.eventType !== 'workitem.created') return 'skip';
+  const item = matchingWorkItem(body, workItemType);
+  if (item === null || item === 'skip') return item;
+  return {
+    idempotencyKey: `ado:${eventId(body, `workitem.created:${item.workItemId}`)}`,
+    entityId: String(item.workItemId),
+    data: { eventType: 'workitem.created', ...item.data },
+  };
+}
+
+const COMMENT_MAX_CHARS = 4_000;
+
+/**
+ * A comment on a work item of the named type that carries the tag. `author` is who wrote the
+ * comment, so the caller can skip comments Apex posted.
+ */
+export function adoWorkItemCommentedReceipt(
+  body: Record<string, unknown>,
+  filter: { workItemType: string; tag: string },
+): {
+  idempotencyKey: string;
+  entityId: string;
+  data: Record<string, unknown>;
+  author: AdoIdentity;
+} | 'skip' | null {
+  if (body.eventType !== 'workitem.commented') return 'skip';
+  const item = matchingWorkItem(body, filter.workItemType);
+  if (item === null || item === 'skip') return item;
+  const tags = typeof item.fields['System.Tags'] === 'string' ? item.fields['System.Tags'] : '';
+  const wanted = filter.tag.trim().toLowerCase();
+  if (!tags.split(';').some((tag) => tag.trim().toLowerCase() === wanted)) return 'skip';
+  const author = adoCommentAuthor(item.resource, item.fields);
+  const history = typeof item.fields['System.History'] === 'string' ? htmlToText(item.fields['System.History']) : '';
+  const comment = history.length > COMMENT_MAX_CHARS ? `${history.slice(0, COMMENT_MAX_CHARS)}\n[truncated]` : history;
+  return {
+    idempotencyKey: `ado:${eventId(body, `workitem.commented:${item.workItemId}:${String(item.resource.rev ?? '')}`)}`,
+    entityId: String(item.workItemId),
+    data: {
+      eventType: 'workitem.commented',
+      ...item.data,
+      comment,
+      commentedBy: author.displayName ?? author.account ?? '',
+    },
+    author,
+  };
+}
+
+function matchingWorkItem(body: Record<string, unknown>, workItemType: string): {
+  workItemId: number;
+  resource: Record<string, unknown>;
+  fields: Record<string, unknown>;
+  data: Record<string, unknown>;
+} | 'skip' | null {
   const resource = resourceRecord(body);
-  const rawWorkItemId = resource.id ?? resource.workItemId;
+  const rawWorkItemId = resource.workItemId ?? resource.id;
   const workItemId = typeof rawWorkItemId === 'number'
     ? rawWorkItemId
     : typeof rawWorkItemId === 'string' && /^\d+$/.test(rawWorkItemId)
@@ -198,24 +306,23 @@ export function adoWorkItemCreatedReceipt(
   if (typeof actualType !== 'string' || actualType.trim().toLowerCase() !== workItemType.trim().toLowerCase()) {
     return 'skip';
   }
-  const rawEventId = body.id ?? body.eventId;
-  const eventId = typeof rawEventId === 'string' || typeof rawEventId === 'number'
-    ? String(rawEventId)
-    : `workitem.created:${workItemId}`;
-  const title = typeof fields['System.Title'] === 'string' ? fields['System.Title'] : '';
-  const state = typeof fields['System.State'] === 'string' ? fields['System.State'] : '';
   return {
-    idempotencyKey: `ado:${eventId}`,
-    entityId: String(workItemId),
+    workItemId,
+    resource,
+    fields,
     data: {
-      eventType: 'workitem.created',
       id: String(workItemId),
       workItemId,
       workItemType: actualType.trim(),
-      title,
-      state,
+      title: typeof fields['System.Title'] === 'string' ? fields['System.Title'] : '',
+      state: typeof fields['System.State'] === 'string' ? fields['System.State'] : '',
     },
   };
+}
+
+function eventId(body: Record<string, unknown>, fallback: string): string {
+  const raw = body.id ?? body.eventId;
+  return typeof raw === 'string' || typeof raw === 'number' ? String(raw) : fallback;
 }
 
 export function adoServiceHookReceipt(body: Record<string, unknown>): {

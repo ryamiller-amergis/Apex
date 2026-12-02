@@ -663,6 +663,8 @@ export type PlaybookBranchOperator =
 /** Lowercase words, digits, spaces, and hyphens, so the agent's answer compares exactly. */
 export const PLAYBOOK_OUTCOME_PATTERN = /^[a-z0-9][a-z0-9 -]{0,39}$/;
 export const PLAYBOOK_MAX_OUTCOMES = 8;
+/** Longest note a person can leave on an approval for the steps after it. */
+export const PLAYBOOK_GATE_NOTE_MAX = 4000;
 
 export interface PlaybookBranchCondition {
   sourceStepId: string;

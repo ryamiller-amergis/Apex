@@ -60,10 +60,13 @@ import { getMyWorkItemContext } from '../services/myWorkItemContextService';
 import {
   attachCloudAgentEligibility,
   cancelCloudAgentRun,
+  steerCloudAgentRun,
   CloudAgentConflictError,
   CloudAgentEligibilityError,
   CloudAgentLaunchError,
   getCloudAgentActivityStream,
+  getCloudAgentConversationForUser,
+  getCloudAgentContextForUser,
   getCloudAgentRunHistory,
   getCloudAgentRunStatus,
   getImplementationLaunchOptions,
@@ -949,6 +952,7 @@ router.post('/cloud-agent/start', async (req: Request, res: Response) => {
       workItemId?: number;
       project?: string;
       intent?: unknown;
+      sourceRunId?: unknown;
       skillPath?: unknown;
       model?: unknown;
       customPrompt?: unknown;
@@ -1007,10 +1011,13 @@ router.post('/cloud-agent/start', async (req: Request, res: Response) => {
     }
     const launchChooser = await isFeatureEnabled(CLOUD_AGENT_GUIDED_LAUNCH_FLAG, { userId, project });
     const intent = parseCloudAgentLaunchIntent(body.intent);
-    if (launchChooser && !intent) {
+    if (!intent) {
       res.status(400).json({ error: 'intent must be start, resume, or retry' });
       return;
     }
+    const sourceRunId = typeof body.sourceRunId === 'string' && body.sourceRunId.trim()
+      ? body.sourceRunId.trim()
+      : undefined;
     const [skills, models] = launchChooser
       ? await Promise.all([
         loadCloudAgentSkillChoices(project),
@@ -1031,9 +1038,10 @@ router.post('/cloud-agent/start', async (req: Request, res: Response) => {
         tags: (fields['System.Tags'] ?? '') as string,
       },
       customPrompt: body.customPrompt,
+      intent,
+      ...(sourceRunId ? { sourceRunId } : {}),
       ...(launchChooser ? {
         launchChooser: true,
-        intent: intent ?? 'start',
         skillPath: typeof body.skillPath === 'string' ? body.skillPath : undefined,
         model: typeof body.model === 'string' ? body.model : undefined,
         availableSkills: skills,
@@ -1113,6 +1121,55 @@ router.get('/sessions/:id/cloud-agent/stream', async (req: Request, res: Respons
     }
   } finally {
     stopHeartbeat?.();
+  }
+});
+
+// POST /sessions/:id/cloud-agent/steer — send a message into the running Cloud Agent run
+const MAX_STEER_PROMPT_CHARS = 4000;
+router.post('/sessions/:id/cloud-agent/steer', async (req: Request, res: Response) => {
+  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+  if (!prompt || prompt.length > MAX_STEER_PROMPT_CHARS) {
+    res.status(400).json({ error: `Message must be 1-${MAX_STEER_PROMPT_CHARS} characters` });
+    return;
+  }
+  try {
+    const sessionId = req.params.id;
+    const userId = getUserId(req);
+    const session = await db.query.devSessions.findFirst({
+      where: and(eq(devSessions.id, sessionId), eq(devSessions.authorId, userId)),
+    });
+    if (!session) {
+      res.status(404).json({ error: 'Session not found' });
+      return;
+    }
+    const enabled = await isFeatureEnabled(MY_WORK_CLOUD_AGENT_FLAG, {
+      userId,
+      project: session.project,
+    });
+    // @feature-flag:my-work-cloud-agent start winner=enabled
+    if (!enabled) {
+      // @feature-flag:my-work-cloud-agent disabled-start
+      res.status(404).json({ error: 'Not found' });
+      return;
+      // @feature-flag:my-work-cloud-agent disabled-end
+    }
+    // @feature-flag:my-work-cloud-agent enabled-start
+    const result = await steerCloudAgentRun(sessionId, userId, prompt);
+    res.json(result);
+    // @feature-flag:my-work-cloud-agent enabled-end
+    // @feature-flag:my-work-cloud-agent end
+  } catch (err) {
+    const status = (err as Error & { status?: number }).status;
+    if (status === 404) {
+      res.status(404).json({ error: 'Session not found' });
+      return;
+    }
+    if (err instanceof CloudAgentConflictError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    console.error('[dev-workbench] cloud-agent steer failed:', (err as Error).message);
+    res.status(500).json({ error: 'Failed to send to the Cloud Agent run' });
   }
 });
 
@@ -1273,6 +1330,37 @@ router.get('/sessions/:id/cloud-agent/runs', async (req: Request, res: Response)
     }
     console.error('[dev-workbench] cloud-agent run history failed:', (err as Error).message);
     res.status(500).json({ error: 'Failed to fetch Cloud Agent run history' });
+  }
+});
+
+// GET /cloud-agents/:cloudAgentId/conversation — chat of a Cursor cloud agent this user started
+router.get('/cloud-agents/:cloudAgentId/conversation', async (req: Request, res: Response) => {
+  try {
+    const runs = await getCloudAgentConversationForUser(getUserId(req), req.params.cloudAgentId);
+    res.json(runs);
+  } catch (err) {
+    const status = (err as Error & { status?: number }).status;
+    if (status === 404) {
+      res.status(404).json({ error: 'Cloud Agent not found' });
+      return;
+    }
+    console.error('[dev-workbench] cloud-agent conversation failed:', (err as Error).message);
+    res.status(500).json({ error: 'Failed to read Cloud Agent conversation' });
+  }
+});
+
+// GET /cloud-agents/:cloudAgentId/context — readable, copyable summary of that agent's work
+router.get('/cloud-agents/:cloudAgentId/context', async (req: Request, res: Response) => {
+  try {
+    res.json(await getCloudAgentContextForUser(getUserId(req), req.params.cloudAgentId));
+  } catch (err) {
+    const status = (err as Error & { status?: number }).status;
+    if (status === 404) {
+      res.status(404).json({ error: 'Cloud Agent not found' });
+      return;
+    }
+    console.error('[dev-workbench] cloud-agent context failed:', (err as Error).message);
+    res.status(500).json({ error: 'Failed to build Cloud Agent context' });
   }
 });
 

@@ -13,7 +13,6 @@ import {
   encryptMcpServerCredential,
 } from './mcpServerCredentialCrypto';
 import { getUserId } from '../utils/requestUser';
-
 /** Binds the ciphertext to its row, so a token copied to another user does not decrypt. */
 function binding(userId: string) {
   return { project: 'user-ado-credential', connectionId: userId };
@@ -36,7 +35,12 @@ export async function saveAdoRefreshToken(userId: string, refreshToken: string):
 /** Saves the signed-in user's refresh token. Logs and continues on failure. */
 export async function saveRequestAdoRefreshToken(req: Request): Promise<void> {
   const refreshToken: string | undefined = (req as { user?: { refreshToken?: string } }).user?.refreshToken;
-  if (!refreshToken) return;
+  if (!refreshToken) {
+    console.warn('[ado-stored-token] the sign-in returned no refresh token, so no Azure DevOps token was saved', JSON.stringify({
+      userId: getUserId(req),
+    }));
+    return;
+  }
   try {
     await saveAdoRefreshToken(getUserId(req), refreshToken);
   } catch (err) {

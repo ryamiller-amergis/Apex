@@ -44,4 +44,28 @@ describe('comparableOutputFields', () => {
     expect(fields.find((field) => field.field === 'agentRunId')?.optional).toBe(false);
     expect(fields.find((field) => field.field === 'output')?.optional).toBe(true);
   });
+
+  it('offers a nullable field, such as a cloud agent pull request link, with a has-a-value test', () => {
+    const cloudAgent: PlaybookStepTypePaletteItem = {
+      ...AGENT,
+      stepType: 'cloud-agent',
+      outputJsonSchema: {
+        type: 'object',
+        required: ['runId', 'status', 'pullRequestUrl'],
+        properties: {
+          runId: { type: 'string' },
+          status: { type: 'string' },
+          pullRequestUrl: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+        },
+      },
+    };
+
+    expect(comparableOutputFields(cloudAgent).find((field) => field.field === 'pullRequestUrl')).toEqual({
+      field: 'pullRequestUrl',
+      label: 'Pull request link',
+      kind: 'text',
+      choices: [],
+      optional: true,
+    });
+  });
 });

@@ -6,7 +6,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
-import { agentRuns, devSessions } from '../db/schema';
+import { agentRuns, appUsers, devSessions } from '../db/schema';
 import { MY_WORK_CLOUD_AGENT_FLAG } from '../../shared/types/featureFlags';
 import {
   buildGuidedCloudAgentPrompt,
@@ -18,12 +18,13 @@ import {
   customPromptForCloudAgentLaunch,
   guidedCloudJobById,
   injectCloudAgentCustomPrompt,
+  playbookCloudAgentPrompt,
   recommendImplementationSkill,
   resolveCloudAgentLaunchSelection,
   type CloudAgentLaunchIntent,
 } from '../../shared/utils/cloudAgentLaunch';
 import { DEFAULT_DEVELOPMENT_MODEL } from '../../shared/utils/developmentKickoff';
-import { skillNameFromPath } from '../../shared/skillPaths';
+import { normalizeRepoRelativePath, skillNameFromPath } from '../../shared/skillPaths';
 import * as skillCatalog from './skillCatalogFacade';
 import type { ProjectSkillConfig, SkillProvider } from '../../shared/types/projectSettings';
 import {
@@ -62,11 +63,21 @@ import {
   cancelCursorCloudAgentRun,
   getCloudAgentRun,
   launchCloudAgent,
+  readCloudAgentConversation,
+  sendFollowUpToCloudAgent,
+  steerCursorCloudAgentRun,
   streamCloudAgentRun,
+  type CloudAgentConversationRun,
+  type CursorSteerOutcome,
   type CloudAgentRunObservation,
   type LaunchCloudAgentResult,
 } from './cursorCloudAgentClient';
 import { recordCloudAgentUsage, type RecordCloudAgentUsageInput } from './cloudAgentUsageService';
+import { buildCloudAgentContextMarkdown } from './cloudAgentContextSummary';
+import {
+  buildRunHandoff,
+  formatPreviousRunHandoffForPrompt,
+} from './cloudAgentRunHandoff';
 import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
 import {
   buildWorkItemReferenceText,
@@ -85,10 +96,13 @@ import {
 } from './cloudAgentLeftoverWorkService';
 import {
   buildCloudDevelopmentKickoffSection,
+  buildSkillBundleSection,
   developmentCliSkillName,
   prefixDevelopmentSkillInvocation,
   resolveDevelopmentSettings,
+  type CloudAgentSkillBundle,
 } from '../../shared/utils/developmentKickoff';
+import { loadCloudAgentSkillBundle } from './cloudAgentSkillBundle';
 import {
   alignCloudAgentPullRequest,
   CLOUD_AGENT_PULL_REQUEST_LABEL,
@@ -317,6 +331,8 @@ function toRunSummary(
     lastError?: string | null;
     cloudAgentIdentity?: string | null;
     cloudBranchName?: string | null;
+    /** Branch the launch named. My Work runs record it here, not in cloudBranchName. */
+    executionSnapshot?: AgentRunExecutionSnapshot | null;
     createdAt?: string;
   },
   prUrl: string | null,
@@ -328,7 +344,7 @@ function toRunSummary(
     runId: run.id,
     status,
     cloudAgentId: run.cloudAgentIdentity ?? null,
-    branchName: run.cloudBranchName ?? null,
+    branchName: run.cloudBranchName ?? metaBranchName(run.executionSnapshot) ?? null,
     createdAt: run.createdAt ?? new Date(0).toISOString(),
     prUrl,
     prStatus,
@@ -377,10 +393,26 @@ async function pullRequestForRun(
 }
 
 /**
- * Playbook runs turn Cursor's autoCreatePR off. Once the agent has pushed its
- * branch, Apex opens the pull request with the Playbook author's saved Azure
- * DevOps token so the author is its creator. When that token no longer redeems,
- * the service account opens it and the author is told to sign in again.
+ * Names the notice when the saved Azure DevOps token cannot open the pull
+ * request. My Work runs set delivery. Playbook runs leave it unset.
+ */
+function pullRequestAuthorFallbackNotice(
+  delivery: 'implementation' | 'guided' | undefined,
+): { title: string; body: string; link: string } {
+  const feature = delivery === 'implementation' || delivery === 'guided' ? 'My Work' : 'Playbook';
+  return {
+    title: `Sign in to Apex to own your ${feature} pull requests`,
+    body: `A ${feature} pull request was opened by the Apex service account because your Azure DevOps sign-in has expired. Open Apex to renew it.`,
+    link: feature === 'My Work' ? '/my-work' : '/playbooks',
+  };
+}
+
+/**
+ * Azure DevOps runs turn Cursor's autoCreatePR off. Once the agent has pushed
+ * its branch, Apex opens the pull request with that user's saved Azure DevOps
+ * token so they are its creator. When that token is missing or no longer
+ * redeems, the service account opens it and the user is told to sign in again.
+ * The run is not failed.
  */
 async function openPullRequestAsPlaybookAuthor(
   run: { id: string; projectId: string; executionSnapshot: AgentRunExecutionSnapshot | null | undefined },
@@ -441,19 +473,17 @@ async function openPullRequestAsPlaybookAuthor(
   }
   const adoUserToken = await (deps.getStoredAdoTokenForUser ?? getStoredAdoTokenForUser)(authorId);
   if (!adoUserToken) {
-    console.warn('[cloud-agent] Playbook author token did not redeem; the service account opens the pull request', JSON.stringify({
+    console.warn('[cloud-agent] pull request author token did not redeem; the service account opens the pull request', JSON.stringify({
       runId: run.id,
       authorId,
     }));
     await createNotification(authorId, {
       type: 'system',
-      title: 'Sign in to Apex to own your Playbook pull requests',
-      body: 'A Playbook pull request was opened by the Apex service account because your Azure DevOps sign-in has expired. Open Apex to renew it.',
-      link: '/playbooks',
-    }, { dedupeKey: `playbook-pr-author-fallback:${run.id}` }).catch(() => undefined);
+      ...pullRequestAuthorFallbackNotice(cloud.delivery),
+    }, { dedupeKey: `pr-author-fallback:${run.id}` }).catch(() => undefined);
   }
   try {
-    return await deps.openCloudAgentPullRequest({
+    const openedPrUrl = await deps.openCloudAgentPullRequest({
       project: run.projectId,
       repo: snapshot.repository,
       targetBranch,
@@ -465,7 +495,9 @@ async function openPullRequestAsPlaybookAuthor(
       summary: observed.resultText ?? observed.summary ?? null,
       adoUserToken,
       allowServiceAccount: true,
+      requiredReviewers: delivery.requiredReviewers,
     });
+    return openedPrUrl;
   } catch (err) {
     // Returning null lets the pull-request wait run out instead of retrying forever.
     console.warn('[cloud-agent] could not open the Playbook pull request', JSON.stringify({
@@ -507,9 +539,13 @@ export interface CloudAgentServiceDeps {
   isFeatureEnabled: typeof isFeatureEnabled;
   getSkillConfig: typeof getSkillConfig;
   launchCloudAgent: typeof launchCloudAgent;
+  /** Optional so existing test fixtures stay valid. Defaults to the SDK call. */
+  sendFollowUpToCloudAgent?: typeof sendFollowUpToCloudAgent;
   getCloudAgentRun: typeof getCloudAgentRun;
   streamCloudAgentRun: typeof streamCloudAgentRun;
   cancelCursorCloudAgentRun: typeof cancelCursorCloudAgentRun;
+  /** Optional so existing test fixtures stay valid. Defaults to the SDK call. */
+  steerCursorCloudAgentRun?: typeof steerCursorCloudAgentRun;
   linkWorkItemToPullRequest: typeof linkWorkItemToPullRequest;
   /**
    * Feature stays In Progress. Children still New, Approved, Committed, or
@@ -577,9 +613,11 @@ const defaultDeps: CloudAgentServiceDeps = {
   isFeatureEnabled,
   getSkillConfig,
   launchCloudAgent,
+  sendFollowUpToCloudAgent,
   getCloudAgentRun,
   streamCloudAgentRun,
   cancelCursorCloudAgentRun,
+  steerCursorCloudAgentRun,
   linkWorkItemToPullRequest,
   transitionWorkItemForPullRequest: async (project, workItemId) => {
     await applyPullRequestWorkItemState(new AzureDevOpsService(project), workItemId);
@@ -634,6 +672,14 @@ export async function buildCloudAgentPrompt(input: {
         configuredModel: input.model?.trim() || null,
       }
     : configured;
+  const skillBundle = await loadSkillBundleForLaunch({
+    project: input.project,
+    skillPath: development.skillPath,
+    skillConfig,
+    // A skill picked at launch (chosenSkillPath) or set on the project must load.
+    // Only the unconfigured default may be absent from the skill repository.
+    required: Boolean(chosenSkillPath || configured.configuredSkillPath),
+  });
   const workItemTitle = input.workItemTitle?.trim() || `wi-${input.workItemId}`;
   const branchName = input.branchName?.trim()
     || (input.workItemType?.trim()
@@ -660,22 +706,57 @@ export async function buildCloudAgentPrompt(input: {
   const body = [
     `Implement this Azure DevOps work item in the project's configured repository.`,
     `Work item id: ${input.workItemId}.`,
-    buildCloudDevelopmentKickoffSection(development),
+    buildCloudDevelopmentKickoffSection(development, { skillInlined: Boolean(skillBundle) }),
     targetBranch && !input.apexOpensPullRequest
       ? `Create branch \`${branchName}\` from \`${targetBranch}\`. Open the pull request into \`${targetBranch}\` and no other branch.`
       : targetBranch
         ? `Create branch \`${branchName}\` from \`${targetBranch}\`.`
         : `Work on branch \`${branchName}\` and no other branch.`,
     creator
-      ? `Make the git author and committer ${creator}${input.createdByEmail?.trim() ? ` <${input.createdByEmail.trim()}>` : ''}, the person who created this work item.`
+      ? `Make the git author and committer ${creator}${input.createdByEmail?.trim() ? ` <${input.createdByEmail.trim()}>` : ''}, ${input.apexOpensPullRequest ? 'the pull request author' : 'the person who created this work item'}.`
       : '',
     descriptionInstructions
       ?? `Open a pull request titled \`${pullRequestTitle}\`. Write ${buildWorkItemReferenceText(input.workItemId)} in the description. Add the pull request label \`${CLOUD_AGENT_PULL_REQUEST_LABEL}\`.`,
     `Do not change Azure DevOps work item state, due date, or due date reason.`,
     `Do not move this work item or its backlog items to In Pull Request.`,
     files,
+    skillBundle ? buildSkillBundleSection(skillBundle) : '',
   ].filter((part) => part.trim()).join('\n\n');
-  return prefixDevelopmentSkillInvocation(body, development);
+  // The skill text is in the prompt, so a `/skill-name` invocation would look for a file the clone may not have.
+  return skillBundle ? body : prefixDevelopmentSkillInvocation(body, development);
+}
+
+/**
+ * Reads the chosen skill from the skill repository for the prompt.
+ * `required` is true when a person or the project picked this skill: if it cannot be read,
+ * the launch stops with the reason instead of starting an agent that cannot find it.
+ * An unconfigured default may be absent, so a failed read there returns null.
+ */
+async function loadSkillBundleForLaunch(input: {
+  project: string;
+  skillPath: string;
+  skillConfig: ProjectSkillConfig | null;
+  required: boolean;
+}): Promise<CloudAgentSkillBundle | null> {
+  try {
+    return await loadCloudAgentSkillBundle({
+      project: input.project,
+      skillPath: input.skillPath,
+      skillConfig: input.skillConfig,
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    if (!input.required) {
+      console.warn('[cloud-agent] default skill not loaded', reason);
+      return null;
+    }
+    const config = input.skillConfig;
+    throw new CloudAgentLaunchError(
+      `The skill ${input.skillPath} could not be read from ${config?.skillRepo ?? 'the skill repository'}`
+      + `${config?.skillBranch ? ` (${config.skillBranch})` : ''}: ${reason}. `
+      + 'Choose another skill, or add this one to that branch.',
+    );
+  }
 }
 
 export async function attachCloudAgentEligibility(
@@ -763,11 +844,57 @@ export interface StartCloudAgentRunInput {
   /** Set by the route when cloud-agent-guided-launch is on. */
   launchChooser?: boolean;
   intent?: CloudAgentLaunchIntent;
+  /** Resume only: the run whose cloud agent should continue. Defaults to the session's current run. */
+  sourceRunId?: string;
   skillPath?: string;
   /** Text from the start dialog. Resume ignores this and reuses the saved prompt. */
   customPrompt?: unknown;
+  /** A Playbook step's instructions. Used instead of `customPrompt`, with a higher length limit. */
+  playbookPrompt?: string;
   availableSkills?: CloudAgentSkillChoice[];
   allowedModelIds?: string[];
+}
+
+export type WorkItemContinuation =
+  | { ok: true; cloudAgentId: string; branchName: string }
+  | { ok: false; reason: string };
+
+/**
+ * Decides whether a resume can send a follow-up to the cloud agent of an
+ * earlier run on the same work item. The agent keeps its chat and branch, so
+ * the continuation does not rebuild the context. A different skill or model
+ * needs a new agent, and so does a run with no agent or no branch.
+ */
+export function warmContinuationForWorkItem(input: {
+  source: { cloudAgentIdentity: string | null; executionSnapshot: AgentRunExecutionSnapshot | null };
+  skillPath: string;
+  model: string;
+}): WorkItemContinuation {
+  const cloudAgentId = input.source.cloudAgentIdentity?.trim();
+  if (!cloudAgentId) return { ok: false, reason: 'the run has no cloud agent' };
+  const snapshot = backgroundSnapshot(input.source.executionSnapshot);
+  if (!snapshot) return { ok: false, reason: 'the run has no saved launch settings' };
+  if (snapshot.skillPath !== input.skillPath || snapshot.model !== input.model) {
+    return { ok: false, reason: 'the skill or model changed' };
+  }
+  const branchName = snapshot.cloudAgent?.branchName?.trim();
+  if (!branchName) return { ok: false, reason: 'the run has no branch' };
+  return { ok: true, cloudAgentId, branchName };
+}
+
+function buildWorkItemFollowUpPrompt(input: {
+  workItemId: number;
+  workItemTitle: string;
+  branchName: string;
+  leftoverWork: string;
+  customPrompt: string | null;
+}): string {
+  const base = buildCloudAgentFollowUpPrompt({
+    task: `Work item ${input.workItemId}: ${input.workItemTitle}`,
+    branchName: input.branchName,
+  });
+  const withLeftover = input.leftoverWork ? `${base}\n\n${input.leftoverWork}` : base;
+  return injectCloudAgentCustomPrompt(withLeftover, input.customPrompt);
 }
 
 export async function startCloudAgentRun(
@@ -948,6 +1075,7 @@ export async function listGuidedCloudAgentRuns(
           lastError: row.run.lastError,
           cloudAgentIdentity: row.run.cloudAgentIdentity,
           cloudBranchName: row.run.cloudBranchName,
+          executionSnapshot: row.run.executionSnapshot,
           createdAt: row.run.createdAt,
         },
         prUrl,
@@ -1071,7 +1199,19 @@ export async function startGuidedCloudAgentRun(
   const branchName = prior?.branchName?.trim()
     || guidedSiteIssueBranchName({ sessionId, task: taskText, bugWorkItemId: bug.bugWorkItemId });
   const skillName = skillNameFromPath(selection.skillPath);
-  const prompt = buildGuidedCloudAgentPrompt({
+  // A resume with the same skill and model continues the cloud agent that
+  // already holds this job's context. A retry, or a changed skill or model,
+  // starts a new agent.
+  const warmFollowUp = intent === 'resume'
+    && prior?.cloudAgentId
+    && selection.skillPath === prior.skillPath
+    && selection.model === prior.model
+    ? {
+      cloudAgentId: prior.cloudAgentId,
+      prompt: buildCloudAgentFollowUpPrompt({ task: taskText, branchName }),
+    }
+    : null;
+  const guidedPrompt = buildGuidedCloudAgentPrompt({
     title: job.title,
     skillPath: selection.skillPath,
     skillName,
@@ -1090,6 +1230,18 @@ export async function startGuidedCloudAgentRun(
       })
       : null,
   });
+  const selectedSkillPath = selection.skillPath;
+  const skillBundle = await loadSkillBundleForLaunch({
+    project: input.project,
+    skillPath: selectedSkillPath,
+    skillConfig,
+    required: input.availableSkills.some(
+      (skill) => normalizeRepoRelativePath(skill.path) === normalizeRepoRelativePath(selectedSkillPath),
+    ),
+  });
+  const prompt = skillBundle
+    ? `${guidedPrompt}\n\n${buildSkillBundleSection(skillBundle)}`
+    : guidedPrompt;
   const nowIso = new Date().toISOString();
   // A new report that opens a Bug is owned by this process until the Bug is stored.
   // The queue pump claims queued runs with a null owner, including during the
@@ -1172,6 +1324,9 @@ export async function startGuidedCloudAgentRun(
           ...(bug.bugWorkItemId != null ? { bugWorkItemId: bug.bugWorkItemId } : {}),
           ...(bug.bugUrl ? { bugUrl: bug.bugUrl } : {}),
           ...(skillName ? { skillName } : {}),
+          ...(warmFollowUp
+            ? { reuseCloudAgentId: warmFollowUp.cloudAgentId, followUpPrompt: warmFollowUp.prompt }
+            : {}),
         },
       },
     });
@@ -1376,6 +1531,8 @@ async function loadPriorCloudAgentSettings(input: {
   bugWorkItemId: number | null;
   bugUrl: string | null;
   customPrompt: string | null;
+  /** Cursor cloud agent of the job's latest run. Null when that run never got one. */
+  cloudAgentId: string | null;
 } | null> {
   const rows = input.sessionId
     ? await db
@@ -1419,7 +1576,17 @@ async function loadPriorCloudAgentSettings(input: {
     bugWorkItemId: snapshot?.cloudAgent?.bugWorkItemId ?? null,
     bugUrl: snapshot?.cloudAgent?.bugUrl ?? null,
     customPrompt: snapshot?.cloudAgent?.customPrompt?.trim() || null,
+    cloudAgentId: run?.cloudAgentIdentity?.trim() || null,
   };
+}
+
+/** Continuation message for a cloud agent that already has the task in its context. */
+function buildCloudAgentFollowUpPrompt(input: { task: string; branchName: string }): string {
+  return [
+    `Continue the work you already started on branch \`${input.branchName}\`.`,
+    `The task has not changed: ${input.task}`,
+    'Do not start over or recreate files you already wrote. Check the branch\'s current state, finish what is left, and report the result the same way as before.',
+  ].join('\n\n');
 }
 
 function escapeBugHtml(value: string): string {
@@ -1487,6 +1654,7 @@ function guidedTaskTitle(task: string): string {
 }
 
 async function resolveCloudAgentCustomPrompt(input: StartCloudAgentRunInput): Promise<string | null> {
+  if (input.playbookPrompt !== undefined) return playbookCloudAgentPrompt(input.playbookPrompt);
   const intent = input.intent ?? 'start';
   const prior = intent === 'resume'
     ? await loadPriorCloudAgentSettings({
@@ -1524,6 +1692,49 @@ async function readWorkItemFacts(
   }
 }
 
+type TransactionExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Loads the run a resume continues and checks it can take a follow-up. Runs
+ * inside the enqueue transaction. A run id from the request must belong to
+ * this session, or the request is rejected.
+ */
+async function resolveWorkItemContinuation(
+  tx: TransactionExecutor,
+  input: {
+    sessionId: string;
+    sourceRunId: string | null;
+    explicitSourceRunId: boolean;
+    skillPath: string;
+    model: string;
+  },
+): Promise<WorkItemContinuation> {
+  if (!input.sourceRunId) return { ok: false, reason: 'the session has no earlier run' };
+  const rows = await tx
+    .select({
+      cloudAgentIdentity: agentRuns.cloudAgentIdentity,
+      executionSnapshot: agentRuns.executionSnapshot,
+    })
+    .from(agentRuns)
+    .where(and(
+      eq(agentRuns.id, input.sourceRunId),
+      eq(agentRuns.devSessionId, input.sessionId),
+    ))
+    .limit(1);
+  const source = rows[0];
+  if (!source) {
+    if (input.explicitSourceRunId) {
+      throw new CloudAgentLaunchError('That run is not part of this work item.');
+    }
+    return { ok: false, reason: 'the session has no earlier run' };
+  }
+  return warmContinuationForWorkItem({
+    source,
+    skillPath: input.skillPath,
+    model: input.model,
+  });
+}
+
 async function persistQueuedRun(
   input: StartCloudAgentRunInput,
   skillConfig: ProjectSkillConfig,
@@ -1544,6 +1755,21 @@ async function persistQueuedRun(
   const branchName = input.item.workItemType?.trim()
     ? cloudAgentBranchName(input.workItemId, workItemTitle, input.item.workItemType)
     : implementationBranchName(input.workItemId, workItemTitle);
+  // GitHub pull requests are opened by the Cursor GitHub App. Azure DevOps
+  // pull requests are opened here as the logged-in user, or as the Playbook
+  // author when that caller already named one.
+  const skillProvider = (skillConfig.skillProvider ?? 'ado') as SkillProvider;
+  const pullRequestAuthorId = skillProvider === 'github'
+    ? undefined
+    : (input.pullRequestAuthorId ?? input.userId);
+  const myWorkOpensPullRequest = Boolean(pullRequestAuthorId) && !input.pullRequestAuthorId;
+  // Azure DevOps commits use the pull request author's identity, so the commit and the pull request name the same person.
+  const pullRequestAuthor = pullRequestAuthorId
+    ? await db.query.appUsers.findFirst({
+        where: eq(appUsers.oid, pullRequestAuthorId),
+        columns: { displayName: true, email: true },
+      })
+    : undefined;
   const basePrompt = await deps.buildPrompt({
     project: input.project,
     workItemId: input.workItemId,
@@ -1554,9 +1780,9 @@ async function persistQueuedRun(
       ? { skillPath: launchSettings.skillPath, model: launchSettings.model }
       : {}),
     targetBranch,
-    createdByName: facts.name,
-    createdByEmail: facts.email,
-    ...(input.pullRequestAuthorId ? { apexOpensPullRequest: true } : {}),
+    createdByName: pullRequestAuthorId ? (pullRequestAuthor?.displayName ?? null) : facts.name,
+    createdByEmail: pullRequestAuthorId ? (pullRequestAuthor?.email ?? null) : facts.email,
+    ...(pullRequestAuthorId ? { apexOpensPullRequest: true } : {}),
   });
   const configuredDevelopment = resolveDevelopmentSettings(skillConfig);
   const development = launchSettings
@@ -1603,9 +1829,6 @@ async function persistQueuedRun(
       const sessionId = existing?.id ?? uuidv4();
       const priorWork = formatLeftoverWorkForResumePrompt(existing?.leftoverWork);
       const promptWithCustom = injectCloudAgentCustomPrompt(basePrompt, customPrompt);
-      const executionPrompt = priorWork
-        ? `${promptWithCustom}\n\n${priorWork}`
-        : promptWithCustom;
       if (!existing) {
         await tx.insert(devSessions).values({
           id: sessionId,
@@ -1617,6 +1840,44 @@ async function persistQueuedRun(
           updatedAt: nowIso,
         });
       }
+
+      // A resume continues the cloud agent of the chosen run (default: the session's
+      // current run) when the skill and model still match. Otherwise the run starts
+      // a new agent with the full kickoff prompt.
+      const continuation = input.intent === 'resume' && existing
+        ? await resolveWorkItemContinuation(tx, {
+          sessionId: existing.id,
+          sourceRunId: input.sourceRunId ?? existing.currentRunId ?? null,
+          explicitSourceRunId: Boolean(input.sourceRunId),
+          skillPath,
+          model,
+        })
+        : null;
+      if (input.intent === 'resume' && existing && !continuation?.ok) {
+        console.warn('[cloud-agent] resume started a new cloud agent', JSON.stringify({
+          workItemId: input.workItemId,
+          sessionId,
+          reason: continuation?.reason ?? 'the session has no earlier run',
+        }));
+      }
+      const continued = continuation?.ok ? continuation : null;
+      // A fresh agent has none of the previous chat, so it gets the stored handoff.
+      // A continued agent already has that context.
+      const executionPrompt = [
+        promptWithCustom,
+        continued ? '' : formatPreviousRunHandoffForPrompt(existing?.lastRunHandoff),
+        priorWork,
+      ].filter(Boolean).join('\n\n');
+      const runBranchName = continued?.branchName ?? branchName;
+      const followUpPrompt = continued
+        ? buildWorkItemFollowUpPrompt({
+          workItemId: input.workItemId,
+          workItemTitle: resolvedTitle || `wi-${input.workItemId}`,
+          branchName: continued.branchName,
+          leftoverWork: priorWork,
+          customPrompt,
+        })
+        : null;
 
       const { runId } = await enqueue({
         threadId: sessionId,
@@ -1635,21 +1896,25 @@ async function persistQueuedRun(
           skillPath,
           projectId: input.project,
           threadId: sessionId,
-          provider: (skillConfig.skillProvider ?? 'ado') as SkillProvider,
+          provider: skillProvider,
           repository: skillConfig.skillRepo,
           cloudAgent: {
             workItemId: input.workItemId,
             ...(resolvedTitle ? { workItemTitle: resolvedTitle } : {}),
             ...(input.item.workItemType?.trim() ? { workItemType: input.item.workItemType.trim() } : {}),
-            branchName,
+            branchName: runBranchName,
             baseBranch: targetBranch,
+            ...(continued && followUpPrompt
+              ? { reuseCloudAgentId: continued.cloudAgentId, followUpPrompt }
+              : {}),
             ...(delivery.requiredReviewers.length ? { requiredReviewers: delivery.requiredReviewers } : {}),
             initiatorName: input.initiatorName,
             initiatorEmail: input.initiatorEmail,
             ...(skillName ? { skillName } : {}),
             ...(customPrompt ? { customPrompt } : {}),
             ...(input.adoUserToken ? { userTokenInstance: cloudAgentInstanceId() } : {}),
-            ...(input.pullRequestAuthorId ? { pullRequestAuthorId: input.pullRequestAuthorId } : {}),
+            ...(myWorkOpensPullRequest ? { delivery: 'implementation' as const } : {}),
+            ...(pullRequestAuthorId ? { pullRequestAuthorId } : {}),
           },
         },
       });
@@ -1660,7 +1925,7 @@ async function persistQueuedRun(
           currentRunId: runId,
           currentRunPrUrl: null,
           currentRunPrStatus: 'none',
-          branchName,
+          branchName: runBranchName,
           status: 'in_progress',
           leftoverWork: null,
           updatedAt: nowIso,
@@ -1752,6 +2017,36 @@ async function claimCloudAgentRunIds(): Promise<string[]> {
   return ids;
 }
 
+/**
+ * Continues the job's existing cloud agent when the run names one. If that
+ * fails (for example the agent was archived), starts a new agent instead.
+ */
+async function continueOrLaunchCloudAgent(input: {
+  deps: CloudAgentServiceDeps;
+  runId: string;
+  reuseCloudAgentId: string | undefined;
+  prompt: string;
+  model: string;
+  launch: () => Promise<LaunchCloudAgentResult>;
+}): Promise<LaunchCloudAgentResult> {
+  if (!input.reuseCloudAgentId) return input.launch();
+  const send = input.deps.sendFollowUpToCloudAgent ?? sendFollowUpToCloudAgent;
+  try {
+    return await send({
+      cloudAgentId: input.reuseCloudAgentId,
+      prompt: input.prompt,
+      model: input.model,
+    });
+  } catch (err) {
+    console.warn('[cloud-agent] could not continue the cloud agent; starting a new one', JSON.stringify({
+      runId: input.runId,
+      cloudAgentId: input.reuseCloudAgentId,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    return input.launch();
+  }
+}
+
 async function launchClaimedCloudAgentRun(
   runId: string,
   deps: CloudAgentServiceDeps,
@@ -1787,7 +2082,13 @@ async function launchClaimedCloudAgentRun(
   }
 
   const adoUserToken = takeCloudAgentUserToken(runId);
-  if (!adoUserToken && !unattended) {
+  const provider = (snapshot.provider ?? 'ado') as SkillProvider;
+  // GitHub cannot be opened with an Azure DevOps token. Cursor opens that
+  // pull request as the Cursor GitHub App. An Azure DevOps run that names an
+  // author leaves autoCreatePR off so Apex can open the pull request as that user.
+  const apexOpensPullRequest = provider !== 'github' && Boolean(cloud.pullRequestAuthorId);
+  const cursorOpensPullRequest = !apexOpensPullRequest && (!unattended || cloud.opensPullRequest === true);
+  if (!adoUserToken && !unattended && apexOpensPullRequest) {
     console.warn('[cloud-agent] queued run has no developer token; the pull request will be opened by the service account', JSON.stringify({
       runId,
     }));
@@ -1795,25 +2096,32 @@ async function launchClaimedCloudAgentRun(
 
   let launched: LaunchCloudAgentResult;
   try {
-    launched = await deps.launchCloudAgent({
-      project: snapshot.projectId,
-      prompt: snapshot.prompt,
+    launched = await continueOrLaunchCloudAgent({
+      deps,
+      runId,
+      reuseCloudAgentId: cloud.reuseCloudAgentId,
+      prompt: cloud.followUpPrompt ?? snapshot.prompt,
       model: snapshot.model,
-      skillProvider: (snapshot.provider ?? 'ado') as SkillProvider,
-      skillRepo: snapshot.repository,
-      skillBranch: cloud.baseBranch,
-      workItemId: cloud.workItemId,
-      workItemTitle: cloud.workItemTitle ?? (cloud.workItemId ? `Work item ${cloud.workItemId}` : 'Guided job'),
-      initiatorName: cloud.initiatorName,
-      initiatorEmail: cloud.initiatorEmail,
-      skillName: cloud.skillName,
-      adoUserToken,
-      autoCreatePr: !cloud.pullRequestAuthorId && (!unattended || cloud.opensPullRequest === true),
-      images: (cloud.images ?? []).flatMap((image) => (
-        image.data && image.mimeType
-          ? [{ data: image.data, mimeType: image.mimeType }]
-          : []
-      )),
+      launch: () => deps.launchCloudAgent({
+        project: snapshot.projectId!,
+        prompt: snapshot.prompt!,
+        model: snapshot.model!,
+        skillProvider: provider,
+        skillRepo: snapshot.repository!,
+        skillBranch: cloud.baseBranch,
+        workItemId: cloud.workItemId,
+        workItemTitle: cloud.workItemTitle ?? (cloud.workItemId ? `Work item ${cloud.workItemId}` : 'Guided job'),
+        initiatorName: cloud.initiatorName,
+        initiatorEmail: cloud.initiatorEmail,
+        skillName: cloud.skillName,
+        adoUserToken,
+        autoCreatePr: cursorOpensPullRequest,
+        images: (cloud.images ?? []).flatMap((image) => (
+          image.data && image.mimeType
+            ? [{ data: image.data, mimeType: image.mimeType }]
+            : []
+        )),
+      }),
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : 'Cloud Agent launch failed';
@@ -2429,11 +2737,23 @@ export async function applyCloudAgentCompletion(input: {
     })
     .where(eq(agentRuns.id, input.runId));
 
+  // Only the session's current run writes the handoff. A late callback for an older run must not overwrite it.
+  const handoff = session.currentRunId === input.runId
+    ? buildRunHandoff({
+      status: input.status,
+      branchName: session.branchName,
+      prUrl,
+      prStatus,
+      replyText: input.usage?.resultText ?? null,
+      detail: input.detail ?? null,
+    })
+    : null;
   await db
     .update(devSessions)
     .set({
       currentRunPrUrl: prUrl,
       currentRunPrStatus: prStatus,
+      ...(session.currentRunId === input.runId ? { lastRunHandoff: handoff } : {}),
       updatedAt: nowIso,
     })
     .where(eq(devSessions.id, sessionId));
@@ -2605,6 +2925,7 @@ export async function getCloudAgentRunStatus(
             lastError: mapped === 'failed' ? observed.resultText : run.lastError,
             cloudAgentIdentity: run.cloudAgentIdentity,
             cloudBranchName: run.cloudBranchName,
+            executionSnapshot: run.executionSnapshot,
             createdAt: run.createdAt,
           },
           prUrl,
@@ -2622,6 +2943,7 @@ export async function getCloudAgentRunStatus(
             checkResults: run.checkResults ?? null,
             lastError: null,
             cloudAgentIdentity: run.cloudAgentIdentity,
+            executionSnapshot: run.executionSnapshot,
           },
           null,
           'none',
@@ -2683,6 +3005,7 @@ export async function getCloudAgentRunStatus(
       lastError: run.lastError,
       cloudAgentIdentity: run.cloudAgentIdentity,
       cloudBranchName: run.cloudBranchName,
+      executionSnapshot: run.executionSnapshot,
       createdAt: run.createdAt,
     },
     prUrl,
@@ -2758,6 +3081,118 @@ export async function getCloudAgentRunHistory(
 
     return toRunSummary(run, prUrl, prStatus, !guidedSkipsPullRequest(run.executionSnapshot));
   }));
+}
+
+/**
+ * Chat of a Cursor cloud agent this user started through Apex. Agents that
+ * Apex did not start, and agents another user started, return 404.
+ */
+export async function getCloudAgentConversationForUser(
+  userId: string,
+  cloudAgentId: string,
+  deps: CloudAgentServiceDeps = defaultDeps,
+): Promise<CloudAgentConversationRun[]> {
+  await loadOwnedCloudAgentRuns(userId, cloudAgentId, deps);
+  return readCloudAgentConversation({ cloudAgentId });
+}
+
+/** Apex's runs for one cloud agent the user started, newest first. Throws 404 otherwise. */
+async function loadOwnedCloudAgentRuns(
+  userId: string,
+  cloudAgentId: string,
+  deps: CloudAgentServiceDeps,
+) {
+  const rows = await db
+    .select({
+      id: agentRuns.id,
+      status: agentRuns.status,
+      terminalReason: agentRuns.terminalReason,
+      checkResults: agentRuns.checkResults,
+      lastError: agentRuns.lastError,
+      cloudAgentIdentity: agentRuns.cloudAgentIdentity,
+      cloudBranchName: agentRuns.cloudBranchName,
+      cloudPrUrl: agentRuns.cloudPrUrl,
+      cloudPrStatus: agentRuns.cloudPrStatus,
+      executionSnapshot: agentRuns.executionSnapshot,
+      createdAt: agentRuns.createdAt,
+      project: devSessions.project,
+      workItemId: devSessions.workItemId,
+      currentRunId: devSessions.currentRunId,
+      currentRunPrUrl: devSessions.currentRunPrUrl,
+      currentRunPrStatus: devSessions.currentRunPrStatus,
+    })
+    .from(agentRuns)
+    .innerJoin(devSessions, eq(agentRuns.devSessionId, devSessions.id))
+    .where(and(
+      eq(agentRuns.cloudAgentIdentity, cloudAgentId),
+      eq(devSessions.authorId, userId),
+    ))
+    .orderBy(desc(agentRuns.createdAt));
+  const project = rows[0]?.project;
+  if (!project) {
+    throw Object.assign(new Error('Cloud Agent not found'), { status: 404 });
+  }
+  const enabled = await deps.isFeatureEnabled(MY_WORK_CLOUD_AGENT_FLAG, { userId, project });
+  if (!enabled) {
+    throw Object.assign(new Error('Cloud Agent not found'), { status: 404 });
+  }
+  return rows;
+}
+
+/**
+ * A readable summary of one cloud agent's work, for the My Work run drawer.
+ * Uses Apex's own run records, plus the Cursor chat when Cursor can be read.
+ */
+export async function getCloudAgentContextForUser(
+  userId: string,
+  cloudAgentId: string,
+  deps: CloudAgentServiceDeps = defaultDeps,
+): Promise<{ markdown: string }> {
+  const rows = await loadOwnedCloudAgentRuns(userId, cloudAgentId, deps);
+
+  let conversation: CloudAgentConversationRun[] | null = null;
+  try {
+    conversation = await readCloudAgentConversation({ cloudAgentId });
+  } catch (err) {
+    console.warn('[cloud-agent] context could not read the Cursor chat', JSON.stringify({
+      cloudAgentId,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+  }
+
+  const runs = rows.map((row) => {
+    const isCurrent = row.currentRunId === row.id;
+    const prUrl = row.cloudPrUrl ?? (isCurrent ? row.currentRunPrUrl : null) ?? null;
+    return toRunSummary(
+      {
+        id: row.id,
+        status: row.status,
+        terminalReason: row.terminalReason as AgentRunTerminalReason | null,
+        checkResults: row.checkResults ?? null,
+        lastError: row.lastError,
+        cloudAgentIdentity: row.cloudAgentIdentity,
+        cloudBranchName: row.cloudBranchName,
+        executionSnapshot: row.executionSnapshot,
+        createdAt: row.createdAt,
+      },
+      prUrl,
+      cachedPullRequestStatus(
+        prUrl,
+        row.cloudPrStatus ?? (isCurrent ? row.currentRunPrStatus : null),
+      ),
+      !guidedSkipsPullRequest(row.executionSnapshot),
+    );
+  });
+
+  return {
+    markdown: buildCloudAgentContextMarkdown({
+      cloudAgentId,
+      workItemId: rows[0].workItemId,
+      project: rows[0].project,
+      runs,
+      conversation,
+    }),
+  };
 }
 
 export async function getCloudAgentActivityStream(
@@ -2850,6 +3285,55 @@ function cancelConflictError(run: { status: string } | null): CloudAgentConflict
   return new CloudAgentConflictError(
     'The Cloud Agent run could not be cancelled. Refresh and try again.',
   );
+}
+
+/**
+ * Sends a message into the Cloud Agent run that is still running. Only the
+ * developer who started the session may steer it.
+ */
+export async function steerCloudAgentRun(
+  sessionId: string,
+  userId: string,
+  prompt: string,
+  deps: CloudAgentServiceDeps = defaultDeps,
+): Promise<{ ok: true; outcome: CursorSteerOutcome }> {
+  const session = await db.query.devSessions.findFirst({
+    where: and(eq(devSessions.id, sessionId), eq(devSessions.authorId, userId)),
+  });
+  if (!session) {
+    const err = new Error('Session not found');
+    (err as Error & { status?: number }).status = 404;
+    throw err;
+  }
+  if (!session.currentRunId) {
+    throw new CloudAgentConflictError('No Cloud Agent run to send to.');
+  }
+
+  const run = await db.query.agentRuns.findFirst({
+    where: eq(agentRuns.id, session.currentRunId),
+  });
+  if (!run) {
+    const err = new Error('Session not found');
+    (err as Error & { status?: number }).status = 404;
+    throw err;
+  }
+  if (isAgentRunTerminalStatus(run.status)) {
+    throw new CloudAgentConflictError('The Cloud Agent run is already finished.');
+  }
+  if (!run.cloudAgentIdentity || !run.dispatchMessageId) {
+    throw new CloudAgentConflictError('The Cloud Agent run has not started yet.');
+  }
+
+  const outcome = await (deps.steerCursorCloudAgentRun ?? steerCursorCloudAgentRun)({
+    project: session.project,
+    cloudAgentId: run.cloudAgentIdentity,
+    cursorRunId: run.dispatchMessageId,
+    prompt,
+  });
+  if (outcome === 'unavailable') {
+    throw new CloudAgentConflictError('Your Cursor account cannot send messages to a running cloud agent.');
+  }
+  return { ok: true, outcome };
 }
 
 export async function cancelCloudAgentRun(

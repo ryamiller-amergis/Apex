@@ -14,6 +14,8 @@ import {
   useCancelCloudAgentRun,
   useCloudAgentLaunchOptions,
   useStartCloudAgentRun,
+  useSteerCloudAgentRun,
+  type CloudAgentSteerOutcome,
 } from '../hooks/useDevWorkbench';
 import { useFeatureFlag, useFeatureFlags } from '../hooks/useFeatureFlags';
 import { CLOUD_AGENT_GUIDED_LAUNCH_FLAG, MY_WORK_CLOUD_AGENT_FLAG } from '../../shared/types/featureFlags';
@@ -42,6 +44,17 @@ import FeatureContextModal from './FeatureContextModal';
 import WorkItemContextModal from './WorkItemContextModal';
 import { LeftoverWorkList } from './LeftoverWorkList';
 import { CurrentRunChecksSummary } from './CurrentRunChecksSummary';
+import OpenBranchLocallyModal from './OpenBranchLocallyModal';
+import { isSafeBranchName } from '../utils/localBranchPrompt';
+import { copyToClipboard } from '../utils/clipboard';
+import { CloudAgentContextSection } from './CloudAgentContextSection';
+import {
+  toCloudRunActivityRows,
+  toolGroupLabel,
+  toolGroupStatus,
+  type CloudRunToolCall,
+  type CloudRunToolStatus,
+} from '../utils/cloudRunActivityRows';
 import {
   isInterviewableWorkItemType,
   toFeatureRequestInterviewPrefill,
@@ -298,6 +311,14 @@ const MIN_RUN_DRAWER_WIDTH = 360;
 const MAX_RUN_DRAWER_WIDTH = 1100;
 const RUN_DRAWER_WIDTH_KEY = 'my-work.cloud-run-drawer-width';
 
+type CloudRunDrawerTab = 'activity' | 'context' | 'details';
+
+const CLOUD_RUN_DRAWER_TABS: ReadonlyArray<{ id: CloudRunDrawerTab; label: string }> = [
+  { id: 'activity', label: 'Activity' },
+  { id: 'context', label: 'Context' },
+  { id: 'details', label: 'Details' },
+];
+
 function readStoredRunDrawerWidth(): number {
   const stored = Number(window.localStorage.getItem(RUN_DRAWER_WIDTH_KEY));
   if (!Number.isFinite(stored) || stored <= 0) return DEFAULT_RUN_DRAWER_WIDTH;
@@ -310,23 +331,13 @@ interface CloudRunDrawerProps {
   sessionId: string | null;
   isLive: boolean;
   onClose: () => void;
+  /** Sends a follow-up to the cloud agent of the chosen earlier run. */
+  onContinueRun: (runId: string) => void;
+  continuePending: boolean;
   'data-testid'?: string;
 }
 
-/** Copies text without relying on clipboard permission being granted. */
-function copyToClipboard(value: string): void {
-  navigator.clipboard?.writeText(value).catch(() => {
-    const textarea = document.createElement('textarea');
-    textarea.value = value;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'absolute';
-    textarea.style.left = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand('copy');
-    document.body.removeChild(textarea);
-  });
-}
+const LIVE_RUN_STATUSES: ReadonlyArray<CloudAgentRunSummary['status']> = ['queued', 'dispatched', 'running'];
 
 const CopyableId: React.FC<{
   label: string;
@@ -407,10 +418,193 @@ const CopyableId: React.FC<{
   );
 };
 
-function activityTitle(event: CloudAgentActivityEvent): string {
-  if (event.kind !== 'tool' || !event.detail) return event.title;
-  return `${event.title} · ${event.detail}`;
+const TOOL_STATUS_TEXT: Record<CloudRunToolStatus, string> = {
+  running: 'Running',
+  completed: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+const CloudRunToolRow: React.FC<{ name: string; status: CloudRunToolStatus }> = ({ name, status }) => (
+  <>
+    <i aria-hidden="true" />
+    <span className={styles['run-activity-tool-name']}>{name}</span>
+    <span className={styles['run-activity-tool-status']}>{TOOL_STATUS_TEXT[status]}</span>
+  </>
+);
+
+const CloudRunToolGroup: React.FC<{ tools: CloudRunToolCall[] }> = ({ tools }) => {
+  const status = toolGroupStatus(tools);
+  if (tools.length === 1) {
+    return (
+      <div className={styles['run-activity-tool']} data-status={status}>
+        <CloudRunToolRow name={tools[0].name} status={status} />
+      </div>
+    );
+  }
+  return (
+    <details className={styles['run-activity-tools']}>
+      <summary className={styles['run-activity-tool']} data-status={status}>
+        <CloudRunToolRow name={toolGroupLabel(tools)} status={status} />
+      </summary>
+      <ul>
+        {tools.map((tool) => (
+          <li key={tool.key} className={styles['run-activity-tool']} data-status={tool.status}>
+            <CloudRunToolRow name={tool.name} status={tool.status} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+};
+
+const CloudRunActivityFeed: React.FC<{
+  events: CloudAgentActivityEvent[];
+  empty: { title: string; detail: string };
+}> = ({ events, empty }) => {
+  const rows = useMemo(() => toCloudRunActivityRows(events), [events]);
+
+  if (rows.length === 0) {
+    return (
+      <div className={styles['run-activity-event']}>
+        <i aria-hidden="true" />
+        <div>
+          <strong>{empty.title}</strong>
+          {empty.detail ? <span>{empty.detail}</span> : null}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {rows.map((row) => (row.type === 'tools' ? (
+        <CloudRunToolGroup key={row.id} tools={row.tools} />
+      ) : (
+        <div
+          key={row.event.id}
+          className={styles['run-activity-event']}
+          data-kind={row.event.kind}
+          data-status={row.event.status}
+        >
+          <i aria-hidden="true" />
+          <div>
+            <strong>{row.event.title}</strong>
+            {row.event.detail ? <span>{row.event.detail}</span> : null}
+          </div>
+        </div>
+      )))}
+    </>
+  );
+};
+
+function isNeverStartedRun(run: CloudAgentRunSummary): boolean {
+  return !run.cloudAgentId && !run.prUrl && !LIVE_RUN_STATUSES.includes(run.status);
 }
+
+const CloudRunHistoryRow: React.FC<{
+  run: CloudAgentRunSummary;
+  isCurrent: boolean;
+  continuePending: boolean;
+  onContinueRun: (runId: string) => void;
+}> = ({ run, isCurrent, continuePending, onContinueRun }) => (
+  <div className={styles['run-history-item']} data-status={run.status}>
+    <div>
+      <strong>
+        {cloudRunStatusText(run)}
+        {isCurrent ? <span className={styles['run-history-current']}>Current</span> : null}
+      </strong>
+      <span>
+        {run.cloudAgentId ?? 'No cloud agent started'}
+        {run.createdAt && run.createdAt !== new Date(0).toISOString()
+          ? ` · ${new Date(run.createdAt).toLocaleString()}`
+          : ''}
+      </span>
+    </div>
+    {run.prUrl ? (
+      <a
+        href={run.prUrl}
+        target="_blank"
+        rel="noreferrer"
+        {...{ 'data-testid': `my-work-cloud-run-history-pr-${run.runId}` }}
+      >
+        {prStatusText(run) ?? 'PR'} ↗
+      </a>
+    ) : null}
+    {!isCurrent && run.cloudAgentId && !LIVE_RUN_STATUSES.includes(run.status) ? (
+      <button
+        type="button"
+        className={styles['run-context-btn']}
+        disabled={continuePending}
+        title="Send a follow-up to this cloud agent on its branch"
+        onClick={() => onContinueRun(run.runId)}
+        {...{ 'data-testid': `my-work-continue-cloud-run-${run.runId}` }}
+      >
+        Continue
+      </button>
+    ) : null}
+  </div>
+);
+
+const CloudRunHistory: React.FC<{
+  itemId: number;
+  currentRun: CloudAgentRunSummary;
+  runs: CloudAgentRunSummary[] | undefined;
+  isLoading: boolean;
+  error: unknown;
+  continuePending: boolean;
+  onContinueRun: (runId: string) => void;
+}> = ({ itemId, currentRun, runs, isLoading, error, continuePending, onContinueRun }) => {
+  if (isLoading) return <p className={styles['run-history-message']}>Loading run history…</p>;
+  if (error) return <p className={styles['run-history-message']}>Run history is unavailable.</p>;
+
+  const allRuns = runs?.length ? runs : [currentRun];
+  const shown = allRuns.filter((run) => run.runId === currentRun.runId || !isNeverStartedRun(run));
+  const neverStarted = allRuns.filter((run) => run.runId !== currentRun.runId && isNeverStartedRun(run));
+
+  return (
+    <section className={styles['run-history']} aria-labelledby={`cloud-run-history-${itemId}`}>
+      <div className={styles['run-history-heading']}>
+        <h3 id={`cloud-run-history-${itemId}`}>Run history</h3>
+        <p>Every cloud agent run for this work item.</p>
+      </div>
+      <div className={styles['run-history-list']}>
+        {shown.map((run) => (
+          <CloudRunHistoryRow
+            key={run.runId}
+            run={run}
+            isCurrent={run.runId === currentRun.runId}
+            continuePending={continuePending}
+            onContinueRun={onContinueRun}
+          />
+        ))}
+      </div>
+      {neverStarted.length > 0 ? (
+        <details
+          className={styles['run-history-never-started']}
+          {...{ 'data-testid': `my-work-cloud-run-history-never-started-${itemId}` }}
+        >
+          <summary>
+            {neverStarted.length === 1
+              ? '1 attempt never started a cloud agent'
+              : `${neverStarted.length} attempts never started a cloud agent`}
+          </summary>
+          <div className={styles['run-history-list']}>
+            {neverStarted.map((run) => (
+              <CloudRunHistoryRow
+                key={run.runId}
+                run={run}
+                isCurrent={false}
+                continuePending={continuePending}
+                onContinueRun={onContinueRun}
+              />
+            ))}
+          </div>
+        </details>
+      ) : null}
+    </section>
+  );
+};
 
 function emptyActivityCopy(run: CloudAgentRunSummary): { title: string; detail: string } {
   switch (run.status) {
@@ -443,16 +637,88 @@ function emptyActivityCopy(run: CloudAgentRunSummary): { title: string; detail: 
   }
 }
 
+const STEER_OUTCOME_NOTICE: Record<CloudAgentSteerOutcome, string> = {
+  delivered: 'Delivered to the running agent.',
+  queued: 'Cursor queued this as the next step.',
+  not_delivered: 'Cursor could not take it during this step. Send it again after the run finishes.',
+};
+
+/** Sends a message to a running Cloud Agent run. The activity stream shows the agent's reply. */
+const CloudRunSteerComposer: React.FC<{ sessionId: string; itemId: number; canSend: boolean }> = ({
+  sessionId,
+  itemId,
+  canSend,
+}) => {
+  const steer = useSteerCloudAgentRun();
+  const [text, setText] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const trimmed = text.trim();
+
+  const handleSend = async () => {
+    if (!canSend || !trimmed) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await steer.mutateAsync({ sessionId, prompt: trimmed });
+      setText('');
+      setNotice(STEER_OUTCOME_NOTICE[result.outcome]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send to the agent.');
+    }
+  };
+
+  return (
+    <div className={styles['run-steer']} {...{ 'data-testid': `my-work-cloud-run-steer-${itemId}` }}>
+      <label className={styles['run-steer-label']} htmlFor={`cloud-run-steer-${itemId}`}>
+        Update the running agent
+      </label>
+      <p className={styles['run-steer-hint']}>
+        {canSend
+          ? 'Sent at the agent’s next step. Its reply appears in Activity.'
+          : 'You can send an update once the agent starts running.'}
+      </p>
+      <div className={styles['run-steer-row']}>
+        <textarea
+          id={`cloud-run-steer-${itemId}`}
+          className={styles['run-steer-input']}
+          rows={2}
+          maxLength={4000}
+          value={text}
+          disabled={!canSend || steer.isPending}
+          placeholder={canSend ? 'Add a correction or a question for the agent' : 'Waiting for the agent to start'}
+          onChange={(event) => setText(event.target.value)}
+          {...{ 'data-testid': `my-work-cloud-run-steer-input-${itemId}` }}
+        />
+        <button
+          className={styles['cloud-resume-btn']}
+          type="button"
+          disabled={!canSend || !trimmed || steer.isPending}
+          onClick={() => void handleSend()}
+          {...{ 'data-testid': `my-work-cloud-run-steer-send-${itemId}` }}
+        >
+          {steer.isPending ? 'Sending…' : 'Send update'}
+        </button>
+      </div>
+      {notice ? <p className={styles['run-steer-notice']} role="status">{notice}</p> : null}
+      {error ? <p className={styles['run-steer-error']} role="alert">{error}</p> : null}
+    </div>
+  );
+};
+
 const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
   item,
   run,
   sessionId,
   isLive,
   onClose,
+  onContinueRun,
+  continuePending,
   'data-testid': testId,
 }) => {
   const [drawerWidth, setDrawerWidth] = useState(readStoredRunDrawerWidth);
   const [isResizing, setIsResizing] = useState(false);
+  const [selectedTab, setSelectedTab] = useState('activity' as CloudRunDrawerTab);
   const activityRef = useRef<HTMLDivElement | null>(null);
   const dragStartXRef = useRef(0);
   const dragStartWidthRef = useRef(DEFAULT_RUN_DRAWER_WIDTH);
@@ -465,6 +731,11 @@ const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
   );
   const emptyActivity = emptyActivityCopy(run);
   const history = useCloudAgentRunHistory(sessionId, true);
+  const tabs = CLOUD_RUN_DRAWER_TABS.filter((tab) => tab.id !== 'context' || run.cloudAgentId);
+  const activeTab = tabs.some((tab) => tab.id === selectedTab) ? selectedTab : 'activity';
+  const prLabel = prStatusText(run);
+  const canSteer = isLive && run.status !== 'queued';
+  const canContinue = !isLive && !!run.cloudAgentId;
 
   const handleResizeMouseDown = (event: React.MouseEvent) => {
     event.preventDefault();
@@ -526,7 +797,7 @@ const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
   useEffect(() => {
     const element = activityRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [activity.events]);
+  }, [activity.events, activeTab]);
 
   return (
     <>
@@ -556,10 +827,34 @@ const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
           {...{ 'data-testid': `my-work-cloud-run-drawer-resize-${item.id}` }}
         />
         <header className={styles['run-drawer-header']}>
-          <div>
-            <span className={styles['run-drawer-eyebrow']}>Cloud agent run</span>
+          <div className={styles['run-drawer-heading']}>
+            <span className={styles['run-drawer-eyebrow']}>Cloud agent run · #{item.id}</span>
             <h2 id={`cloud-run-drawer-title-${item.id}`}>{item.title}</h2>
-            <span className={styles['run-drawer-work-item']}>Work item #{item.id}</span>
+            <div className={styles['run-drawer-status-row']}>
+              <strong
+                className={styles['run-drawer-status']}
+                data-status={run.status}
+                {...{ 'data-testid': `my-work-cloud-run-drawer-status-${item.id}` }}
+              >
+                <i aria-hidden="true" />
+                {cloudRunStatusText(run)}
+              </strong>
+              {isLive && activity.isConnected ? (
+                <span className={styles['live-indicator']}>Live</span>
+              ) : null}
+              {run.prUrl ? (
+                <a
+                  className={styles['run-drawer-pr']}
+                  href={run.prUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  {...{ 'data-testid': `my-work-cloud-run-drawer-pr-${item.id}` }}
+                >
+                  {prLabel ? `Pull request · ${prLabel}` : 'Open pull request'}
+                  <span aria-hidden="true">↗</span>
+                </a>
+              ) : null}
+            </div>
           </div>
           <button
             type="button"
@@ -572,41 +867,84 @@ const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
           </button>
         </header>
 
-        <div className={styles['run-drawer-body']}>
-          <section className={styles['run-overview']} aria-label="Run overview">
-            <div>
-              <span>Status</span>
-              <strong className={styles['run-overview-status']} data-status={run.status}>
-                <i aria-hidden="true" />
-                {cloudRunStatusText(run)}
-              </strong>
-              {run.status === 'failed' && run.lastError ? (
-                <p
-                  className={styles['run-failure-detail']}
-                  role="alert"
-                  {...{ 'data-testid': `my-work-cloud-run-error-${item.id}` }}
-                >
-                  {run.lastError}
-                </p>
-              ) : null}
-            </div>
-            {run.cloudAgentId ? (
-              <CopyableId
-                label="Cursor cloud agent"
-                value={run.cloudAgentId}
-                testId={`my-work-copy-cloud-agent-id-${item.id}`}
-              />
-            ) : (
-              <div>
-                <span>Cursor cloud agent</span>
-                <code>Not recorded</code>
-              </div>
-            )}
-          </section>
+        {run.status === 'failed' && run.lastError ? (
+          <p
+            className={styles['run-failure-banner']}
+            role="alert"
+            {...{ 'data-testid': `my-work-cloud-run-drawer-error-${item.id}` }}
+          >
+            {run.lastError}
+          </p>
+        ) : null}
 
-          <details className={styles['run-technical-details']}>
-            <summary>Technical details</summary>
-            <div>
+        <div className={styles['run-drawer-tabs']} role="tablist" aria-label="Cloud run sections">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              id={`cloud-run-tab-${tab.id}-${item.id}`}
+              aria-selected={activeTab === tab.id}
+              aria-controls={`cloud-run-panel-${tab.id}-${item.id}`}
+              className={styles['run-drawer-tab']}
+              onClick={() => setSelectedTab(tab.id)}
+              {...{ 'data-testid': `my-work-cloud-run-tab-${tab.id}-${item.id}` }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === 'activity' ? (
+          <div
+            ref={activityRef}
+            id={`cloud-run-panel-activity-${item.id}`}
+            role="tabpanel"
+            aria-labelledby={`cloud-run-tab-activity-${item.id}`}
+            className={`${styles['run-drawer-panel']} ${styles['run-activity-stream']}`}
+            aria-live="polite"
+            {...{ 'data-testid': `my-work-cloud-run-activity-${item.id}` }}
+          >
+            <CloudRunActivityFeed events={activity.events} empty={emptyActivity} />
+            {activity.error ? (
+              <p className={styles['run-activity-error']} role="status">
+                {activity.error}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {activeTab === 'context' && run.cloudAgentId ? (
+          <div
+            id={`cloud-run-panel-context-${item.id}`}
+            role="tabpanel"
+            aria-labelledby={`cloud-run-tab-context-${item.id}`}
+            className={styles['run-drawer-panel']}
+          >
+            <CloudAgentContextSection cloudAgentId={run.cloudAgentId} itemId={item.id} defaultOpen />
+          </div>
+        ) : null}
+
+        {activeTab === 'details' ? (
+          <div
+            id={`cloud-run-panel-details-${item.id}`}
+            role="tabpanel"
+            aria-labelledby={`cloud-run-tab-details-${item.id}`}
+            className={styles['run-drawer-panel']}
+          >
+            <div className={styles['run-details-ids']}>
+              {run.cloudAgentId ? (
+                <CopyableId
+                  label="Cursor cloud agent"
+                  value={run.cloudAgentId}
+                  testId={`my-work-copy-cloud-agent-id-${item.id}`}
+                />
+              ) : (
+                <div className={styles['copyable-cell']}>
+                  <span>Cursor cloud agent</span>
+                  <code>Not started</code>
+                </div>
+              )}
               <CopyableId
                 label="Apex run ID"
                 value={run.runId}
@@ -620,121 +958,38 @@ const CloudRunDrawer: React.FC<CloudRunDrawerProps> = ({
                 />
               ) : null}
             </div>
-          </details>
+            <CloudRunHistory
+              itemId={item.id}
+              currentRun={run}
+              runs={history.data}
+              isLoading={history.isLoading}
+              error={history.error}
+              continuePending={continuePending}
+              onContinueRun={onContinueRun}
+            />
+          </div>
+        ) : null}
 
-          <section className={styles['run-history']} aria-labelledby={`cloud-run-history-${item.id}`}>
-            <div className={styles['run-history-heading']}>
-              <h3 id={`cloud-run-history-${item.id}`}>Run history</h3>
-              <p>Cloud agent runs and their pull-request outcomes.</p>
+        {isLive && sessionId ? (
+          <footer className={styles['run-drawer-footer']}>
+            <CloudRunSteerComposer sessionId={sessionId} itemId={item.id} canSend={canSteer} />
+          </footer>
+        ) : canContinue ? (
+          <footer className={styles['run-drawer-footer']}>
+            <div className={styles['run-drawer-continue']}>
+              <span>Starts a follow-up run on this agent&rsquo;s branch.</span>
+              <button
+                type="button"
+                className={styles['cloud-resume-btn']}
+                disabled={continuePending}
+                onClick={() => onContinueRun(run.runId)}
+                {...{ 'data-testid': `my-work-continue-cloud-run-${run.runId}` }}
+              >
+                Continue this agent
+              </button>
             </div>
-            {history.isLoading ? (
-              <p className={styles['run-history-message']}>Loading run history…</p>
-            ) : history.error ? (
-              <p className={styles['run-history-message']}>Run history is unavailable.</p>
-            ) : (
-              <div className={styles['run-history-list']}>
-                {(history.data?.length ? history.data : [run]).map((historyRun) => (
-                  <div
-                    key={historyRun.runId}
-                    className={styles['run-history-item']}
-                    data-status={historyRun.status}
-                  >
-                    <div>
-                      <strong>{cloudRunStatusText(historyRun)}</strong>
-                      <span>
-                        {historyRun.cloudAgentId ?? 'Cloud agent not recorded'}
-                        {historyRun.createdAt && historyRun.createdAt !== new Date(0).toISOString()
-                          ? ` · ${new Date(historyRun.createdAt).toLocaleString()}`
-                          : ''}
-                      </span>
-                    </div>
-                    {historyRun.prUrl ? (
-                      <a
-                        href={historyRun.prUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        {...{ 'data-testid': `my-work-cloud-run-history-pr-${historyRun.runId}` }}
-                      >
-                        {prStatusText(historyRun) ?? 'PR'} ↗
-                      </a>
-                    ) : (
-                      <span>No PR</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section
-            className={`${styles['run-activity']}${
-              !isLive && activity.events.length === 0 ? ` ${styles['run-activity-compact']}` : ''
-            }`}
-            aria-labelledby={`cloud-run-activity-${item.id}`}
-          >
-            <div className={styles['run-activity-heading']}>
-              <div>
-                <h3 id={`cloud-run-activity-${item.id}`}>Activity</h3>
-                <p>
-                  {isLive
-                    ? 'Agent activity appears here when available.'
-                    : activity.events.length > 0
-                      ? 'Activity captured during this run.'
-                      : 'No step-by-step activity for this run.'}
-                </p>
-              </div>
-              {isLive && activity.isConnected ? (
-                <span className={styles['live-indicator']}>Live</span>
-              ) : null}
-            </div>
-            <div
-              ref={activityRef}
-              className={styles['run-activity-stream']}
-              aria-live="polite"
-              {...{ 'data-testid': `my-work-cloud-run-activity-${item.id}` }}
-            >
-              {activity.events.length > 0 ? activity.events.map((event) => (
-                <div
-                  key={event.id}
-                  className={styles['run-activity-event']}
-                  data-kind={event.kind}
-                  data-status={event.status}
-                >
-                  <i aria-hidden="true" />
-                  <div>
-                    <strong>{activityTitle(event)}</strong>
-                    {event.kind !== 'tool' && event.detail ? <span>{event.detail}</span> : null}
-                  </div>
-                </div>
-              )) : (
-                <div className={styles['run-activity-event']}>
-                  <i aria-hidden="true" />
-                  <div>
-                    <strong>{emptyActivity.title}</strong>
-                    {emptyActivity.detail ? <span>{emptyActivity.detail}</span> : null}
-                  </div>
-                </div>
-              )}
-              {activity.error ? (
-                <p className={styles['run-activity-error']} role="status">
-                  {activity.error}
-                </p>
-              ) : null}
-            </div>
-          </section>
-
-          {run.prUrl ? (
-            <a
-              className={styles['run-drawer-pr']}
-              href={run.prUrl}
-              target="_blank"
-              rel="noreferrer"
-              {...{ 'data-testid': `my-work-cloud-run-drawer-pr-${item.id}` }}
-            >
-              Open pull request <span aria-hidden="true">↗</span>
-            </a>
-          ) : null}
-        </div>
+          </footer>
+        ) : null}
       </aside>
     </>
   );
@@ -760,6 +1015,7 @@ const CloudAgentEnabledRowAction: React.FC<{
   const [cancelledRunId, setCancelledRunId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [localBranchOpen, setLocalBranchOpen] = useState(false);
   const sessionId = startedSessionId ?? activeSession?.id ?? null;
   const { data: polledRun } = useCloudAgentRun(sessionId);
   const { data: sessionDetail } = useDevSession(sessionId);
@@ -802,6 +1058,8 @@ const CloudAgentEnabledRowAction: React.FC<{
 
   const handleStartOrResume = async (choice?: {
     intent: 'start' | 'resume' | 'retry';
+    /** Resume only: the earlier run whose cloud agent should continue. */
+    sourceRunId?: string;
     skillPath?: string;
     model?: string;
     customPrompt?: string;
@@ -811,8 +1069,9 @@ const CloudAgentEnabledRowAction: React.FC<{
       const result = await startCloud.mutateAsync({
         workItemId: item.id,
         project,
+        intent: choice?.intent ?? 'start',
+        ...(choice?.sourceRunId ? { sourceRunId: choice.sourceRunId } : {}),
         ...(launchChooser ? {
-          intent: choice?.intent ?? 'start',
           skillPath: choice?.skillPath,
           model: choice?.model,
           ...(choice?.customPrompt ? { customPrompt: choice.customPrompt } : {}),
@@ -988,6 +1247,18 @@ const CloudAgentEnabledRowAction: React.FC<{
                 {currentRun.lastError}
               </span>
             ) : null}
+            {isSafeBranchName(currentRun.branchName) ? (
+              <button
+                className={styles['cloud-resume-btn']}
+                type="button"
+                title="Check out the branch the cloud agent created and continue in Cursor"
+                onClick={() => setLocalBranchOpen(true)}
+                {...{ 'data-testid': `my-work-open-branch-locally-${item.id}` }}
+              >
+                <span aria-hidden="true">⎇</span>
+                {currentRun.status === 'completed' ? 'Open in Cursor' : 'Open branch locally'}
+              </button>
+            ) : null}
             {isLive ? (
               <button
                 className={styles['cloud-cancel-btn']}
@@ -1003,19 +1274,7 @@ const CloudAgentEnabledRowAction: React.FC<{
                 className={styles['cloud-resume-btn']}
                 type="button"
                 disabled={startCloud.isPending}
-                onClick={() => {
-                  // @feature-flag:cloud-agent-guided-launch start winner=enabled
-                  if (launchChooser) {
-                    // @feature-flag:cloud-agent-guided-launch enabled-start
-                    void handleStartOrResume({ intent: 'resume' });
-                    // @feature-flag:cloud-agent-guided-launch enabled-end
-                  } else {
-                    // @feature-flag:cloud-agent-guided-launch disabled-start
-                    void handleStartOrResume();
-                    // @feature-flag:cloud-agent-guided-launch disabled-end
-                  }
-                  // @feature-flag:cloud-agent-guided-launch end
-                }}
+                onClick={() => void handleStartOrResume({ intent: 'resume' })}
                 {...{ 'data-testid': `my-work-resume-cloud-run-${item.id}` }}
               >
                 <span aria-hidden="true">↻</span>
@@ -1048,7 +1307,23 @@ const CloudAgentEnabledRowAction: React.FC<{
           sessionId={sessionId}
           isLive={isLive}
           onClose={() => setDrawerOpen(false)}
+          continuePending={startCloud.isPending}
+          onContinueRun={(runId) => {
+            setDrawerOpen(false);
+            void handleStartOrResume({ intent: 'resume', sourceRunId: runId });
+          }}
           {...{ 'data-testid': `my-work-cloud-run-drawer-${item.id}` }}
+        />
+      ) : null}
+      {localBranchOpen && isSafeBranchName(currentRun.branchName) ? (
+        <OpenBranchLocallyModal
+          branchName={currentRun.branchName}
+          title={item.title}
+          workItemId={item.id}
+          cloudAgentId={currentRun.cloudAgentId}
+          prUrl={currentRun.prUrl}
+          onClose={() => setLocalBranchOpen(false)}
+          data-testid={`my-work-open-branch-locally-modal-${item.id}`}
         />
       ) : null}
       {launchDialog}
@@ -1263,6 +1538,58 @@ function workItemTypeBadgeClass(workItemType: string): string {
       return styles['type-default'];
   }
 }
+
+type WorkItemStateBucket = 'new' | 'active' | 'review' | 'done' | 'other';
+
+const WORK_ITEM_STATE_BUCKETS: Record<Exclude<WorkItemStateBucket, 'other'>, readonly string[]> = {
+  new: ['new', 'to do', 'proposed'],
+  active: ['active', 'in progress', 'committed', 'approved', 'doing'],
+  review: ['in pull request', 'in review', 'resolved', 'testing', 'ready for test'],
+  done: ['done', 'closed', 'completed'],
+};
+
+const WORK_ITEM_STATE_BUCKET_ORDER: WorkItemStateBucket[] = ['new', 'active', 'review', 'done', 'other'];
+
+const WORK_ITEM_STATE_BUCKET_LABELS: Record<WorkItemStateBucket, string> = {
+  new: 'New',
+  active: 'In progress',
+  review: 'In review',
+  done: 'Done',
+  other: 'Other',
+};
+
+function workItemStateBucket(state: string): WorkItemStateBucket {
+  const normalized = state.trim().toLowerCase();
+  for (const bucket of ['new', 'active', 'review', 'done'] as const) {
+    if (WORK_ITEM_STATE_BUCKETS[bucket].includes(normalized)) return bucket;
+  }
+  return 'other';
+}
+
+function workItemStateClass(state: string): string {
+  return styles[`state-${workItemStateBucket(state)}`];
+}
+
+const StackChildSummary: React.FC<{ items: AssignedWorkItem[] }> = ({ items }) => {
+  const counts = new Map<WorkItemStateBucket, number>();
+  for (const item of items) {
+    const bucket = workItemStateBucket(item.state);
+    counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+  }
+  return (
+    <span className={styles['stack-summary']}>
+      <span className={styles['stack-count']}>
+        {items.length} item{items.length === 1 ? '' : 's'}
+      </span>
+      {WORK_ITEM_STATE_BUCKET_ORDER.filter((bucket) => counts.has(bucket)).map((bucket) => (
+        <span key={bucket} className={styles['stack-bucket']}>
+          <span className={`${styles['stack-dot']} ${styles[`dot-${bucket}`]}`} aria-hidden="true" />
+          {counts.get(bucket)} {WORK_ITEM_STATE_BUCKET_LABELS[bucket]}
+        </span>
+      ))}
+    </span>
+  );
+};
 
 /**
  * Client-side filter for ADO assigned work items. Search matches the title
@@ -2039,7 +2366,9 @@ export const DevWorkbenchView: React.FC = () => {
                     <span className={styles['item-title']}>{item.title}</span>
                     <div className={styles['item-meta']}>
                       <span className={styles['item-id']}>#{item.id}</span>
-                      <span className={styles.badge}>{item.state}</span>
+                      <span className={`${styles['state-badge']} ${workItemStateClass(item.state)}`}>
+                        {item.state}
+                      </span>
                       {item.groupingOnly ? (
                         <span className={styles['grouping-note']}>Not assigned to you</span>
                       ) : null}
@@ -2090,7 +2419,7 @@ export const DevWorkbenchView: React.FC = () => {
             return (
               <div
                 key={stackKey}
-                className={styles.stack}
+                className={`${styles.stack}${collapsed ? ` ${styles['stack-collapsed']}` : ''}`}
                 {...{ 'data-testid': `my-work-work-item-stack-${stackKey}` }}
               >
                 <div
@@ -2104,17 +2433,24 @@ export const DevWorkbenchView: React.FC = () => {
                     onClick={() => toggleStack(feature.id)}
                     aria-expanded={!collapsed}
                     aria-controls={childrenId}
-                    aria-label={collapsed ? 'Expand linked items' : 'Collapse linked items'}
+                    aria-label={`${collapsed ? 'Show' : 'Hide'} ${stack.children.length} child item${stack.children.length === 1 ? '' : 's'} of ${feature.title}`}
+                    title={collapsed ? 'Show child items' : 'Hide child items'}
                     {...{ 'data-testid': `my-work-stack-toggle-${feature.id}` }}
                   >
-                    <span className={styles['toggle-icon']}>{collapsed ? '▶' : '▼'}</span>
+                    <svg
+                      className={`${styles['stack-chevron']}${collapsed ? '' : ` ${styles['stack-chevron-open']}`}`}
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polyline points="6 3.5 10.5 8 6 12.5" />
+                    </svg>
                   </button>
-                  {renderRow(
-                    feature,
-                    <span className={styles['stack-count']}>
-                      {stack.children.length} linked item{stack.children.length === 1 ? '' : 's'}
-                    </span>,
-                  )}
+                  {renderRow(feature, <StackChildSummary items={stack.children} />)}
                 </div>
                 {!collapsed && (
                   <div className={styles['stack-children']} id={childrenId}>
