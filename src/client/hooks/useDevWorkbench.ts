@@ -111,6 +111,17 @@ export function useCloudAgentRunHistory(sessionId: string | null, enabled: boole
   });
 }
 
+/** Markdown summary of one cloud agent's work. Loads only while `enabled`. */
+export function useCloudAgentContext(cloudAgentId: string | null, enabled: boolean) {
+  return useQuery<{ markdown: string }>({
+    queryKey: ['dev-workbench', 'cloud-agent-context', cloudAgentId],
+    queryFn: () =>
+      apiFetch(`/api/dev-workbench/cloud-agents/${encodeURIComponent(cloudAgentId!)}/context`),
+    enabled: !!cloudAgentId && enabled,
+    staleTime: 30_000,
+  });
+}
+
 export function useCloudAgentActivityStream(
   sessionId: string | null,
   runId: string | null,
@@ -252,6 +263,24 @@ export function useCancelCloudAgentRun() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['dev-workbench'] });
     },
+  });
+}
+
+export type CloudAgentSteerOutcome = 'delivered' | 'queued' | 'not_delivered';
+
+/** Sends a message into the running Cloud Agent run of a My Work session. */
+export function useSteerCloudAgentRun() {
+  return useMutation<
+    { ok: true; outcome: CloudAgentSteerOutcome },
+    Error,
+    { sessionId: string; prompt: string }
+  >({
+    mutationFn: ({ sessionId, prompt }) =>
+      apiFetch(`/api/dev-workbench/sessions/${encodeURIComponent(sessionId)}/cloud-agent/steer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      }),
   });
 }
 

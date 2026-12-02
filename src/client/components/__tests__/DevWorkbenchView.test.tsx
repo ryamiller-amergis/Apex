@@ -36,10 +36,12 @@ jest.mock('../../hooks/useDevWorkbench', () => ({
     error: null,
   }),
   useCloudAgentActivityStream: jest.fn(),
+  useCloudAgentContext: jest.fn(),
   useCloudAgentRun: jest.fn(),
   useCloudAgentRunHistory: jest.fn(),
   useDevSession: jest.fn(),
   useCancelCloudAgentRun: jest.fn(),
+  useSteerCloudAgentRun: jest.fn().mockReturnValue({ mutateAsync: jest.fn(), isPending: false }),
 }));
 
 jest.mock('../../hooks/useApexBacklog', () => ({
@@ -109,6 +111,7 @@ import {
   useStartLocalFeature,
   useStartCloudAgentRun,
   useCloudAgentActivityStream,
+  useCloudAgentContext,
   useCloudAgentRun,
   useCloudAgentRunHistory,
   useDevSession,
@@ -321,6 +324,11 @@ describe('DevWorkbenchView', () => {
     (useCloudAgentActivityStream as jest.Mock).mockReturnValue({
       events: [],
       isConnected: false,
+      error: null,
+    });
+    (useCloudAgentContext as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
       error: null,
     });
     (useDevSession as jest.Mock).mockReturnValue({ data: undefined });
@@ -584,6 +592,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 42,
         project: 'MaxView',
+        intent: 'start',
       });
     });
   });
@@ -612,6 +621,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 42,
         project: 'MaxView',
+        intent: 'start',
       });
       expect(screen.getByTestId('my-work-cloud-run-status-42')).toHaveTextContent('Starting');
       expect(screen.getByTestId('my-work-cancel-cloud-run-42')).toBeInTheDocument();
@@ -717,6 +727,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 20,
         project: 'MaxView',
+        intent: 'start',
       });
     });
   });
@@ -845,15 +856,124 @@ describe('DevWorkbenchView', () => {
     openRunDetails(42, /view cloud agent run details: running/i);
 
     expect(screen.getByTestId('my-work-cloud-run-drawer-42')).toBeInTheDocument();
-    expect(screen.getByText('Activity')).toBeInTheDocument();
-    expect(screen.getByText(/agent activity appears here when available/i)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('my-work-cloud-run-drawer-status-42')).toHaveTextContent('Running');
     expect(screen.getByText('Updates will appear here when available.')).toBeInTheDocument();
     expect(screen.queryByText('Connecting')).not.toBeInTheDocument();
-    expect(screen.getAllByText('bc-agent-1').length).toBeGreaterThan(0);
     expect(screen.queryByText('Container job')).not.toBeInTheDocument();
     expect(screen.queryByText('Execution')).not.toBeInTheDocument();
+    expect(screen.queryByText('Run history')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('my-work-cloud-run-tab-details-42'));
+
+    expect(screen.getAllByText('bc-agent-1').length).toBeGreaterThan(0);
     expect(screen.getByText('Run history')).toBeInTheDocument();
-    expect(screen.getByText('Technical details')).toBeInTheDocument();
+  });
+
+  it('keeps the message box pinned below the activity for a running run', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    mockCloudSession(cloudRun('running'));
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: running/i);
+
+    expect(screen.getByTestId('my-work-cloud-run-steer-42')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('my-work-cloud-run-tab-details-42'));
+    expect(screen.getByTestId('my-work-cloud-run-steer-42')).toBeInTheDocument();
+    expect(screen.queryByTestId('my-work-continue-cloud-run-run-1')).not.toBeInTheDocument();
+  });
+
+  it('offers Continue this agent in the footer once the run has finished', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    mockCloudSession(cloudRun('completed', { finishedWithoutPr: true }));
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: finished/i);
+
+    expect(screen.queryByTestId('my-work-cloud-run-steer-42')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('my-work-continue-cloud-run-run-1'));
+
+    expect(mockStartCloudMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      workItemId: 42,
+      intent: 'resume',
+      sourceRunId: 'run-1',
+    }));
+  });
+
+  it('shows the failure reason under the drawer header', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    mockCloudSession(cloudRun('failed', { lastError: 'Container job failed.' }));
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: failed/i);
+
+    expect(screen.getByTestId('my-work-cloud-run-drawer-error-42')).toHaveTextContent('Container job failed.');
+  });
+
+  it('folds earlier attempts that never started a cloud agent into one line', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    const current = cloudRun('running');
+    mockCloudSession(current);
+    const neverStarted = (runId: string): CloudAgentRunSummary => ({
+      ...cloudRun('failed', { runId }),
+      cloudAgentId: null,
+    });
+    (useCloudAgentRunHistory as jest.Mock).mockReturnValue({
+      data: [current, neverStarted('run-old-1'), neverStarted('run-old-2')],
+      isLoading: false,
+      error: null,
+    });
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: running/i);
+    fireEvent.click(screen.getByTestId('my-work-cloud-run-tab-details-42'));
+
+    expect(screen.getByTestId('my-work-cloud-run-history-never-started-42'))
+      .toHaveTextContent('2 attempts never started a cloud agent');
+    expect(screen.getByText('Current')).toBeInTheDocument();
+  });
+
+  it('loads the cloud agent context only after the Context tab is opened, then copies it', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    mockCloudSession(cloudRun('completed'));
+    (useCloudAgentContext as jest.Mock).mockReturnValue({
+      data: { markdown: '# Cloud agent context\n\n- Branch: `feature/x`\n' },
+      isLoading: false,
+      error: null,
+    });
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: /i);
+
+    expect(useCloudAgentContext).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('my-work-cloud-context-text-42')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('my-work-cloud-run-tab-context-42'));
+
+    expect(useCloudAgentContext).toHaveBeenLastCalledWith('bc-agent-1', true);
+    expect(screen.getByTestId('my-work-cloud-context-text-42')).toHaveTextContent('Branch: `feature/x`');
+
+    fireEvent.click(screen.getByTestId('my-work-copy-cloud-context-42'));
+    expect(writeText).toHaveBeenCalledWith('# Cloud agent context\n\n- Branch: `feature/x`\n');
+  });
+
+  it('says context is unavailable when it cannot be loaded', () => {
+    mockUseFeatureFlag.mockReturnValue(true);
+    mockCloudSession(cloudRun('completed'));
+    (useCloudAgentContext as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error('boom'),
+    });
+
+    renderView();
+    openRunDetails(42, /view cloud agent run details: /i);
+    fireEvent.click(screen.getByTestId('my-work-cloud-run-tab-context-42'));
+
+    expect(screen.getByText('Context is unavailable.')).toBeInTheDocument();
+    expect(screen.getByTestId('my-work-copy-cloud-context-42')).toBeDisabled();
   });
 
   it('streams agent updates and tool activity into the cloud run drawer', () => {
@@ -870,9 +990,30 @@ describe('DevWorkbenchView', () => {
           detail: 'I found the affected route and am updating it.',
         },
         {
-          id: '2:tool:edit:completed',
+          id: 'tool:edit-1:running',
           kind: 'tool',
           title: 'edit',
+          detail: 'Running',
+          status: 'running',
+        },
+        {
+          id: 'tool:edit-1:completed',
+          kind: 'tool',
+          title: 'edit',
+          detail: 'Completed',
+          status: 'completed',
+        },
+        {
+          id: 'tool:grep-1:completed',
+          kind: 'tool',
+          title: 'grep_search',
+          detail: 'Completed',
+          status: 'completed',
+        },
+        {
+          id: 'tool:grep-2:completed',
+          kind: 'tool',
+          title: 'grep_search',
           detail: 'Completed',
           status: 'completed',
         },
@@ -885,7 +1026,8 @@ describe('DevWorkbenchView', () => {
     const activity = screen.getByTestId('my-work-cloud-run-activity-42');
     expect(within(activity).getByText('I found the affected route and am updating it.'))
       .toBeInTheDocument();
-    expect(within(activity).getByText('edit · Completed')).toBeInTheDocument();
+    expect(within(activity).getByText('edit · grep_search ×2')).toBeInTheDocument();
+    expect(within(activity).queryByText('Running')).not.toBeInTheDocument();
     expect(screen.getByText('Live')).toBeInTheDocument();
   });
 
@@ -899,7 +1041,6 @@ describe('DevWorkbenchView', () => {
     renderView();
     openRunDetails(42, /view cloud agent run details: completed/i);
 
-    expect(screen.getByText('No step-by-step activity for this run.')).toBeInTheDocument();
     const activity = screen.getByTestId('my-work-cloud-run-activity-42');
     expect(within(activity).getByText('No activity recorded')).toBeInTheDocument();
     expect(within(activity).queryByText('Updates will appear here when available.')).not.toBeInTheDocument();
@@ -1254,6 +1395,7 @@ describe('DevWorkbenchView', () => {
       expect(mockStartCloudMutateAsync).toHaveBeenCalledWith({
         workItemId: 42,
         project: 'MaxView',
+        intent: 'resume',
       });
     });
   });
