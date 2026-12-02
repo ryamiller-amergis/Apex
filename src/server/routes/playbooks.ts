@@ -37,6 +37,7 @@ import {
   listAllowedConnectorWrites,
   setAllowedConnectorWrites,
 } from '../services/playbookConnectorWriteAllowListService';
+import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
 import { playbookConnectorWriteOptions } from '../../shared/types/playbookConnectors';
 import { listPlaybookStepPaletteItems } from '../services/playbookStepPaletteService';
 import {
@@ -1672,6 +1673,10 @@ router.post(
       res.status(400).json({ error: "decision must be 'approved' or 'rejected'" });
       return;
     }
+    if (comment !== undefined && (typeof comment !== 'string' || comment.length > PLAYBOOK_GATE_NOTE_MAX)) {
+      res.status(400).json({ error: `The note must be text of at most ${PLAYBOOK_GATE_NOTE_MAX} characters.` });
+      return;
+    }
 
     const deciderUserId = getUserId(req);
     if (!deciderUserId) {
@@ -1703,6 +1708,7 @@ router.post(
             runId,
             deciderUserId,
             decision,
+            ...(typeof comment === 'string' ? { note: comment } : {}),
           });
 
       /*

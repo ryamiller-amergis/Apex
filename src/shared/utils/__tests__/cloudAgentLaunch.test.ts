@@ -57,6 +57,16 @@ describe('recommendImplementationSkill', () => {
       skills: [],
     }).skillPath).toBe(DEFAULT_DEVELOPMENT_SKILL_PATH);
   });
+
+  it('recommends dev-orchestrator for Production Issue work items', () => {
+    expect(recommendImplementationSkill({
+      workItemType: 'Production Issue',
+      skills: [{ name: 'dev-orchestrator', path: '.cursor/skills/dev-orchestrator/SKILL.md' }],
+    })).toMatchObject({
+      skillName: 'dev-orchestrator',
+      skillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+    });
+  });
 });
 
 describe('resolveCloudAgentLaunchSelection', () => {

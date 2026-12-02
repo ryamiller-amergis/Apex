@@ -16,6 +16,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
   const isEpic = workItem.workItemType === 'Epic';
   const isFeature = workItem.workItemType === 'Feature';
   const isBug = workItem.workItemType === 'Bug';
+  const isProdIssue = workItem.workItemType === 'Production Issue';
   const isPBI = workItem.workItemType === 'Product Backlog Item';
   const isTBI = workItem.workItemType === 'Technical Backlog Item';
   
@@ -24,6 +25,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
     if (isEpic) return '#8b5cf6'; // Purple
     if (isFeature) return '#3b82f6'; // Blue
     if (isBug) return '#ef4444'; // Red
+    if (isProdIssue) return '#d97706'; // Amber
     if (isPBI) return '#10b981'; // Green
     if (isTBI) return '#f59e0b'; // Amber
     return '#6b7280'; // Gray
@@ -32,6 +34,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
   return (
     <div
       className={`work-item-card ${isDragging ? 'dragging' : ''} ${isEpic ? 'epic-card' : ''} ${isFeature ? 'feature-card' : ''}`}
+      {...{ 'data-testid': `work-item-card-${workItem.id}` }}
       onClick={onClick}
       style={{
         opacity: isDragging ? 0.5 : 1,
@@ -44,6 +47,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
           {isEpic && <span className="type-icon">👑</span>}
           {isFeature && <span className="type-icon">⭐</span>}
           {isBug && <span className="type-icon">🐛</span>}
+          {isProdIssue && <span className="type-icon">🚨</span>}
           {isPBI && <span className="type-icon">📋</span>}
           {isTBI && <span className="type-icon">🔧</span>}
           <span className="id-number">#{workItem.id}</span>
@@ -60,7 +64,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
           {workItem.assignedTo}
         </div>
       )}
-      {(isEpic || isFeature || isBug) && workItem.targetDate && (
+      {(isEpic || isFeature || isBug || isProdIssue) && workItem.targetDate && (
         <div className="work-item-target-date">
           Target: {workItem.targetDate}
         </div>

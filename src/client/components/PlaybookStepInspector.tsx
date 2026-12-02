@@ -77,9 +77,12 @@ const FIELD_LABELS: Record<string, string> = {
   whenFalse: 'When false, go to',
   recipientUserId: 'Recipient',
   reportMd: 'Report (Markdown)',
+  title: 'Notification title',
+  body: 'Message',
 };
 
 const FIELD_HINTS: Record<string, string> = {
+  title: 'The headline of the notification people receive.',
   deadlineMs: 'Leave blank to use the step’s default.',
   recipientUserId: 'Leave blank to notify whoever started the run.',
   gatedStepId: 'The step this approval protects.',

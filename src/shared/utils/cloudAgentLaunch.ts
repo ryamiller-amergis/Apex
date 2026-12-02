@@ -78,6 +78,7 @@ const IMPLEMENTATION_SKILL_PREFERENCES: Record<string, readonly string[]> = {
   'Technical Backlog Item': ['fullstack-node-bff', 'dev-orchestrator'],
   TBI: ['fullstack-node-bff', 'dev-orchestrator'],
   Bug: ['dev-orchestrator'],
+  'Production Issue': ['dev-orchestrator'],
   Feature: ['dev-orchestrator'],
 };
 
@@ -337,6 +338,18 @@ export function parseCloudAgentCustomPrompt(
     };
   }
   return { ok: true, customPrompt: trimmed };
+}
+
+/** A Playbook step's instructions can carry an earlier step's whole report. */
+export const PLAYBOOK_CLOUD_AGENT_PROMPT_MAX_CHARS = 60_000;
+
+/** Long Playbook instructions are cut rather than refused, so the run still starts. */
+export function playbookCloudAgentPrompt(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return trimmed.length > PLAYBOOK_CLOUD_AGENT_PROMPT_MAX_CHARS
+    ? `${trimmed.slice(0, PLAYBOOK_CLOUD_AGENT_PROMPT_MAX_CHARS)}\n[truncated]`
+    : trimmed;
 }
 
 /**

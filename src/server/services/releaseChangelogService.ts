@@ -654,10 +654,16 @@ export function buildFallbackReleaseChangelogMarkdown(input: {
     useSubheadings: boolean,
   ): string[] => {
     const highlights = bucketItems.filter(
-      (i) => i.workItemType !== 'Bug' && i.workItemType !== 'Technical Backlog Item',
+      (i) =>
+        i.workItemType !== 'Bug'
+        && i.workItemType !== 'Technical Backlog Item'
+        && i.workItemType !== 'Production Issue',
     );
     const fixesAndTech = bucketItems.filter(
-      (i) => i.workItemType === 'Bug' || i.workItemType === 'Technical Backlog Item',
+      (i) =>
+        i.workItemType === 'Bug'
+        || i.workItemType === 'Technical Backlog Item'
+        || i.workItemType === 'Production Issue',
     );
 
     const out: string[] = [];

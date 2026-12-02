@@ -1568,7 +1568,7 @@ function toSyntheticPbi(
   technicalContext: QaAdoGenerationItem[],
   fallbackUserType: string,
 ): SyntheticAdoPbiItem {
-  const sourceText = target.workItemType === 'Bug'
+  const sourceText = target.workItemType === 'Bug' || target.workItemType === 'Production Issue'
     ? target.acceptanceCriteria || target.reproSteps || target.description
     : target.acceptanceCriteria || target.description;
   const description = plainText(target.description);
