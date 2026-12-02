@@ -7,6 +7,7 @@
  * command/receipt/state frames, control channel messages, `AgentActivityItem`,
  * and hand-written runtime guards with zero client or server runtime imports.
  */
+import type { AiRunV2FailureCategory } from './aiRunV2';
 import type {
   ChatAttachment,
   ChatMessage,
@@ -194,6 +195,8 @@ export const HARNESS_RECREATE_REASONS = [
   'sdk-version',
   'idle-eviction',
   'unknown',
+  'connection-lost',
+  'warm-first-event-timeout',
 ] as const;
 
 export type HarnessRecreateReason = (typeof HARNESS_RECREATE_REASONS)[number];
@@ -205,9 +208,20 @@ export const HARNESS_AGENT_PHASES = [
   'recreating',
   'running',
   'summarizing',
+  'sdk-reconnecting',
 ] as const;
 
 export type HarnessAgentPhase = (typeof HARNESS_AGENT_PHASES)[number];
+
+export interface HarnessMessageFailureState {
+  commandId?: string;
+  runId: string | null;
+  reason: string;
+  failedAt: string;
+  messageId?: string;
+  failureCategory?: AiRunV2FailureCategory;
+  retryAfterSeconds?: number;
+}
 
 // ── Command, receipt, state, and snapshot contracts ───────────────────────────
 

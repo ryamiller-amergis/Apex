@@ -12,6 +12,7 @@ import type {
   HarnessCommandBody,
   HarnessCommandKind,
   HarnessErrorFrame,
+  HarnessMessageFailureState,
   HarnessReceipt,
   HarnessReceiptFrame,
   HarnessReceiptStatus,
@@ -35,6 +36,7 @@ export type {
   HarnessCommandBody,
   HarnessCommandKind,
   HarnessErrorFrame,
+  HarnessMessageFailureState,
   HarnessReceipt,
   HarnessReceiptFrame,
   HarnessReceiptStatus,
@@ -76,14 +78,6 @@ export interface HarnessSummaryNoticeState {
   text: string;
   isFallback: boolean;
   error?: string;
-}
-
-export interface HarnessMessageFailureState {
-  commandId?: string;
-  runId: string | null;
-  reason: string;
-  failedAt: string;
-  messageId?: string;
 }
 
 export interface HarnessTranscriptItem {

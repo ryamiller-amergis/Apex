@@ -1,10 +1,11 @@
 /**
  * Detects whether migrations should run in CI.
  *
- * - pull_request: true when migrations/ changed between base and head (diff-based;
- *   PR CI only validates, never applies).
- * - push / workflow_dispatch / MIGRATION_DETECT_STRATEGY=db: true when DATABASE_URL
- *   has pending migrations (DB-truth; used for deploy jobs).
+ * - pull_request / workflow_dispatch: true when migrations/ changed between base and
+ *   head (diff-based; PR CI only validates, never applies). Manual dispatch runs the
+ *   PR workflow, so it takes this path too.
+ * - push / MIGRATION_DETECT_STRATEGY=db: true when DATABASE_URL has pending migrations
+ *   (DB-truth; used for deploy jobs).
  *
  * Writes has_migration_changes=true|false to GITHUB_OUTPUT when set.
  */
@@ -83,7 +84,7 @@ const eventName = process.env.GITHUB_EVENT_NAME ?? 'push';
 const strategy = process.env.MIGRATION_DETECT_STRATEGY;
 let hasChanges = false;
 
-if (strategy === 'db' || eventName === 'push' || eventName === 'workflow_dispatch') {
+if (strategy === 'db' || eventName === 'push') {
   // Apply path: compare migration files on disk to pgmigrations in the target DB.
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
@@ -96,7 +97,7 @@ if (strategy === 'db' || eventName === 'push' || eventName === 'workflow_dispatc
       ? 'Pending migrations found on database'
       : 'No pending migrations on database',
   );
-} else if (eventName === 'pull_request') {
+} else if (eventName === 'pull_request' || eventName === 'workflow_dispatch') {
   // PR path: diff-based only (PR CI validates, never applies)
   const base = process.env.GITHUB_BASE_SHA;
   const head = process.env.GITHUB_SHA ?? 'HEAD';

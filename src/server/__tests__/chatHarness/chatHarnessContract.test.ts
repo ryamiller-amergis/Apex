@@ -143,6 +143,7 @@ import {
   getAreaProfile,
   REPOSITORY_CODE_TOOLS,
 } from '../../services/chatHarness/areaProfiles';
+import { isSdkToolName } from '../../services/cursorToolNames';
 import {
   resolveAreaProfile,
   toFrozenHarnessSpec,
@@ -550,6 +551,7 @@ function makeDurableBootstrap(input: {
       firstEventMs: 30_000,
       toolCallMs: 60_000,
     },
+    reconnectGraceMs: 60_000,
     cursorAgentId: input.cursorAgentId ?? null,
     mcpServers: {},
     projectId: PROJECT_ID,
@@ -2045,7 +2047,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
       }
     });
 
-    it('Scenario 10 — 3 safety rules: settingSources=[], shell=none (Shell disallowed), and repositoryCode=none for interview/build-intake', async () => {
+    it('Scenario 10 — 3 safety rules (VT-05, VT-09): settingSources=[], shell=none (shell disallowed), valid SDK ToolNames, and repositoryCode=none for interview/build-intake', async () => {
       const resolved = await resolveForArea();
       const frozen = toFrozenHarnessSpec(resolved);
       const sdkOptions = buildSdkAgentOptions('test-api-key', {
@@ -2063,23 +2065,38 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         requestId: `req-safe-${area}`,
       });
 
+      // VT-05: Every tool name in allowlist and disallowedTools is a valid @cursor/sdk ToolName
+      for (const tool of resolved.toolAllowlist) {
+        expect(isSdkToolName(tool)).toBe(true);
+      }
+      for (const tool of resolved.disallowedTools) {
+        expect(isSdkToolName(tool)).toBe(true);
+      }
+
       // Rule 1: settingSources is empty everywhere
       expect(resolved.safety.settingSources).toEqual([]);
       expect(frozen.safety?.settingSources).toEqual([]);
       expect(sdkOptions.local?.settingSources).toEqual([]);
 
-      // Rule 2: shell is 'none' and 'Shell' is disallowed
+      // Rule 2: shell is 'none' and 'shell' is disallowed
       expect(resolved.safety.shell).toBe('none');
       expect(frozen.safety?.shell).toBe('none');
-      expect(resolved.disallowedTools).toContain('Shell');
-      expect(resolved.toolAllowlist).not.toContain('Shell');
-      expect(sdkOptions.disallowedTools).toContain('Shell');
+      expect(resolved.disallowedTools).toContain('shell');
+      expect(resolved.toolAllowlist).not.toContain('shell');
+      expect(sdkOptions.disallowedTools).toContain('shell');
 
-      // Rule 3: interview & build-intake forbid repository code access completely
+      // Rule 3 (VT-09): interview & build-intake forbid repository code access completely
       if (area === 'interview' || area === 'build-intake') {
         expect(resolved.safety.repositoryCode).toBe('none');
         expect(frozen.safety?.repositoryCode).toBe('none');
         expect(resolved.toolAllowlist).toEqual([]);
+        expect(REPOSITORY_CODE_TOOLS).toEqual([
+          'read',
+          'grep',
+          'glob',
+          'ls',
+          'semSearch',
+        ]);
         for (const repoTool of REPOSITORY_CODE_TOOLS) {
           expect(resolved.toolAllowlist).not.toContain(repoTool);
           expect(resolved.disallowedTools).toContain(repoTool);

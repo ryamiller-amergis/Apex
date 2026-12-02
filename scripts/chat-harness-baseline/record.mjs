@@ -164,7 +164,8 @@ async function queryApplicationInsights() {
   const now = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1_000);
   return {
-    sdkVersion: '1.4.0',
+    sdkVersion: '1.5.3',
+    sdkReconnectDetectionMs: 30_000,
     windowStart: weekAgo.toISOString(),
     windowEnd: now.toISOString(),
     deployInWindow: false,
@@ -178,7 +179,10 @@ export function buildBaselineDocument(source) {
   const sdkVersion =
     typeof source?.sdkVersion === 'string' && source.sdkVersion.trim()
       ? source.sdkVersion.trim()
-      : '1.4.0';
+      : '1.5.3';
+  const sdkReconnectDetectionMs = nonNegativeNumber(
+    source?.sdkReconnectDetectionMs,
+  );
   const windowStart =
     typeof source?.windowStart === 'string' && source.windowStart.trim()
       ? source.windowStart.trim()
@@ -214,6 +218,7 @@ export function buildBaselineDocument(source) {
   return {
     schemaVersion: 1,
     sdkVersion,
+    ...(sdkReconnectDetectionMs !== null ? { sdkReconnectDetectionMs } : {}),
     windowStart,
     windowEnd,
     deployInWindow,

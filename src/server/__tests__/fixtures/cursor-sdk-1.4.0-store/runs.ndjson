@@ -1,0 +1,1 @@
+{"runId":"fixture-run-140-1","agentId":"fixture-agent-140","turnNumber":1,"status":"finished","model":{"id":"composer-1.5"},"result":"Synthetic answer recorded under 1.4.0","error":null,"usageRef":null,"usage":null,"createdAt":1796083200000,"updatedAt":1796083201000,"startedAt":1796083200100,"endedAt":1796083201000}

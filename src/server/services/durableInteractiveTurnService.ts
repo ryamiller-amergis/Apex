@@ -967,6 +967,7 @@ function recreationPrompt(input: {
   repositoryContextPack: string | null;
   latestFullSummary: RecreationSummaryInput | null;
   areaKeyContext?: string | null;
+  recreationCapChars: number;
 }): string {
   const header = [
     '# Apex interactive turn',
@@ -994,6 +995,7 @@ function recreationPrompt(input: {
     latestFullSummary: input.latestFullSummary,
     messages: input.messages,
     currentTurnBlock: input.currentPrompt,
+    maxChars: input.recreationCapChars,
   });
 }
 
@@ -2079,6 +2081,9 @@ export function createDurableInteractiveTurnService(
             skill,
           )
         : firstTurnPrompt;
+      const recreationArea = frozenHarness?.area ?? inferHarnessArea(thread);
+      const recreationCapChars =
+        getAreaProfile(recreationArea).recreationCapChars;
       const specification: DurableInteractiveTurnSpecification = {
         schemaVersion: 1,
         kind: 'interactive-turn',
@@ -2125,6 +2130,7 @@ export function createDurableInteractiveTurnService(
           repositoryContextPack,
           latestFullSummary,
           areaKeyContext: input.areaKeyContext ?? null,
+          recreationCapChars,
         }),
         deadlines,
         ...(guidedInterview ? { guidedInterview } : {}),

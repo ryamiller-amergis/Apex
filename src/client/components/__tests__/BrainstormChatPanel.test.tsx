@@ -549,3 +549,80 @@ describe('BrainstormChatPanel — VT-38 / TBI-017 DoD-1 event-driven invalidatio
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('BrainstormChatPanel — VT-14 (PBI-010 AC-0/3, TBI-017 DoD-1/3): failureCategory Retry visibility', () => {
+  it('hides Retry button and renders policy copy when lastFailure is mcp_server_blocked', () => {
+    chatHook.mockReturnValue(
+      chat({
+        lastFailure: {
+          runId: 'run-1',
+          reason: 'This MCP server is blocked by team policy. Ask an admin.',
+          failedAt: '2026-11-19T12:00:00.000Z',
+          failureCategory: 'mcp_server_blocked',
+        },
+        retryableRunId: null,
+      }),
+    );
+    messagesHook.mockReturnValue(
+      messages([msg({ id: 'u-1', role: 'user', content: 'An idea' }), failed]),
+    );
+    render(<BrainstormChatPanel project="Apex" session={session} />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This MCP server is blocked by team policy. Ask an admin.',
+    );
+    expect(screen.queryByTestId('brainstorm-retry')).not.toBeInTheDocument();
+  });
+
+  it('keeps Retry button visible for rate_limited, validation_failed, and unknown failureCategory', () => {
+    chatHook.mockReturnValue(
+      chat({
+        lastFailure: {
+          runId: 'run-1',
+          reason: 'The AI service is busy. Try again in 30 seconds.',
+          failedAt: '2026-11-19T12:00:00.000Z',
+          failureCategory: 'rate_limited',
+          retryAfterSeconds: 30,
+        },
+        retryableRunId: 'run-1',
+      }),
+    );
+    messagesHook.mockReturnValue(
+      messages([msg({ id: 'u-1', role: 'user', content: 'An idea' }), failed]),
+    );
+    const { rerender } = render(<BrainstormChatPanel project="Apex" session={session} />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The AI service is busy. Try again in 30 seconds.',
+    );
+    expect(screen.getByTestId('brainstorm-retry')).toBeEnabled();
+
+    chatHook.mockReturnValue(
+      chat({
+        lastFailure: {
+          runId: 'run-1',
+          reason: 'Something went wrong while answering. Please retry.',
+          failedAt: '2026-11-19T12:00:00.000Z',
+          failureCategory: 'validation_failed',
+        },
+        retryableRunId: 'run-1',
+      }),
+    );
+    rerender(<BrainstormChatPanel project="Apex" session={session} />);
+    expect(screen.getByTestId('brainstorm-retry')).toBeEnabled();
+
+    chatHook.mockReturnValue(
+      chat({
+        lastFailure: {
+          runId: 'run-1',
+          reason: 'Something went wrong while answering. Please retry.',
+          failedAt: '2026-11-19T12:00:00.000Z',
+          failureCategory: 'unknown_future_code',
+        },
+        retryableRunId: 'run-1',
+      }),
+    );
+    rerender(<BrainstormChatPanel project="Apex" session={session} />);
+    expect(screen.getByTestId('brainstorm-retry')).toBeEnabled();
+  });
+});

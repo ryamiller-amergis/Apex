@@ -58,6 +58,13 @@ export type AiRunProgressIngest = AiRunIngestBase & {
 
 export type AiRunCancelAckIngest = AiRunIngestBase & {
   kind: 'cancel_ack';
+  /** Runtime-reported partial usage captured before cancellation, when known. */
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  costUsd?: number;
+  durationMs?: number;
 };
 
 export type AiRunSummaryIngestStatus = 'running' | 'completed' | 'error' | 'fallback';
@@ -115,6 +122,8 @@ export type AiRunTerminalIngest = AiRunIngestBase & {
    * failed dapr-actor-v2 terminals.
    */
   failureCategory?: import('./aiRunV2').AiRunV2FailureCategory;
+  /** Positive integer retry delay in seconds (e.g. for `rate_limited` failures). */
+  retryAfterSeconds?: number;
   /** Wall-clock duration of the worker execution, when known. */
   durationMs?: number;
   /** Interactive worker stage durations. Telemetry only; never rejects a terminal. */
@@ -212,6 +221,8 @@ export type InteractiveActorBootstrap = Readonly<{
   dispatchMessageId: string;
   absoluteDeadlineAt: string;
   effectiveDeadlines: EffectiveInteractiveDeadlines;
+  /** Reconnect grace window (ms) resolved by App Service for SDK reconnect waits. */
+  reconnectGraceMs: number;
   cursorAgentId: string | null;
   mcpServers: Readonly<
     Record<string, Readonly<{ url: string; headers?: Readonly<Record<string, string>> }>>
@@ -242,6 +253,15 @@ export function isInteractiveActorBootstrap(
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Record<string, unknown>;
   if (candidate.kind !== 'interactive-actor-v2') return false;
+  if (
+    !(
+      typeof candidate.reconnectGraceMs === 'number'
+      && Number.isFinite(candidate.reconnectGraceMs)
+      && candidate.reconnectGraceMs > 0
+    )
+  ) {
+    return false;
+  }
   if (
     candidate.requestId !== undefined
     && (typeof candidate.requestId !== 'string' || candidate.requestId.trim().length === 0)

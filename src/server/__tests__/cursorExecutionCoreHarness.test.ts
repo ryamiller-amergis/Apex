@@ -8,6 +8,8 @@ import {
   executeCursorExecutionCore,
   HEARTBEAT_SILENCE_MS,
   HEARTBEAT_STATUS_DETAIL,
+  HEARTBEAT_THINKING_DETAIL,
+  INTERACTIVE_THINKING_DETAIL,
   streamWithHeartbeat,
   tokenFieldsForTerminalIngest,
   type CursorExecutionRun,
@@ -277,9 +279,390 @@ describe('cursorExecutionCore summary, tool groups, heartbeat, and usage (TBI-00
     await execution;
 
     const heartbeats = published.filter(
-      (event) => event.type === 'phase' && event.detail === HEARTBEAT_STATUS_DETAIL,
+      (event) =>
+        event.type === 'phase'
+        && (event.detail === HEARTBEAT_STATUS_DETAIL || event.detail === HEARTBEAT_THINKING_DETAIL),
     );
     expect(heartbeats).toHaveLength(0);
+  });
+
+  it('TBI-004 / VT-16: interactive turn before first stream event emits Thinking… on 1.5 s silence', async () => {
+    jest.useFakeTimers();
+    expect(HEARTBEAT_THINKING_DETAIL).toBe('Thinking\u2026');
+    expect(INTERACTIVE_THINKING_DETAIL).toBe(HEARTBEAT_THINKING_DETAIL);
+
+    let releaseFirstEvent!: () => void;
+    const firstEventGate = new Promise<void>((resolve) => {
+      releaseFirstEvent = resolve;
+    });
+
+    const published: Array<{ event: SseEvent; envelope: AgentRunEventEnvelope }> = [];
+    const onFirstStreamEvent = jest.fn();
+
+    const run: CursorExecutionRun = {
+      supports: () => true,
+      stream: async function* (): AsyncGenerator<CursorStreamEvent> {
+        await firstEventGate;
+        yield {
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Answer ready.' }] },
+        };
+      },
+      wait: async () => ({ status: 'finished' }),
+    };
+
+    let seq = 0;
+    const execution = executeCursorExecutionCore({
+      snapshot: baseSnapshot,
+      run,
+      context: { runId: 'run-vt16', sourceInstance: 'test' },
+      sink: {
+        publish: (event, envelope) => {
+          published.push({ event, envelope });
+        },
+      },
+      hooks: { onFirstStreamEvent },
+      nextSequence: () => ++seq,
+    });
+
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+    expect(onFirstStreamEvent).not.toHaveBeenCalled();
+    expect(published).toHaveLength(1);
+    expect(published[0].event).toEqual({
+      type: 'phase',
+      phase: 'analysis',
+      status: 'running',
+      detail: HEARTBEAT_THINKING_DETAIL,
+    });
+    expect(published[0].envelope.ephemeral).toBe(true);
+    expect(
+      published.some((p) => p.event.type === 'phase' && p.event.detail === HEARTBEAT_STATUS_DETAIL),
+    ).toBe(false);
+
+    releaseFirstEvent();
+    await execution;
+    expect(onFirstStreamEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('TBI-004 / VT-17: emits Still working on 1.5 s silence after a tool event has arrived', async () => {
+    jest.useFakeTimers();
+
+    let releaseFirstEvent!: () => void;
+    const firstEventGate = new Promise<void>((resolve) => {
+      releaseFirstEvent = resolve;
+    });
+    let releaseCompletion!: () => void;
+    const completionGate = new Promise<void>((resolve) => {
+      releaseCompletion = resolve;
+    });
+
+    const published: Array<{ event: SseEvent; envelope: AgentRunEventEnvelope }> = [];
+
+    const run: CursorExecutionRun = {
+      supports: () => true,
+      stream: async function* (): AsyncGenerator<CursorStreamEvent> {
+        await firstEventGate;
+        yield {
+          type: 'tool_call',
+          call_id: 'call-vt17',
+          name: 'read_file',
+          status: 'running',
+          args: { path: 'src/index.ts' },
+        };
+        await completionGate;
+        yield {
+          type: 'tool_call',
+          call_id: 'call-vt17',
+          name: 'read_file',
+          status: 'completed',
+          args: { path: 'src/index.ts' },
+          result: 'ok',
+        };
+      },
+      wait: async () => ({ status: 'finished' }),
+    };
+
+    let seq = 0;
+    const execution = executeCursorExecutionCore({
+      snapshot: baseSnapshot,
+      run,
+      context: { runId: 'run-vt17', sourceInstance: 'test' },
+      sink: {
+        publish: (event, envelope) => {
+          published.push({ event, envelope });
+        },
+      },
+      nextSequence: () => ++seq,
+    });
+
+    // Silence before first event -> Thinking…
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+    expect(published[0].event).toEqual({
+      type: 'phase',
+      phase: 'analysis',
+      status: 'running',
+      detail: HEARTBEAT_THINKING_DETAIL,
+    });
+
+    // Tool event arrives, then 1.5 s of silence -> Still working
+    releaseFirstEvent();
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+
+    const postToolHeartbeats = published.filter(
+      (p) => p.event.type === 'phase' && p.event.detail === HEARTBEAT_STATUS_DETAIL,
+    );
+    expect(postToolHeartbeats).toHaveLength(1);
+    expect(postToolHeartbeats[0].event).toEqual({
+      type: 'phase',
+      phase: 'implementation',
+      status: 'running',
+      detail: HEARTBEAT_STATUS_DETAIL,
+    });
+    expect(postToolHeartbeats[0].envelope.ephemeral).toBe(true);
+
+    releaseCompletion();
+    await execution;
+  });
+
+  it('TBI-004 / VT-18: first stream event arriving at or before the heartbeat tick never flashes Still working', async () => {
+    jest.useFakeTimers();
+
+    // Case 1: first stream event arrives right at the 1.5 s tick (before heartbeat fires).
+    const publishedAtTick: SseEvent[] = [];
+    const runAtTick: CursorExecutionRun = {
+      supports: () => true,
+      stream: async function* (): AsyncGenerator<CursorStreamEvent> {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, HEARTBEAT_SILENCE_MS);
+        });
+        yield {
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Live on tick.' }] },
+        };
+      },
+      wait: async () => ({ status: 'finished' }),
+    };
+
+    let seq = 0;
+    const execAtTick = executeCursorExecutionCore({
+      snapshot: baseSnapshot,
+      run: runAtTick,
+      context: { runId: 'run-vt18-a', sourceInstance: 'test' },
+      sink: { publish: (event) => { publishedAtTick.push(event); } },
+      nextSequence: () => ++seq,
+    });
+
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+    await execAtTick;
+
+    expect(publishedAtTick).toEqual([{ type: 'token', text: 'Live on tick.' }]);
+
+    // Case 2: heartbeat ticks just before the first event resolves; detail must be Thinking…, never Still working.
+    const publishedJustAfterTick: SseEvent[] = [];
+    let releaseEvent!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseEvent = resolve;
+    });
+    const runAfterTick: CursorExecutionRun = {
+      supports: () => true,
+      stream: async function* (): AsyncGenerator<CursorStreamEvent> {
+        await gate;
+        yield {
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Live right after tick.' }] },
+        };
+      },
+      wait: async () => ({ status: 'finished' }),
+    };
+
+    const execAfterTick = executeCursorExecutionCore({
+      snapshot: baseSnapshot,
+      run: runAfterTick,
+      context: { runId: 'run-vt18-b', sourceInstance: 'test' },
+      sink: { publish: (event) => { publishedJustAfterTick.push(event); } },
+      nextSequence: () => ++seq,
+    });
+
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+    releaseEvent();
+    await execAfterTick;
+
+    const firstLiveIndex = publishedJustAfterTick.findIndex((e) => e.type === 'token');
+    expect(firstLiveIndex).toBeGreaterThanOrEqual(0);
+    const eventsBeforeFirstLive = publishedJustAfterTick.slice(0, firstLiveIndex);
+    expect(
+      eventsBeforeFirstLive.some(
+        (e) => e.type === 'phase' && e.detail === HEARTBEAT_STATUS_DETAIL,
+      ),
+    ).toBe(false);
+    expect(eventsBeforeFirstLive).toEqual([
+      {
+        type: 'phase',
+        phase: 'analysis',
+        status: 'running',
+        detail: HEARTBEAT_THINKING_DETAIL,
+      },
+    ]);
+  });
+
+  it('TBI-004 / VT-19: background worker turn before first event uses the same Thinking… heartbeat with no interactive-only behavior', async () => {
+    jest.useFakeTimers();
+
+    const workerSnapshot: ExecutionSnapshot = {
+      ...baseSnapshot,
+      workflowClass: 'development',
+      skillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+    };
+
+    let releaseFirstEvent!: () => void;
+    const firstEventGate = new Promise<void>((resolve) => {
+      releaseFirstEvent = resolve;
+    });
+    let releaseFinish!: () => void;
+    const finishGate = new Promise<void>((resolve) => {
+      releaseFinish = resolve;
+    });
+
+    const published: Array<{ event: SseEvent; envelope: AgentRunEventEnvelope }> = [];
+
+    const run: CursorExecutionRun = {
+      supports: () => true,
+      stream: async function* (): AsyncGenerator<CursorStreamEvent> {
+        await firstEventGate;
+        yield {
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Worker progress.' }] },
+        };
+        await finishGate;
+      },
+      wait: async () => ({ status: 'finished' }),
+    };
+
+    let seq = 0;
+    const execution = executeCursorExecutionCore({
+      snapshot: workerSnapshot,
+      run,
+      context: { runId: 'run-vt19-worker', sourceInstance: 'worker-host' },
+      sink: {
+        publish: (event, envelope) => {
+          published.push({ event, envelope });
+        },
+      },
+      nextSequence: () => ++seq,
+    });
+
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+    expect(published).toHaveLength(1);
+    expect(published[0].event).toEqual({
+      type: 'phase',
+      phase: 'analysis',
+      status: 'running',
+      detail: HEARTBEAT_THINKING_DETAIL,
+    });
+    expect(published[0].envelope.ephemeral).toBe(true);
+
+    releaseFirstEvent();
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+
+    const stillWorkingEvents = published.filter(
+      (p) => p.event.type === 'phase' && p.event.detail === HEARTBEAT_STATUS_DETAIL,
+    );
+    expect(stillWorkingEvents).toHaveLength(1);
+    expect(stillWorkingEvents[0].event).toEqual({
+      type: 'phase',
+      phase: 'implementation',
+      status: 'running',
+      detail: HEARTBEAT_STATUS_DETAIL,
+    });
+
+    releaseFinish();
+    await execution;
+  });
+
+  it('TBI-004: shouldSuppressHeartbeat skips heartbeat phase emission while true and resumes when false', async () => {
+    jest.useFakeTimers();
+
+    let suppress = true;
+    let releaseFirstEvent!: () => void;
+    const firstEventGate = new Promise<void>((resolve) => {
+      releaseFirstEvent = resolve;
+    });
+    let releaseFinish!: () => void;
+    const finishGate = new Promise<void>((resolve) => {
+      releaseFinish = resolve;
+    });
+
+    const published: SseEvent[] = [];
+    const beforeStreamEvent = jest.fn();
+
+    const run: CursorExecutionRun = {
+      supports: () => true,
+      stream: async function* (): AsyncGenerator<CursorStreamEvent> {
+        await firstEventGate;
+        yield {
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Resumed output.' }] },
+        };
+        await finishGate;
+      },
+      wait: async () => ({ status: 'finished' }),
+    };
+
+    let seq = 0;
+    const execution = executeCursorExecutionCore({
+      snapshot: baseSnapshot,
+      run,
+      context: { runId: 'run-suppress-hb', sourceInstance: 'test' },
+      sink: { publish: (event) => { published.push(event); } },
+      hooks: { beforeStreamEvent },
+      shouldSuppressHeartbeat: () => suppress,
+      nextSequence: () => ++seq,
+    });
+
+    // Suppressed before first event: 2 ticks -> zero heartbeats emitted, beforeStreamEvent still runs.
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS * 2);
+    expect(published).toHaveLength(0);
+    expect(beforeStreamEvent).toHaveBeenCalledTimes(2);
+
+    // Un-suppress before first event -> Thinking… emitted on next tick.
+    suppress = false;
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+    expect(published).toEqual([
+      {
+        type: 'phase',
+        phase: 'analysis',
+        status: 'running',
+        detail: HEARTBEAT_THINKING_DETAIL,
+      },
+    ]);
+
+    // First stream event arrives, then suppress again -> no Still working while suppressed.
+    releaseFirstEvent();
+    await jest.advanceTimersByTimeAsync(0);
+    suppress = true;
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS * 2);
+    expect(
+      published.filter((e) => e.type === 'phase' && e.detail === HEARTBEAT_STATUS_DETAIL),
+    ).toHaveLength(0);
+
+    // Un-suppress after first event -> Still working resumes.
+    suppress = false;
+    await jest.advanceTimersByTimeAsync(HEARTBEAT_SILENCE_MS);
+    expect(
+      published.filter((e) => e.type === 'phase' && e.detail === HEARTBEAT_STATUS_DETAIL),
+    ).toEqual([
+      {
+        type: 'phase',
+        phase: 'implementation',
+        status: 'running',
+        detail: HEARTBEAT_STATUS_DETAIL,
+      },
+    ]);
+
+    releaseFinish();
+    await execution;
   });
 
   it('PBI-002 AC-3 / VT-24: emits zero heartbeat events after the turn ends and leaves no pending timer', async () => {

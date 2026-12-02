@@ -616,6 +616,7 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
         firstEventMs: 30_000,
         toolCallMs: 60_000,
       },
+      reconnectGraceMs: 60_000,
       cursorAgentId: null,
       mcpServers: {},
       projectId: 'proj-1',
@@ -2213,7 +2214,7 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
     expect(terminalIdx).toBeGreaterThan(messageIdx);
   });
 
-  it('auto-recreates with Reconnecting when a warm cached Agent produces zero events within warmFirstEventProbeMs', async () => {
+  it('auto-recreates once with warm-first-event-timeout when a warm cached Agent produces zero events by effectiveDeadlines.firstEventMs', async () => {
     const posted: AiRunIngestBody[] = [];
     const live: AgentRunEventEnvelope[] = [];
     const cancelHungWarmRun = jest.fn(async () => {});
@@ -2276,7 +2277,6 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
       openWarmCheckout: jest.fn(),
       acquireAgent: jest.fn(),
       acquireDurableAgent,
-      warmFirstEventProbeMs: 40,
       materializeWorkspace: async (_b, destination) => ({
         workspacePath: destination,
       }),
@@ -2310,7 +2310,7 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
     posted.length = 0;
     live.length = 0;
 
-    // Turn 2 hits the warm handle, stalls with zero events, and auto-recreates in-turn.
+    // Turn 2 hits the warm handle, stalls with zero events until firstEventMs, and auto-recreates in-turn.
     const turn2 = await actor.handleDurableTurn({
       threadId: THREAD_ID,
       bootstrap: makeDurableBootstrap({
@@ -2320,7 +2320,7 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
         cursorAgentId: 'agent-warm-wedged',
         effectiveDeadlines: {
           repositoryPreparationMs: null,
-          firstEventMs: 5_000,
+          firstEventMs: 40,
           toolCallMs: 60_000,
         },
       }),
@@ -2356,11 +2356,16 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
     expect(posted.find((b) => b.kind === 'terminal')).toMatchObject({
       status: 'completed',
       cursorAgentId: 'agent-recreated-fresh',
-      stageTimings: expect.objectContaining({ agentMode: 'recreated' }),
+      recreateReason: 'warm-first-event-timeout',
+      stageTimings: expect.objectContaining({
+        agentMode: 'recreated',
+        recreateReason: 'warm-first-event-timeout',
+      }),
     });
   }, 15_000);
 
-  it('auto-recreates with Reconnecting when a resumed Agent produces zero events within warmFirstEventProbeMs', async () => {
+  it('auto-recreates once with warm-first-event-timeout when a resumed Agent produces zero events by effectiveDeadlines.firstEventMs', async () => {
+    const posted: AiRunIngestBody[] = [];
     const live: AgentRunEventEnvelope[] = [];
     const cancelHungResumedRun = jest.fn(async () => {});
 
@@ -2401,7 +2406,6 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
       openWarmCheckout: jest.fn(),
       acquireAgent: jest.fn(),
       acquireDurableAgent,
-      warmFirstEventProbeMs: 40,
       materializeWorkspace: async (_b, destination) => ({
         workspacePath: destination,
       }),
@@ -2412,7 +2416,10 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
       publishLive: async (_t, env) => {
         live.push(env);
       },
-      postIngest: async () => ({ ok: true, cancelRequested: false }),
+      postIngest: async (_p, _r, body) => {
+        posted.push(body);
+        return { ok: true, cancelRequested: false };
+      },
     });
 
     const outcome = await actor.handleDurableTurn({
@@ -2422,7 +2429,7 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
         cursorAgentId: 'agent-resumed-wedged',
         effectiveDeadlines: {
           repositoryPreparationMs: null,
-          firstEventMs: 5_000,
+          firstEventMs: 40,
           toolCallMs: 60_000,
         },
       }),
@@ -2455,5 +2462,164 @@ describe('interactiveSessionActor durable turns (Task 4 remediation)', () => {
           e.event.status === 'running',
       );
     expect(thinkingAfterRetry).toBeDefined();
+    expect(posted.find((b) => b.kind === 'terminal')).toMatchObject({
+      status: 'completed',
+      recreateReason: 'warm-first-event-timeout',
+      stageTimings: expect.objectContaining({
+        agentMode: 'recreated',
+        recreateReason: 'warm-first-event-timeout',
+      }),
+    });
   }, 15_000);
+
+  it('VT-16: reuses the warm cached Agent when bootstrap.disallowedTools matches (order- and duplicate-independent)', async () => {
+    const disposeFirstAgent = jest.fn(async () => {});
+    const posted: AiRunIngestBody[] = [];
+    const acquireDurableAgent = jest.fn(async (_bootstrap, checkout) => {
+      const handle = makeAgentHandle({
+        tokens: ['ok'],
+        agentId: 'agent-warm-disallowed',
+        workspaceRef: checkout.workspacePath,
+      });
+      handle.dispose = disposeFirstAgent;
+      return { mode: 'recreated' as const, handle };
+    });
+
+    const actor = createInteractiveSessionActor({
+      openWarmCheckout: jest.fn(),
+      acquireAgent: jest.fn(),
+      acquireDurableAgent,
+      materializeWorkspace: async (_b, destination) => ({ workspacePath: destination }),
+      uploadAttemptArtifacts: async () => ({ container: 'artifacts', key: 'manifest.json' }),
+      postIngest: async (_p, _r, body) => {
+        posted.push(body);
+        return { ok: true, cancelRequested: false };
+      },
+    });
+
+    await actor.handleDurableTurn({
+      threadId: THREAD_ID,
+      bootstrap: makeDurableBootstrap({
+        runId: 'run-vt16-same-1',
+        attemptId: '30000000-0000-4000-8000-000000000001',
+        dispatchMessageId: 'dispatch-vt16-same-1',
+        disallowedTools: ['shell', 'task'],
+      }),
+    });
+    posted.length = 0;
+
+    await actor.handleDurableTurn({
+      threadId: THREAD_ID,
+      bootstrap: makeDurableBootstrap({
+        runId: 'run-vt16-same-2',
+        attemptId: '30000000-0000-4000-8000-000000000002',
+        dispatchMessageId: 'dispatch-vt16-same-2',
+        cursorAgentId: 'agent-warm-disallowed',
+        disallowedTools: ['task', 'shell', 'task'],
+      }),
+    });
+
+    expect(acquireDurableAgent).toHaveBeenCalledTimes(1);
+    expect(disposeFirstAgent).not.toHaveBeenCalled();
+    expect(posted.find((b) => b.kind === 'terminal')).toMatchObject({
+      status: 'completed',
+      stageTimings: expect.objectContaining({ agentMode: 'warm' }),
+    });
+  });
+
+  it('VT-16: bypasses warm cache reuse and re-acquires when bootstrap.disallowedTools changes between turns', async () => {
+    const disposeFirstAgent = jest.fn(async () => {});
+    const posted: AiRunIngestBody[] = [];
+    let acquireCount = 0;
+    const acquireDurableAgent = jest.fn(async (_bootstrap, checkout, options) => {
+      acquireCount += 1;
+      const handle = makeAgentHandle({
+        tokens: ['ok'],
+        agentId: acquireCount === 1 ? 'agent-1' : 'agent-2',
+        workspaceRef: checkout.workspacePath,
+      });
+      if (acquireCount === 1) {
+        handle.dispose = disposeFirstAgent;
+      }
+      return {
+        mode: options.resumeAgentId ? ('resumed' as const) : ('recreated' as const),
+        handle,
+      };
+    });
+
+    const actor = createInteractiveSessionActor({
+      openWarmCheckout: jest.fn(),
+      acquireAgent: jest.fn(),
+      acquireDurableAgent,
+      materializeWorkspace: async (_b, destination) => ({ workspacePath: destination }),
+      uploadAttemptArtifacts: async () => ({ container: 'artifacts', key: 'manifest.json' }),
+      postIngest: async (_p, _r, body) => {
+        posted.push(body);
+        return { ok: true, cancelRequested: false };
+      },
+    });
+
+    await actor.handleDurableTurn({
+      threadId: THREAD_ID,
+      bootstrap: makeDurableBootstrap({
+        runId: 'run-vt16-change-1',
+        attemptId: '30000000-0000-4000-8000-000000000011',
+        dispatchMessageId: 'dispatch-vt16-change-1',
+        disallowedTools: ['shell'],
+      }),
+    });
+    posted.length = 0;
+
+    const updatedDisallowed = [
+      'shell',
+      'read',
+      'grep',
+      'glob',
+      'ls',
+      'semSearch',
+      'task',
+    ];
+    await actor.handleDurableTurn({
+      threadId: THREAD_ID,
+      bootstrap: makeDurableBootstrap({
+        runId: 'run-vt16-change-2',
+        attemptId: '30000000-0000-4000-8000-000000000012',
+        dispatchMessageId: 'dispatch-vt16-change-2',
+        cursorAgentId: 'agent-1',
+        disallowedTools: updatedDisallowed,
+      }),
+    });
+
+    expect(acquireDurableAgent).toHaveBeenCalledTimes(2);
+    expect(acquireDurableAgent.mock.calls[1][0].disallowedTools).toEqual(
+      updatedDisallowed,
+    );
+    expect(acquireDurableAgent.mock.calls[1][2]).toEqual({
+      resumeAgentId: 'agent-1',
+    });
+    expect(disposeFirstAgent).toHaveBeenCalledTimes(1);
+    expect(posted.find((b) => b.kind === 'terminal')).toMatchObject({
+      status: 'completed',
+      stageTimings: expect.objectContaining({ agentMode: 'resumed' }),
+    });
+
+    // Turn 3 with the same updated list should now hit the warm cache for agent-2.
+    posted.length = 0;
+    await actor.handleDurableTurn({
+      threadId: THREAD_ID,
+      bootstrap: makeDurableBootstrap({
+        runId: 'run-vt16-change-3',
+        attemptId: '30000000-0000-4000-8000-000000000013',
+        dispatchMessageId: 'dispatch-vt16-change-3',
+        cursorAgentId: 'agent-2',
+        disallowedTools: [...updatedDisallowed].reverse(),
+      }),
+    });
+
+    expect(acquireDurableAgent).toHaveBeenCalledTimes(2);
+    expect(posted.find((b) => b.kind === 'terminal')).toMatchObject({
+      status: 'completed',
+      stageTimings: expect.objectContaining({ agentMode: 'warm' }),
+    });
+  });
 });

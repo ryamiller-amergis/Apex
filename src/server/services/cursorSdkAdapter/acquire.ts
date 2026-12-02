@@ -5,6 +5,8 @@ import {
   AdapterResumeStalledError,
   type AdapterAcquireInput,
   type AdapterAgent,
+  type AdapterConnectionStateEvent,
+  type AdapterReconnectTrigger,
   type AdapterRun,
   type AdapterSendOptions,
   type AdapterSpecification,
@@ -12,9 +14,33 @@ import {
   type CursorSdkAdapter,
   type CursorSdkAdapterOptions,
   type SDKAgent,
+  type SDKConnectionState,
   type SendOptions,
   type SteerAckOutcome,
 } from './types';
+
+function mapSdkConnectionState(
+  state: SDKConnectionState,
+): AdapterConnectionStateEvent {
+  if (state.state === 'connected') {
+    return { state: 'connected' };
+  }
+  const trigger: AdapterReconnectTrigger | undefined = state.trigger
+    ? {
+        ...(state.trigger.errorClass !== undefined
+          ? { errorClass: state.trigger.errorClass }
+          : {}),
+        ...(state.trigger.stallAborted !== undefined
+          ? { stallAborted: state.trigger.stallAborted }
+          : {}),
+      }
+    : undefined;
+  return {
+    state: 'reconnecting',
+    attempt: state.attempt,
+    ...(trigger && Object.keys(trigger).length > 0 ? { trigger } : {}),
+  };
+}
 
 function readCursorApiKey(): string {
   const apiKey = process.env.CURSOR_API_KEY?.trim();
@@ -93,6 +119,8 @@ function wrapSdkAgent(
     ?? sdkAgent.agentId
     ?? fallbackAgentId
     ?? null;
+  const isCloudAgent =
+    typeof resolvedId === 'string' && resolvedId.startsWith('bc-');
 
   let disposed = false;
   let activeRun: AdapterRun | null = null;
@@ -128,6 +156,7 @@ function wrapSdkAgent(
             throw new Error('Cursor SDK adapter agent handle is disposed');
           }
           const effectiveRequestId = options?.requestId?.trim() || requestId;
+          const onConnectionState = options?.onConnectionState;
           const sendOptions: SendOptions = {
             idempotencyKey: effectiveRequestId,
             ...(options?.onDelta
@@ -135,6 +164,15 @@ function wrapSdkAgent(
               : {}),
             ...(options?.mcpServers
               ? { mcpServers: { ...options.mcpServers } }
+              : {}),
+            ...(onConnectionState && !isCloudAgent
+              ? {
+                  local: {
+                    onConnectionStateChange: (state: SDKConnectionState) => {
+                      onConnectionState(mapSdkConnectionState(state));
+                    },
+                  },
+                }
               : {}),
           };
           const run = await sdkAgent.send(prompt, sendOptions);
