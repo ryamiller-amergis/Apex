@@ -58,13 +58,20 @@ import {
   CursorExecutionWaitError,
   CursorStreamClosedBeforeTurnEndError,
   executeCursorExecutionCore,
+  HEARTBEAT_STATUS_DETAIL,
+  HEARTBEAT_THINKING_DETAIL,
+  INTERACTIVE_THINKING_DETAIL,
   sanitizeCursorTerminalDetail,
   tokenFieldsForTerminalIngest,
   type CursorExecutionResult,
+  type CursorTokenUsage,
 } from '../cursorExecutionCore';
 import { serializeModelParamsKey } from '../agentEffortResolver';
 import type { WorkerCursorExecutionRun } from '../aiRunsWorker/cursorExecution';
-import { AdapterResumeStalledError } from '../cursorSdkAdapter/types';
+import {
+  AdapterResumeStalledError,
+  classifyAdapterError,
+} from '../cursorSdkAdapter';
 import { normalizeGuidedInterviewResponse } from '../guidedInterviewState';
 import {
   AiRunCallbackError,
@@ -90,7 +97,11 @@ import {
   type AgentStoreRestoreStatus,
   type AgentStoreSync,
 } from './agentStoreSync';
-import type { InteractiveCursorAgentHandle } from './interactiveCursorExecution';
+import {
+  serializeDisallowedToolsKey,
+  type AdapterConnectionStateEvent,
+  type InteractiveCursorAgentHandle,
+} from './interactiveCursorExecution';
 import { isRetryableCursorConnectionError } from './cursorConnectionError';
 import { turnReadSources } from './brainstormSourceMount';
 import type { InteractiveActorBootstrap } from '../../../shared/types/aiRunIngest';
@@ -118,19 +129,18 @@ export const INTERACTIVE_AGENT_CACHE_MAX = 32;
  */
 export const INTERACTIVE_AGENT_DISPOSE_WAIT_MS = 5_000;
 
-/**
- * Probe window for a warm or resumed Agent to emit its first SDK delta/event.
- * If zero events arrive within this window, the wedged session is cancelled,
- * evicted, and transparently recreated inside the same turn ("Reconnecting…").
- */
-export const INTERACTIVE_WARM_FIRST_EVENT_PROBE_MS = 12_000;
-
 /** Home-facing live phase detail before checkout / SDK work. */
 export const INTERACTIVE_STARTING_DETAIL = 'Starting agent…';
 /** Shown while a grounded turn downloads the project code. */
 export const INTERACTIVE_LOADING_CODE_DETAIL = 'Preparing project repository…';
 /** Shown once the Agent is ready and the prompt is going to the model. */
-export const INTERACTIVE_THINKING_DETAIL = 'Thinking…';
+export { INTERACTIVE_THINKING_DETAIL };
+
+/** Recreate reason union that rejects `'unknown'` at compile time (TBI-003). */
+export type KnownHarnessRecreateReason = Exclude<
+  HarnessRecreateReason,
+  'unknown'
+>;
 
 export function brainstormSourceIdsSignature(
   bootstrap: Pick<InteractiveActorBootstrap, 'specification'>,
@@ -170,11 +180,30 @@ class InteractiveCancellationObservedError extends Error {
   }
 }
 
-class WarmAgentFirstEventStalledError extends Error {
-  constructor() {
-    super('Warm or resumed Cursor agent produced no first event within probe window');
-    this.name = 'WarmAgentFirstEventStalledError';
+class FirstEventDeadlineRebuildError extends Error {
+  constructor(public readonly waitedMs: number) {
+    super('Warm or resumed Cursor agent produced no first event before deadline');
+    this.name = 'FirstEventDeadlineRebuildError';
   }
+}
+
+class ReconnectGraceExpiredError extends Error {
+  constructor(public readonly waitedMs: number) {
+    super('Cursor SDK reconnect grace expired');
+    this.name = 'ReconnectGraceExpiredError';
+  }
+}
+
+function extractRawErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+  const { code, name } = error as { code?: unknown; name?: unknown };
+  if (typeof code === 'string' && code.trim()) {
+    return code.trim().slice(0, 64);
+  }
+  if (typeof name === 'string' && name.trim()) {
+    return name.trim().slice(0, 64);
+  }
+  return null;
 }
 
 /** Stop raced ahead and terminalized the run before a heartbeat observed it. */
@@ -271,7 +300,15 @@ export type InteractiveTurnOutcome =
   | { status: 'accepted' }
   | { status: 'duplicate' }
   | { status: 'cancelled' }
-  | { status: 'failed'; failureCategory?: 'hard_timeout' | 'tool_timeout' }
+  | {
+      status: 'failed';
+      failureCategory?:
+        | 'hard_timeout'
+        | 'tool_timeout'
+        | 'rate_limited'
+        | 'mcp_server_blocked';
+      retryAfterSeconds?: number;
+    }
   | { status: 'fence-conflict' };
 
 export interface InteractiveActorDependencies {
@@ -349,8 +386,6 @@ export interface InteractiveActorDependencies {
   agentCacheIdleMs?: number;
   /** Max cached Agents in this process (default 32). */
   agentCacheMax?: number;
-  /** Probe window in ms before a silent warm/resumed Agent is recreated in-turn (default 12s). */
-  warmFirstEventProbeMs?: number;
   /** Optional Redis control bus for low-latency steer/cancel delivery and acks. */
   controlBus?: Pick<ChatHarnessControlBus, 'subscribeControl' | 'publishAck'>;
   /** Optional Blob backup/restore sync for the thread's SDK agent store. */
@@ -419,12 +454,16 @@ interface CachedAgentEntry {
   lastUsedAt: number;
   /** Serialized effort / resolved Cursor SDK model parameters for cache compatibility. */
   modelParamsKey?: string;
+  /** Cumulative token counts reported by `handle.readUsage()` after the previous turn. */
+  lastCumulativeUsage?: CursorTokenUsage;
   /** Cumulative cost in cents reported by `handle.readUsage()` after the previous turn. */
   lastCumulativeCostCents?: number;
   /** Signature of mounted Brainstorm source IDs + SHAs when the Agent's customTools were built. */
   brainstormSourcesSignature?: string;
   /** Pinned grounding SHA materialized into the stable thread workspace. */
   groundingSha?: string | null;
+  /** Deterministic sorted disallowedTools signature for warm-agent cache compatibility. */
+  disallowedToolsKey: string;
   /** Removes the thread workspace the cached Agent runs in. */
   releaseWorkspace?: () => Promise<void>;
 }
@@ -441,15 +480,21 @@ interface ActiveTurnController {
 interface RecreateReasonInput {
   hadPriorBinding: boolean;
   wasIdleEvicted: boolean;
+  wasMarkedUnresumable?: boolean;
   workspaceChanged: boolean;
   hostRevisionChanged: boolean;
   storeRestoreStatus: AgentStoreRestoreStatus | null;
   resumeReturnedNotFound?: boolean;
 }
 
-function resolveRecreateReason(input: RecreateReasonInput): HarnessRecreateReason {
+function resolveRecreateReason(
+  input: RecreateReasonInput,
+): KnownHarnessRecreateReason | undefined {
   if (input.workspaceChanged) return 'folder-change';
   if (input.hostRevisionChanged) return 'deploy';
+  if (input.hadPriorBinding && input.wasMarkedUnresumable) {
+    return 'connection-lost';
+  }
   if (input.hadPriorBinding && input.storeRestoreStatus === 'missing') {
     return 'replica-move';
   }
@@ -460,7 +505,8 @@ function resolveRecreateReason(input: RecreateReasonInput): HarnessRecreateReaso
     return 'sdk-version';
   }
   if (input.wasIdleEvicted) return 'idle-eviction';
-  return 'unknown';
+  if (input.hadPriorBinding) return 'sdk-version';
+  return undefined;
 }
 
 function mergePendingSteersIntoPrompt(
@@ -541,6 +587,95 @@ function logInteractiveAgentStep(
   console.log(JSON.stringify({ event, ...fields }));
 }
 
+const PARTIAL_USAGE_READ_TIMEOUT_MS = 2_000;
+
+async function readUsageBestEffort(
+  handle: InteractiveCursorAgentHandle | undefined,
+): Promise<unknown> {
+  if (!handle || typeof handle.readUsage !== 'function') return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(() => handle.readUsage!())
+        .catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), PARTIAL_USAGE_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function extractRawTokenUsage(usageResult: unknown): CursorTokenUsage | undefined {
+  if (!usageResult || typeof usageResult !== 'object') return undefined;
+  const raw = usageResult as Record<string, unknown>;
+  const num = (key: string): number =>
+    typeof raw[key] === 'number' && Number.isFinite(raw[key] as number)
+      ? Math.max(0, raw[key] as number)
+      : 0;
+  const usage: CursorTokenUsage = {
+    inputTokens: num('inputTokens'),
+    outputTokens: num('outputTokens'),
+    cacheReadTokens: num('cacheReadTokens'),
+    cacheWriteTokens: num('cacheWriteTokens'),
+  };
+  const total =
+    usage.inputTokens +
+    usage.outputTokens +
+    usage.cacheReadTokens +
+    usage.cacheWriteTokens;
+  return total > 0 ? usage : undefined;
+}
+
+function computeIncrementalUsageFromSdk(
+  sdkUsage: unknown,
+  previousCumulativeUsage?: CursorTokenUsage,
+  previousCumulativeCostCents?: number,
+): {
+  fields: ReturnType<typeof tokenFieldsForTerminalIngest>;
+  cumulativeUsage?: CursorTokenUsage;
+  cumulativeCostCents?: number;
+} {
+  const cumulativeUsage = extractRawTokenUsage(sdkUsage);
+  let deltaUsage: CursorTokenUsage | undefined = cumulativeUsage;
+  if (cumulativeUsage && previousCumulativeUsage) {
+    const monotonic =
+      cumulativeUsage.inputTokens >= previousCumulativeUsage.inputTokens &&
+      cumulativeUsage.outputTokens >= previousCumulativeUsage.outputTokens &&
+      cumulativeUsage.cacheReadTokens >= previousCumulativeUsage.cacheReadTokens &&
+      cumulativeUsage.cacheWriteTokens >= previousCumulativeUsage.cacheWriteTokens;
+    if (monotonic) {
+      const candidate: CursorTokenUsage = {
+        inputTokens: cumulativeUsage.inputTokens - previousCumulativeUsage.inputTokens,
+        outputTokens: cumulativeUsage.outputTokens - previousCumulativeUsage.outputTokens,
+        cacheReadTokens:
+          cumulativeUsage.cacheReadTokens - previousCumulativeUsage.cacheReadTokens,
+        cacheWriteTokens:
+          cumulativeUsage.cacheWriteTokens - previousCumulativeUsage.cacheWriteTokens,
+      };
+      const deltaTotal =
+        candidate.inputTokens +
+        candidate.outputTokens +
+        candidate.cacheReadTokens +
+        candidate.cacheWriteTokens;
+      deltaUsage = deltaTotal > 0 ? candidate : undefined;
+    }
+  }
+  const { costUsd, cumulativeCostCents } = computeTurnCostFromSdkUsage(
+    sdkUsage,
+    previousCumulativeCostCents,
+  );
+  return {
+    fields: tokenFieldsForTerminalIngest(deltaUsage, costUsd),
+    cumulativeUsage: cumulativeUsage ?? previousCumulativeUsage,
+    cumulativeCostCents,
+  };
+}
+
 /** Waits for `dispose` up to `ms`; reports whether it finished in time. */
 async function disposeWithin(
   dispose: () => Promise<void>,
@@ -599,8 +734,6 @@ export function createInteractiveSessionActor(
     dependencies.agentCacheIdleMs ?? INTERACTIVE_AGENT_CACHE_IDLE_MS;
   const agentCacheMax =
     dependencies.agentCacheMax ?? INTERACTIVE_AGENT_CACHE_MAX;
-  const warmFirstEventProbeMs =
-    dependencies.warmFirstEventProbeMs ?? INTERACTIVE_WARM_FIRST_EVENT_PROBE_MS;
   const agentStoreSync = dependencies.agentStoreSync ?? defaultAgentStoreSync;
   const resolveHostRevision = (): string | null => {
     if (typeof dependencies.hostRevision === 'function') {
@@ -751,10 +884,14 @@ export function createInteractiveSessionActor(
     let firstTokenAt: number | null = null;
     let firstSdkEventAt: number | null = null;
     const turnStartedAt = now();
+    let sendIssued = false;
+    let sendStartedAt: number | undefined;
     let sequence = 0;
     let agentHandle: InteractiveCursorAgentHandle | undefined;
     let retainAgent = false;
     let activeRun: WorkerCursorExecutionRun | undefined;
+    let previousCumulativeUsage: CursorTokenUsage | undefined;
+    let previousCumulativeCostCents: number | undefined;
 
     const stopRun = async (): Promise<void> => {
       if (activeRun?.cancel) await activeRun.cancel().catch(() => {});
@@ -881,12 +1018,19 @@ export function createInteractiveSessionActor(
         snapshot.effort,
         snapshot.modelParams,
       );
+      const currentDisallowedToolsKey = serializeDisallowedToolsKey(
+        snapshot.disallowedTools,
+      );
       const cacheCompatible =
         cached
         && cached.handle.model === snapshot.model
         && cached.handle.workspaceRef === snapshot.workspaceRef
-        && (cached.modelParamsKey ?? currentParamsKey) === currentParamsKey;
-      const previousCumulativeCostCents = cacheCompatible
+        && (cached.modelParamsKey ?? currentParamsKey) === currentParamsKey
+        && cached.disallowedToolsKey === currentDisallowedToolsKey;
+      previousCumulativeUsage = cacheCompatible
+        ? cached?.lastCumulativeUsage
+        : undefined;
+      previousCumulativeCostCents = cacheCompatible
         ? cached?.lastCumulativeCostCents
         : undefined;
 
@@ -912,7 +1056,8 @@ export function createInteractiveSessionActor(
         agentIdByThread.set(threadId, agentHandle.agentId);
       }
 
-      const sendStartedAt = now();
+      sendStartedAt = now();
+      sendIssued = true;
       const turnEndMonitor = createCursorTurnEndMonitor();
       activeRun = await agentHandle.send(snapshot.prompt, {
         requestId: snapshot.requestId ?? runId,
@@ -995,6 +1140,7 @@ export function createInteractiveSessionActor(
         sdkUsage,
         previousCumulativeCostCents,
       );
+      const cumulativeUsage = extractRawTokenUsage(sdkUsage) ?? previousCumulativeUsage;
       await post({
         dispatchMessageId,
         kind: 'terminal',
@@ -1014,6 +1160,8 @@ export function createInteractiveSessionActor(
         handle: agentHandle,
         lastUsedAt: now(),
         modelParamsKey: currentParamsKey,
+        disallowedToolsKey: currentDisallowedToolsKey,
+        ...(cumulativeUsage ? { lastCumulativeUsage: cumulativeUsage } : {}),
         ...(cumulativeCostCents !== undefined
           ? { lastCumulativeCostCents: cumulativeCostCents }
           : {}),
@@ -1040,12 +1188,28 @@ export function createInteractiveSessionActor(
         error instanceof InteractiveCancellationObservedError ||
         isStopRaceIngestError(error)
       ) {
+        const cancelSdkUsage = sendIssued
+          ? await readUsageBestEffort(agentHandle)
+          : undefined;
+        const cancelIncremental = computeIncrementalUsageFromSdk(
+          cancelSdkUsage,
+          previousCumulativeUsage,
+          previousCumulativeCostCents,
+        );
+        const cancelUsageFields =
+          Object.keys(cancelIncremental.fields).length > 0
+            ? {
+                ...cancelIncremental.fields,
+                durationMs: Math.max(0, now() - (sendStartedAt ?? turnStartedAt)),
+              }
+            : {};
         await disposeAgentEntry(threadId);
         await dependencies
           .postIngest(projectId, runId, {
             dispatchMessageId,
             kind: 'cancel_ack',
             detail: 'Interactive turn stopped',
+            ...cancelUsageFields,
           })
           .catch(() => {});
         // Clear the live spinner (durable cancel/done covers replay).
@@ -1054,32 +1218,93 @@ export function createInteractiveSessionActor(
         await publishLiveEvent({ type: 'done', runId }).catch(() => {});
         return { status: 'cancelled' };
       }
-      await disposeAgentEntry(threadId);
+      const classified = classifyAdapterError(error, now());
+      const failSdkUsage = sendIssued
+        ? await readUsageBestEffort(agentHandle)
+        : undefined;
+      const failIncremental = computeIncrementalUsageFromSdk(
+        failSdkUsage,
+        previousCumulativeUsage,
+        previousCumulativeCostCents,
+      );
+      const failUsageFields =
+        Object.keys(failIncremental.fields).length > 0
+          ? {
+              ...failIncremental.fields,
+              durationMs: Math.max(0, now() - (sendStartedAt ?? turnStartedAt)),
+            }
+          : {};
+      if (classified && agentHandle && agentCache.get(threadId)?.handle === agentHandle) {
+        const warmEntry = agentCache.get(threadId)!;
+        warmEntry.lastUsedAt = now();
+        if (failIncremental.cumulativeUsage) {
+          warmEntry.lastCumulativeUsage = failIncremental.cumulativeUsage;
+        }
+        if (failIncremental.cumulativeCostCents !== undefined) {
+          warmEntry.lastCumulativeCostCents = failIncremental.cumulativeCostCents;
+        }
+        retainAgent = true;
+      } else if (!classified) {
+        await disposeAgentEntry(threadId);
+      }
       // Unmask the real cause (redacted) so the durable terminal (`last_error`),
       // the live error frame, and container logs are diagnosable instead of the
       // opaque "Interactive turn failed". Redaction keeps prompt/snapshot/secret
       // material out (BR-016, BR-019).
       const failure = describeInteractiveFailure(error);
-      console.error('[interactive] turn failed', {
-        runId,
-        errorName: failure.errorName,
-        errorCode: failure.errorCode,
-        reason: failure.reason,
-      });
+      const detail = classified ? classified.detail : failure.reason;
+      const retryAfterSeconds =
+        classified?.kind === 'rate_limited'
+          ? classified.retryAfterSeconds
+          : undefined;
+      if (classified?.kind === 'mcp_server_blocked') {
+        console.error(
+          JSON.stringify({
+            event: 'InteractiveMcpServerBlocked',
+            runId,
+            threadId,
+            failureCategory: classified.failureCategory,
+            blockedServerNames: classified.blockedServerNames,
+            policyReason: classified.policyReason,
+          }),
+        );
+      } else if (classified?.kind === 'rate_limited') {
+        console.error(
+          JSON.stringify({
+            event: 'InteractiveRateLimited',
+            runId,
+            threadId,
+            failureCategory: classified.failureCategory,
+            ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+          }),
+        );
+      } else {
+        console.error('[interactive] turn failed', {
+          runId,
+          errorName: failure.errorName,
+          errorCode: failure.errorCode,
+          reason: failure.reason,
+        });
+      }
       // Live failure so the socket surfaces the error and stops spinning; the
       // durable failed terminal + `done` (below, via ingest) cover replay.
       await publishLiveEvent({
         type: 'error',
-        error: failure.reason,
+        error: detail,
         errorCode: 'fatal',
+        ...(classified ? { failureCategory: classified.failureCategory } : {}),
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
       }).catch(() => {});
       await publishLiveEvent({ type: 'done', runId }).catch(() => {});
       await post({
         dispatchMessageId,
         kind: 'terminal',
         status: 'failed',
-        detail: failure.reason,
+        detail,
         artifactsFlushed: false,
+        ...(classified ? { failureCategory: classified.failureCategory } : {}),
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+        ...failUsageFields,
       }).catch(() => {});
       throw error;
     } finally {
@@ -1162,6 +1387,8 @@ export function createInteractiveSessionActor(
       effectiveDeadlines.firstEventMs <= 0 ||
       !Number.isFinite(effectiveDeadlines.toolCallMs) ||
       effectiveDeadlines.toolCallMs <= 0 ||
+      !Number.isFinite(bootstrap.reconnectGraceMs) ||
+      bootstrap.reconnectGraceMs <= 0 ||
       (effectiveDeadlines.repositoryPreparationMs !== null &&
         (!(effectiveDeadlines.repositoryPreparationMs > 0)));
     if (deadlinesInvalid || absoluteMs <= nowMs) {
@@ -1208,13 +1435,21 @@ export function createInteractiveSessionActor(
     let firstEventTimedOut = false;
     let silenceTimedOut = false;
     let firstEventSeen = false;
+    let firstEventRemainingMs = 0;
+    let firstEventStartedAt: number | null = null;
     let firstEventTimer: ReturnType<typeof setTimeout> | undefined;
-    let warmProbeTimer: ReturnType<typeof setTimeout> | undefined;
+    let reconnectGraceTimer: ReturnType<typeof setTimeout> | undefined;
+    let reconnectStartedAt: number | null = null;
     let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+    let connectionState: 'connected' | 'reconnecting' = 'connected';
+    let previousPhase: HarnessAgentPhase = 'running';
+    let agentGeneration = 0;
+    let activeAttemptAbort: AbortController | null = null;
+    let hasRebuiltForSilence = false;
     let workspaceMs: number | undefined;
     let agentAcquireMs: number | undefined;
     let agentMode: InteractiveTurnStageTimings['agentMode'];
-    let recreateReason: HarnessRecreateReason | undefined;
+    let recreateReason: KnownHarnessRecreateReason | undefined;
     let clearCursorAgentId = false;
     let storeRestoreStatus: AgentStoreRestoreStatus | null = null;
     let sendStartedAt: number | undefined;
@@ -1224,6 +1459,8 @@ export function createInteractiveSessionActor(
     let phase: HarnessAgentPhase = 'starting';
     let turnEnded = false;
     let sendIssued = false;
+    let previousCumulativeUsage: CursorTokenUsage | undefined;
+    let previousCumulativeCostCents: number | undefined;
     const appliedControlDispositions = new Map<
       string,
       HarnessControlDisposition
@@ -1232,6 +1469,51 @@ export function createInteractiveSessionActor(
     const heldSummarySteers: Array<{ commandId: string; text: string }> = [];
     const queuedRunningSteers: Array<{ commandId: string; text: string }> = [];
     let cancelAckPromise: Promise<void> | null = null;
+    type PartialUsageCapture = {
+      ingestFields: Partial<{
+        inputTokens: number;
+        outputTokens: number;
+        cacheReadTokens: number;
+        cacheWriteTokens: number;
+        costUsd: number;
+        durationMs: number;
+      }>;
+      cumulativeUsage?: CursorTokenUsage;
+      cumulativeCostCents?: number;
+    };
+    let partialUsagePromise: Promise<PartialUsageCapture> | null = null;
+
+    const readPartialTurnUsageOnce = (): Promise<PartialUsageCapture> => {
+      if (!partialUsagePromise) {
+        partialUsagePromise = (async (): Promise<PartialUsageCapture> => {
+          if (!sendIssued || !agentHandle?.readUsage) {
+            return { ingestFields: {} };
+          }
+          const sdkUsage = await readUsageBestEffort(agentHandle);
+          const { fields, cumulativeUsage, cumulativeCostCents } =
+            computeIncrementalUsageFromSdk(
+              sdkUsage,
+              previousCumulativeUsage,
+              previousCumulativeCostCents,
+            );
+          const hasAnyUsage = Object.keys(fields).length > 0;
+          return {
+            ingestFields: hasAnyUsage
+              ? {
+                  ...fields,
+                  durationMs: Math.max(
+                    0,
+                    now() - (sendStartedAt ?? nowMs),
+                  ),
+                }
+              : {},
+            cumulativeUsage,
+            cumulativeCostCents,
+          };
+        })();
+      }
+      return partialUsagePromise;
+    };
 
     const stageTimings = (): InteractiveTurnStageTimings => ({
       ...(workspaceMs !== undefined ? { workspaceMs } : {}),
@@ -1275,17 +1557,19 @@ export function createInteractiveSessionActor(
 
     const postCancelAckOnce = (): Promise<void> => {
       if (!cancelAckPromise) {
-        cancelAckPromise = dependencies
-          .postIngest(projectId, runId, {
+        cancelAckPromise = (async () => {
+          const partial = await readPartialTurnUsageOnce();
+          await dependencies.postIngest(projectId, runId, {
             dispatchMessageId,
             attemptId,
             kind: 'cancel_ack',
             detail: 'Interactive turn stopped',
-          })
-          .then(
-            () => undefined,
-            () => undefined,
-          );
+            ...partial.ingestFields,
+          });
+        })().then(
+          () => undefined,
+          () => undefined,
+        );
       }
       return cancelAckPromise;
     };
@@ -1380,6 +1664,8 @@ export function createInteractiveSessionActor(
       }
       appliedControlDispositions.set(commandId, 'cancelled');
       cancellationRequested = true;
+      clearEventTimers();
+      clearToolTimer();
       await stopRun();
       if (!absoluteAbort.signal.aborted) {
         absoluteAbort.abort(new InteractiveCancellationObservedError());
@@ -1423,15 +1709,25 @@ export function createInteractiveSessionActor(
         })
       : () => {};
 
-    const clearEventTimers = (): void => {
+    const clearFirstEventTimer = (): void => {
       if (firstEventTimer !== undefined) {
         clearTimeout(firstEventTimer);
         firstEventTimer = undefined;
       }
-      if (warmProbeTimer !== undefined) {
-        clearTimeout(warmProbeTimer);
-        warmProbeTimer = undefined;
+      firstEventStartedAt = null;
+    };
+
+    const clearReconnectGraceTimer = (): void => {
+      if (reconnectGraceTimer !== undefined) {
+        clearTimeout(reconnectGraceTimer);
+        reconnectGraceTimer = undefined;
       }
+      reconnectStartedAt = null;
+    };
+
+    const clearEventTimers = (): void => {
+      clearFirstEventTimer();
+      clearReconnectGraceTimer();
       if (silenceTimer !== undefined) {
         clearTimeout(silenceTimer);
         silenceTimer = undefined;
@@ -1447,6 +1743,9 @@ export function createInteractiveSessionActor(
       if (!(silenceMs > 0) || silenceMs >= absoluteMs - now()) return;
       silenceTimer = setTimeout(() => {
         silenceTimer = undefined;
+        if (connectionState === 'reconnecting') {
+          return;
+        }
         if (toolTimer !== undefined) {
           armSilenceTimer();
           return;
@@ -1468,21 +1767,14 @@ export function createInteractiveSessionActor(
     const observeEvent = (): void => {
       if (!firstEventSeen) {
         firstEventSeen = true;
-        firstEventAt = now();
-        if (firstEventTimer !== undefined) clearTimeout(firstEventTimer);
-        firstEventTimer = undefined;
-        if (warmProbeTimer !== undefined) clearTimeout(warmProbeTimer);
-        warmProbeTimer = undefined;
+        firstEventAt ??= now();
+        clearFirstEventTimer();
+        firstEventRemainingMs = 0;
       }
-      armSilenceTimer();
+      if (connectionState !== 'reconnecting') {
+        armSilenceTimer();
+      }
     };
-    absoluteAbort.signal.addEventListener(
-      'abort',
-      () => {
-        void stopRun();
-      },
-      { once: true },
-    );
 
     const clearToolTimer = (): void => {
       if (toolTimer !== undefined) {
@@ -1490,6 +1782,16 @@ export function createInteractiveSessionActor(
         toolTimer = undefined;
       }
     };
+
+    absoluteAbort.signal.addEventListener(
+      'abort',
+      () => {
+        clearEventTimers();
+        clearToolTimer();
+        void stopRun();
+      },
+      { once: true },
+    );
 
     const armToolTimer = (toolName?: string): void => {
       clearToolTimer();
@@ -1525,6 +1827,8 @@ export function createInteractiveSessionActor(
         }
         if (response.cancelRequested && body.kind !== 'cancel_ack') {
           cancellationRequested = true;
+          clearEventTimers();
+          clearToolTimer();
           await stopRun();
           if (!absoluteAbort.signal.aborted) {
             absoluteAbort.abort(new InteractiveCancellationObservedError());
@@ -1533,7 +1837,12 @@ export function createInteractiveSessionActor(
       } catch (error) {
         if (error instanceof AiRunFenceConflictError) {
           fenceConflict = true;
+          clearEventTimers();
+          clearToolTimer();
           await stopRun();
+          if (!absoluteAbort.signal.aborted) {
+            absoluteAbort.abort(error);
+          }
           return;
         }
         throw error;
@@ -1709,6 +2018,9 @@ export function createInteractiveSessionActor(
         specification.effort,
         specification.modelParams,
       );
+      const currentDisallowedToolsKey = serializeDisallowedToolsKey(
+        bootstrap.disallowedTools,
+      );
       const cacheCompatible =
         cached &&
         cached.handle.model === specification.model &&
@@ -1717,8 +2029,12 @@ export function createInteractiveSessionActor(
         (cached.groundingSha ?? null) === (specification.grounding?.sha ?? null) &&
         (cached.handle.interviewPhase ?? null) ===
           (specification.guidedInterview?.phase ?? null) &&
-        (cached.brainstormSourcesSignature ?? '') === currentSourcesSignature;
-      const previousCumulativeCostCents = cacheCompatible
+        (cached.brainstormSourcesSignature ?? '') === currentSourcesSignature &&
+        cached.disallowedToolsKey === currentDisallowedToolsKey;
+      previousCumulativeUsage = cacheCompatible
+        ? cached?.lastCumulativeUsage
+        : undefined;
+      previousCumulativeCostCents = cacheCompatible
         ? cached?.lastCumulativeCostCents
         : undefined;
 
@@ -1759,6 +2075,9 @@ export function createInteractiveSessionActor(
                   skillPath: specification.skill?.path ?? '',
                   projectId: specification.projectId,
                   threadId: specification.threadId,
+                  ...(bootstrap.disallowedTools !== undefined
+                    ? { disallowedTools: bootstrap.disallowedTools }
+                    : {}),
                 },
                 checkout,
                 { resumeAgentId, mcpServers },
@@ -1789,8 +2108,11 @@ export function createInteractiveSessionActor(
         }
         const knownAgentId =
           cursorAgentId ?? agentIdByThread.get(threadId) ?? null;
+        const wasMarkedUnresumable = Boolean(
+          knownAgentId && unresumableAgentIds.has(knownAgentId),
+        );
         const resumeAgentId =
-          knownAgentId && !unresumableAgentIds.has(knownAgentId)
+          knownAgentId && !wasMarkedUnresumable
             ? knownAgentId
             : null;
         phase = resumeAgentId ? 'resuming' : 'starting';
@@ -1810,6 +2132,7 @@ export function createInteractiveSessionActor(
             recreateReason = resolveRecreateReason({
               hadPriorBinding: Boolean(knownAgentId),
               wasIdleEvicted,
+              wasMarkedUnresumable,
               workspaceChanged,
               hostRevisionChanged,
               storeRestoreStatus,
@@ -1827,6 +2150,7 @@ export function createInteractiveSessionActor(
             ...(durableArea ? { area: durableArea } : {}),
           });
         } catch (error) {
+          const classifiedAcquireError = classifyAdapterError(error, now());
           if (isAdapterResumeStalledError(error)) {
             clearCursorAgentId = true;
             const stalledId = error.agentId || resumeAgentId;
@@ -1834,6 +2158,15 @@ export function createInteractiveSessionActor(
               unresumableAgentIds.add(stalledId);
               agentIdByThread.delete(threadId);
             }
+          } else if (
+            resumeAgentId &&
+            !classifiedAcquireError &&
+            !cancellationRequested &&
+            !fenceConflict
+          ) {
+            clearCursorAgentId = true;
+            unresumableAgentIds.add(resumeAgentId);
+            agentIdByThread.delete(threadId);
           }
           if (absoluteAbort.signal.aborted) {
             void acquisition
@@ -1854,6 +2187,7 @@ export function createInteractiveSessionActor(
         }
       }
 
+      agentGeneration += 1;
       lastWorkspacePathByThread.set(threadId, checkout.workspacePath);
       lastHostRevisionByThread.set(threadId, currentRevision);
 
@@ -2180,6 +2514,7 @@ export function createInteractiveSessionActor(
         agentCache.set(threadId, {
           handle: agentHandle,
           lastUsedAt: now(),
+          disallowedToolsKey: currentDisallowedToolsKey,
           brainstormSourcesSignature: currentSourcesSignature,
           groundingSha: specification.grounding?.sha ?? null,
           releaseWorkspace: checkout.dispose,
@@ -2265,15 +2600,202 @@ export function createInteractiveSessionActor(
 
         let turnEndMonitor = createCursorTurnEndMonitor();
         let latestAutoSummaryText: string | undefined;
+
+        const armSendFirstEventTimer = (budgetOverrideMs?: number): void => {
+          clearFirstEventTimer();
+          if (firstEventSeen) return;
+          const remainingTurnMs = absoluteMs - now();
+          const requestedMs = budgetOverrideMs ?? effectiveDeadlines.firstEventMs;
+          const budgetMs = Math.min(requestedMs, remainingTurnMs);
+          if (!(budgetMs > 0)) {
+            failureCategory = 'hard_timeout';
+            firstEventTimedOut = true;
+            absoluteAbort.abort(
+              Object.assign(new Error('hard_timeout'), { code: 'hard_timeout' }),
+            );
+            void stopRun();
+            return;
+          }
+          firstEventRemainingMs = budgetMs;
+          firstEventStartedAt = now();
+          firstEventTimer = setTimeout(() => {
+            firstEventTimer = undefined;
+            const elapsed =
+              firstEventStartedAt !== null
+                ? Math.max(0, now() - firstEventStartedAt)
+                : budgetMs;
+            firstEventStartedAt = null;
+            firstEventRemainingMs = 0;
+            if (
+              firstEventSeen ||
+              cancellationRequested ||
+              fenceConflict ||
+              absoluteAbort.signal.aborted ||
+              connectionState === 'reconnecting'
+            ) {
+              return;
+            }
+            const timeLeftMs = absoluteMs - now();
+            const canRebuildForSilence =
+              !hasRebuiltForSilence &&
+              (agentMode === 'warm' || agentMode === 'resumed') &&
+              timeLeftMs > 0 &&
+              activeAttemptAbort !== null &&
+              !activeAttemptAbort.signal.aborted;
+            if (canRebuildForSilence) {
+              hasRebuiltForSilence = true;
+              const waitedMs =
+                sendStartedAt !== undefined
+                  ? Math.max(0, now() - sendStartedAt)
+                  : elapsed;
+              activeAttemptAbort!.abort(
+                new FirstEventDeadlineRebuildError(waitedMs),
+              );
+              void stopRun();
+              return;
+            }
+            failureCategory = 'hard_timeout';
+            firstEventTimedOut = true;
+            absoluteAbort.abort(
+              Object.assign(new Error('hard_timeout'), { code: 'hard_timeout' }),
+            );
+            void stopRun();
+          }, budgetMs);
+        };
+
+        const handleConnectionState = (
+          event: AdapterConnectionStateEvent,
+          generation: number,
+        ): void => {
+          if (
+            generation !== agentGeneration ||
+            turnEnded ||
+            cancellationRequested ||
+            fenceConflict ||
+            absoluteAbort.signal.aborted
+          ) {
+            return;
+          }
+
+          if (event.state === 'reconnecting') {
+            if (!firstEventSeen && firstEventTimer !== undefined) {
+              const elapsed =
+                firstEventStartedAt !== null
+                  ? Math.max(0, now() - firstEventStartedAt)
+                  : 0;
+              firstEventRemainingMs = Math.max(
+                1,
+                firstEventRemainingMs - elapsed,
+              );
+              clearFirstEventTimer();
+            }
+            if (silenceTimer !== undefined) {
+              clearTimeout(silenceTimer);
+              silenceTimer = undefined;
+            }
+            if (connectionState !== 'reconnecting') {
+              previousPhase = phase;
+              phase = 'sdk-reconnecting';
+              connectionState = 'reconnecting';
+            }
+            void publishLiveEnvelope({
+              type: 'retrying',
+              attempt: event.attempt,
+              maxAttempts: 0,
+              reason: 'sdk-reconnecting',
+            });
+            if (reconnectGraceTimer === undefined) {
+              const remainingTurnMs = Math.max(0, absoluteMs - now());
+              const graceMs = Math.min(
+                bootstrap.reconnectGraceMs,
+                remainingTurnMs,
+              );
+              if (!(graceMs > 0)) {
+                if (!absoluteAbort.signal.aborted) {
+                  failureCategory = 'hard_timeout';
+                  absoluteAbort.abort(
+                    Object.assign(new Error('hard_timeout'), {
+                      code: 'hard_timeout',
+                    }),
+                  );
+                  void stopRun();
+                }
+                return;
+              }
+              reconnectStartedAt = now();
+              const graceGeneration = generation;
+              reconnectGraceTimer = setTimeout(() => {
+                reconnectGraceTimer = undefined;
+                const waitedMs =
+                  reconnectStartedAt !== null
+                    ? Math.max(0, now() - reconnectStartedAt)
+                    : graceMs;
+                reconnectStartedAt = null;
+                if (
+                  graceGeneration !== agentGeneration ||
+                  connectionState !== 'reconnecting' ||
+                  turnEnded ||
+                  cancellationRequested ||
+                  fenceConflict ||
+                  absoluteAbort.signal.aborted
+                ) {
+                  return;
+                }
+                if (now() >= absoluteMs) {
+                  failureCategory = 'hard_timeout';
+                  absoluteAbort.abort(
+                    Object.assign(new Error('hard_timeout'), {
+                      code: 'hard_timeout',
+                    }),
+                  );
+                  void stopRun();
+                  return;
+                }
+                if (activeAttemptAbort && !activeAttemptAbort.signal.aborted) {
+                  activeAttemptAbort.abort(
+                    new ReconnectGraceExpiredError(waitedMs),
+                  );
+                  void stopRun();
+                }
+              }, graceMs);
+            }
+            return;
+          }
+
+          if (connectionState !== 'reconnecting') {
+            return;
+          }
+          clearReconnectGraceTimer();
+          connectionState = 'connected';
+          phase = previousPhase;
+          if (!firstEventSeen && firstEventRemainingMs > 0) {
+            armSendFirstEventTimer(firstEventRemainingMs);
+          } else if (firstEventSeen) {
+            armSilenceTimer();
+          }
+          void publishLiveEnvelope({
+            type: 'phase',
+            phase: 'analysis',
+            status: 'running',
+            detail: firstEventSeen
+              ? HEARTBEAT_STATUS_DETAIL
+              : HEARTBEAT_THINKING_DETAIL,
+          });
+        };
+
         const sendTurn = async (
           handle: InteractiveCursorAgentHandle,
           signal: AbortSignal = absoluteAbort.signal,
+          generation: number = agentGeneration,
         ): Promise<WorkerCursorExecutionRun> => {
           latestAutoSummaryText = undefined;
           const startedRun = await untilAborted(
             handle.send(prompt, {
               mcpServers,
               requestId: bootstrap.requestId ?? bootstrap.runId,
+              onConnectionState: (event) => {
+                handleConnectionState(event, generation);
+              },
               onDelta: (update) => {
                 observeEvent();
                 const deltaSummary = extractDeltaSummaryText(update);
@@ -2327,8 +2849,8 @@ export function createInteractiveSessionActor(
                           code: 'hard_timeout',
                         });
                   }
-                  // Synthetic Still working heartbeats ride the live bus only and
-                  // never refresh silence/progress timers or bloat replay pages.
+                  // Synthetic Thinking… / Still working heartbeats ride the live bus only
+                  // and never refresh silence/progress timers or bloat replay pages.
                   if (envelope.ephemeral) {
                     await publishLiveEnvelope(event);
                     return;
@@ -2395,7 +2917,9 @@ export function createInteractiveSessionActor(
                   if (signal.aborted) {
                     throw signal.reason instanceof Error
                       ? signal.reason
-                      : new WarmAgentFirstEventStalledError();
+                      : Object.assign(new Error('hard_timeout'), {
+                          code: 'hard_timeout',
+                        });
                   }
                 },
                 onSummaryCompleted: async ({ text, fallback }) => {
@@ -2428,26 +2952,28 @@ export function createInteractiveSessionActor(
               nextSequence: () => 1,
               turnEnd: turnEndMonitor.completion,
               failIfStreamEndsBeforeTurnEnd: true,
+              shouldSuppressHeartbeat: () => connectionState === 'reconnecting',
             }),
             signal,
           );
 
         const recreateAfterUnresponsiveAgent = async (
           dropped: InteractiveCursorAgentHandle,
-          code: unknown,
+          reason: KnownHarnessRecreateReason,
+          rawCode: string | null,
           waitedMs?: number,
         ): Promise<void> => {
-          if (warmProbeTimer !== undefined) {
-            clearTimeout(warmProbeTimer);
-            warmProbeTimer = undefined;
-          }
+          clearEventTimers();
           clearToolTimer();
+          connectionState = 'connected';
+          agentGeneration += 1;
           activeRunRef = undefined;
           logInteractiveAgentStep('InteractiveAgentReconnecting', {
             runId,
             threadId,
             mode: agentMode,
-            code,
+            recreateReason: reason,
+            rawCode,
             ...(waitedMs !== undefined ? { waitedMs } : {}),
           });
           await publishLiveEnvelope({
@@ -2474,7 +3000,7 @@ export function createInteractiveSessionActor(
           );
           agentHandle = reacquired.handle;
           agentMode = 'recreated';
-          recreateReason = recreateReason ?? 'unknown';
+          recreateReason = reason;
           phase = 'running';
           agentAcquireMs = now() - reacquireStartedAt;
           const durableArea = resolveChatAreaId(specification.workflowClass);
@@ -2483,6 +3009,9 @@ export function createInteractiveSessionActor(
             threadId,
             mode: 'recreated',
             durationMs: agentAcquireMs,
+            recreateReason: reason,
+            rawCode,
+            ...(waitedMs !== undefined ? { waitedMs } : {}),
             ...(durableArea ? { area: durableArea } : {}),
           });
           prompt = specification.recreationPrompt;
@@ -2490,113 +3019,118 @@ export function createInteractiveSessionActor(
             agentIdByThread.set(threadId, agentHandle.agentId);
           }
           await publishStartupPhase('analysis', INTERACTIVE_THINKING_DETAIL);
+          firstEventSeen = false;
+          firstEventRemainingMs = 0;
           turnEndMonitor = createCursorTurnEndMonitor();
           sendStartedAt = now();
         };
 
-        const probeMs = Math.min(
-          warmFirstEventProbeMs,
-          effectiveDeadlines.firstEventMs,
-        );
-        const canProbeWarmAgent =
-          (agentMode === 'warm' || agentMode === 'resumed') &&
-          probeMs > 0 &&
-          absoluteMs - now() > probeMs;
+        let result!: CursorExecutionResult;
+        let hasRebuiltForReconnect = false;
+        let hasRebuiltForSendDrop = false;
 
-        let result: CursorExecutionResult;
-        if (canProbeWarmAgent) {
-          // Pause the hard turn-ending timer during the probe; if the warm
-          // agent produces an event, observeEvent() arms silenceTimer, and if
-          // it stalls with zero events we recreate with a fresh hard budget.
-          if (firstEventTimer !== undefined) {
-            clearTimeout(firstEventTimer);
-            firstEventTimer = undefined;
-          }
-          const probeAbort = new AbortController();
-          const forwardAbsoluteAbort = () =>
-            probeAbort.abort(absoluteAbort.signal.reason);
+        while (true) {
+          const attemptAbort = new AbortController();
+          const forwardAbsoluteAbort = (): void => {
+            attemptAbort.abort(absoluteAbort.signal.reason);
+          };
           if (absoluteAbort.signal.aborted) {
-            probeAbort.abort(absoluteAbort.signal.reason);
+            attemptAbort.abort(absoluteAbort.signal.reason);
           } else {
-            absoluteAbort.signal.addEventListener('abort', forwardAbsoluteAbort, {
-              once: true,
-            });
+            absoluteAbort.signal.addEventListener(
+              'abort',
+              forwardAbsoluteAbort,
+              { once: true },
+            );
           }
-          warmProbeTimer = setTimeout(() => {
-            warmProbeTimer = undefined;
-            if (
-              firstEventSeen ||
-              cancellationRequested ||
-              fenceConflict ||
-              absoluteAbort.signal.aborted
-            ) {
-              return;
-            }
-            probeAbort.abort(new WarmAgentFirstEventStalledError());
-            void stopRun();
-          }, probeMs);
-
+          activeAttemptAbort = attemptAbort;
+          connectionState = 'connected';
           sendStartedAt = now();
+          armSendFirstEventTimer();
+
           try {
-            activeRunRef = await sendTurn(agentHandle, probeAbort.signal);
-            result = await executeActiveRun(probeAbort.signal);
+            activeRunRef = await sendTurn(
+              agentHandle,
+              attemptAbort.signal,
+              agentGeneration,
+            );
+            result = await executeActiveRun(attemptAbort.signal);
+            break;
           } catch (error) {
-            const warmProbeStalled =
-              error instanceof WarmAgentFirstEventStalledError ||
-              (probeAbort.signal.aborted &&
-                probeAbort.signal.reason instanceof WarmAgentFirstEventStalledError);
-            const retryableSendDrop =
-              !warmProbeStalled && isRetryableCursorConnectionError(error);
+            // Structured non-retryable adapter errors (rate_limited, mcp_server_blocked)
+            // end the turn immediately with zero retries and zero rebuilds.
+            if (classifyAdapterError(error, now())) {
+              throw error;
+            }
             if (
-              (!warmProbeStalled && !retryableSendDrop) ||
-              firstEventSeen ||
               absoluteAbort.signal.aborted ||
               cancellationRequested ||
               fenceConflict
             ) {
               throw error;
             }
-            await recreateAfterUnresponsiveAgent(
-              agentHandle,
-              warmProbeStalled
-                ? 'warm_first_event_timeout'
-                : ((error as { code?: unknown }).code ?? null),
-              warmProbeStalled ? probeMs : undefined,
-            );
-            activeRunRef = await sendTurn(agentHandle, absoluteAbort.signal);
-            result = await executeActiveRun(absoluteAbort.signal);
+
+            const rebuildForFirstEvent =
+              error instanceof FirstEventDeadlineRebuildError
+                ? error
+                : attemptAbort.signal.aborted &&
+                    attemptAbort.signal.reason instanceof
+                      FirstEventDeadlineRebuildError
+                  ? attemptAbort.signal.reason
+                  : null;
+            if (rebuildForFirstEvent && !firstEventSeen) {
+              await recreateAfterUnresponsiveAgent(
+                agentHandle,
+                'warm-first-event-timeout',
+                'warm_first_event_timeout',
+                rebuildForFirstEvent.waitedMs,
+              );
+              continue;
+            }
+
+            const rebuildForReconnect =
+              error instanceof ReconnectGraceExpiredError
+                ? error
+                : attemptAbort.signal.aborted &&
+                    attemptAbort.signal.reason instanceof
+                      ReconnectGraceExpiredError
+                  ? attemptAbort.signal.reason
+                  : null;
+            if (rebuildForReconnect && !hasRebuiltForReconnect) {
+              hasRebuiltForReconnect = true;
+              await recreateAfterUnresponsiveAgent(
+                agentHandle,
+                'connection-lost',
+                'sdk_reconnect_grace_expired',
+                rebuildForReconnect.waitedMs,
+              );
+              continue;
+            }
+
+            const retryableSendDrop =
+              !firstEventSeen &&
+              !hasRebuiltForSendDrop &&
+              isRetryableCursorConnectionError(error);
+            if (retryableSendDrop) {
+              hasRebuiltForSendDrop = true;
+              await recreateAfterUnresponsiveAgent(
+                agentHandle,
+                'connection-lost',
+                extractRawErrorCode(error),
+              );
+              continue;
+            }
+
+            throw error;
           } finally {
-            if (warmProbeTimer !== undefined) {
-              clearTimeout(warmProbeTimer);
-              warmProbeTimer = undefined;
+            if (activeAttemptAbort === attemptAbort) {
+              activeAttemptAbort = null;
             }
             absoluteAbort.signal.removeEventListener(
               'abort',
               forwardAbsoluteAbort,
             );
           }
-        } else {
-          sendStartedAt = now();
-          try {
-            activeRunRef = await sendTurn(agentHandle);
-          } catch (error) {
-            // No run exists yet, so nothing was shown and no tool ran.
-            if (
-              !isRetryableCursorConnectionError(error) ||
-              firstEventSeen ||
-              absoluteAbort.signal.aborted ||
-              cancellationRequested ||
-              fenceConflict
-            ) {
-              throw error;
-            }
-            await recreateAfterUnresponsiveAgent(
-              agentHandle,
-              (error as { code?: unknown }).code ?? null,
-            );
-            activeRunRef = await sendTurn(agentHandle);
-          }
-          result = await executeActiveRun();
         }
 
         if (mcpToolRequired && !mcpToolUsedThisAttempt) {
@@ -2731,6 +3265,8 @@ export function createInteractiveSessionActor(
           sdkUsage,
           previousCumulativeCostCents,
         );
+        const cumulativeUsage =
+          extractRawTokenUsage(sdkUsage) ?? previousCumulativeUsage;
         await post({
           dispatchMessageId,
           attemptId,
@@ -2765,6 +3301,8 @@ export function createInteractiveSessionActor(
           handle: agentHandle,
           lastUsedAt: now(),
           modelParamsKey: currentParamsKey,
+          disallowedToolsKey: currentDisallowedToolsKey,
+          ...(cumulativeUsage ? { lastCumulativeUsage: cumulativeUsage } : {}),
           ...(cumulativeCostCents !== undefined
             ? { lastCumulativeCostCents: cumulativeCostCents }
             : {}),
@@ -2795,6 +3333,7 @@ export function createInteractiveSessionActor(
         error instanceof InteractiveCancellationObservedError ||
         isStopRaceIngestError(error)
       ) {
+        await readPartialTurnUsageOnce();
         await disposeAgentEntry(threadId);
         await postCancelAckOnce();
         await publishLive(
@@ -2819,8 +3358,38 @@ export function createInteractiveSessionActor(
         }
       }
 
-      await disposeAgentEntry(threadId);
+      const classified = classifyAdapterError(error, now());
+      const partial = await readPartialTurnUsageOnce();
+      const failedUsageFields =
+        Object.keys(partial.ingestFields).length > 0
+          ? partial.ingestFields
+          : error instanceof CursorExecutionWaitError && error.usage
+            ? {
+                ...tokenFieldsForTerminalIngest(error.usage),
+                durationMs: Math.max(0, now() - (sendStartedAt ?? nowMs)),
+              }
+            : {};
+
+      if (classified) {
+        // Keep the session binding (and warm agent if already cached) so the
+        // user can retry without losing conversation state or forcing a rebuild.
+        if (agentHandle && agentCache.get(threadId)?.handle === agentHandle) {
+          const warmEntry = agentCache.get(threadId)!;
+          warmEntry.lastUsedAt = now();
+          if (partial.cumulativeUsage) {
+            warmEntry.lastCumulativeUsage = partial.cumulativeUsage;
+          }
+          if (partial.cumulativeCostCents !== undefined) {
+            warmEntry.lastCumulativeCostCents = partial.cumulativeCostCents;
+          }
+          retainAgent = true;
+        }
+      } else {
+        await disposeAgentEntry(threadId);
+      }
+
       const streamClosedEarly =
+        !classified &&
         error instanceof CursorExecutionWaitError &&
         error.cause instanceof CursorStreamClosedBeforeTurnEndError;
       if (streamClosedEarly) {
@@ -2830,6 +3399,7 @@ export function createInteractiveSessionActor(
         });
       }
       const code =
+        classified?.failureCategory ||
         failureCategory ||
         (error &&
         typeof error === 'object' &&
@@ -2838,14 +3408,23 @@ export function createInteractiveSessionActor(
           (error as { code?: string }).code === 'tool_timeout')
           ? ((error as { code: 'hard_timeout' | 'tool_timeout' }).code)
           : null);
+      const retryAfterSeconds =
+        classified?.kind === 'rate_limited'
+          ? classified.retryAfterSeconds
+          : undefined;
       // The run may still be live on Cursor's side, so the next turn
       // recreates the Agent instead of resuming into the same stuck run.
-      if ((code === 'hard_timeout' || streamClosedEarly) && agentHandle?.agentId) {
+      if (
+        !classified &&
+        (code === 'hard_timeout' || streamClosedEarly) &&
+        agentHandle?.agentId
+      ) {
         unresumableAgentIds.add(agentHandle.agentId);
         agentIdByThread.delete(threadId);
       }
-      const detail =
-        code === 'tool_timeout'
+      const detail = classified
+        ? classified.detail
+        : code === 'tool_timeout'
           ? 'Interactive tool deadline exceeded'
           : code === 'hard_timeout'
             ? firstEventTimedOut
@@ -2864,12 +3443,42 @@ export function createInteractiveSessionActor(
         detail,
         artifactsFlushed: false,
         ...(code ? { failureCategory: code } : {}),
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
         ...(clearCursorAgentId ? { clearCursorAgentId: true } : {}),
         ...(recreateReason ? { recreateReason } : {}),
         stageTimings: stageTimings(),
+        ...failedUsageFields,
       }).catch(() => {});
+      if (classified?.kind === 'mcp_server_blocked') {
+        console.error(
+          JSON.stringify({
+            event: 'InteractiveMcpServerBlocked',
+            runId,
+            attemptId,
+            threadId,
+            failureCategory: classified.failureCategory,
+            blockedServerNames: classified.blockedServerNames,
+            policyReason: classified.policyReason,
+          }),
+        );
+      } else if (classified?.kind === 'rate_limited') {
+        console.error(
+          JSON.stringify({
+            event: 'InteractiveRateLimited',
+            runId,
+            attemptId,
+            threadId,
+            failureCategory: classified.failureCategory,
+            ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+          }),
+        );
+      }
       if (code) {
-        return { status: 'failed', failureCategory: code };
+        return {
+          status: 'failed',
+          failureCategory: code,
+          ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+        };
       }
       console.error(
         JSON.stringify({

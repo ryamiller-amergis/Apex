@@ -44,6 +44,7 @@ import {
 import {
   isAiRunIngestKind,
   isAiRunTerminalIngestStatus,
+  type AiRunCancelAckIngest,
   type AiRunIngestBody,
   type AiRunBootstrapResult,
   type AiRunIngestErrorCode,
@@ -73,7 +74,12 @@ import type { RecordUsageInput } from '../../shared/types/aiCostAnalytics';
 import type { InteractiveTerminalInput } from './brainstormTurnLedger';
 import { clampInteractiveDeadlinePolicy } from './interactiveDeadlinePolicy';
 import { issueInteractiveToolProxyToken } from './interactiveToolProxyToken';
-import { deriveInteractiveCursorExecutionFields } from './cursorExecutionSpecification';
+import {
+  DEFAULT_INTERACTIVE_RECONNECT_GRACE_MS,
+  deriveInteractiveCursorExecutionFields,
+  mergeDisallowedTools,
+} from './cursorExecutionSpecification';
+import { getAreaProfile } from './chatHarness/areaProfiles';
 import {
   isHarnessRecreateReason,
   resolveChatAreaId,
@@ -471,6 +477,78 @@ async function persistBackgroundRunUsage(
   }
 }
 
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+async function persistCancelAckUsage(
+  existing: typeof agentRuns.$inferSelect,
+  body: AiRunCancelAckIngest,
+  dependencies: AiRunIngestDependencies,
+): Promise<void> {
+  const snapshot = existing.executionSnapshot;
+  if (!snapshot || !existing.threadId) return;
+
+  const inputTokens = isNonNegativeFiniteNumber(body.inputTokens)
+    ? body.inputTokens
+    : undefined;
+  const outputTokens = isNonNegativeFiniteNumber(body.outputTokens)
+    ? body.outputTokens
+    : undefined;
+  const cacheReadTokens = isNonNegativeFiniteNumber(body.cacheReadTokens)
+    ? body.cacheReadTokens
+    : undefined;
+  const cacheWriteTokens = isNonNegativeFiniteNumber(body.cacheWriteTokens)
+    ? body.cacheWriteTokens
+    : undefined;
+  const costUsd = isNonNegativeFiniteNumber(body.costUsd)
+    ? body.costUsd
+    : undefined;
+  const durationMs = isNonNegativeFiniteNumber(body.durationMs)
+    ? body.durationMs
+    : undefined;
+
+  const hasReportedTokens =
+    inputTokens !== undefined
+    || outputTokens !== undefined
+    || cacheReadTokens !== undefined
+    || cacheWriteTokens !== undefined;
+  const hasReportedCost = costUsd !== undefined && costUsd > 0;
+  if (!hasReportedTokens && !hasReportedCost) return;
+
+  const isInteractive = isDurableInteractiveSnapshot(snapshot);
+  const modelId = snapshot.model;
+  if (!modelId) return;
+
+  const project = snapshot.projectId;
+  const skillPath = isInteractive ? snapshot.skill?.path : snapshot.skillPath;
+
+  try {
+    await (dependencies.recordCursorChatUsage ?? recordCursorChatUsage)({
+      kickoff: {
+        project,
+        ...(skillPath ? { skillPath } : {}),
+      },
+      modelId,
+      threadId: existing.threadId,
+      runId: existing.id,
+      inputTokens: inputTokens ?? 0,
+      outputTokens: outputTokens ?? 0,
+      cacheReadTokens,
+      cacheWriteTokens,
+      ...(costUsd !== undefined ? { reportedCostUsd: costUsd } : {}),
+      tokenSource: hasReportedTokens ? 'exact' : 'estimated',
+      durationMs: durationMs ?? 0,
+      status: 'cancelled',
+    });
+  } catch (err) {
+    console.error(
+      `[aiRunIngest] Failed to record cancel_ack usage (runId=${existing.id})`,
+      err,
+    );
+  }
+}
+
 /**
  * Persist a durable chat message (idempotent by id via `onConflictDoNothing`).
  * Used for the interactive lane's final assistant message so a full thread
@@ -642,6 +720,20 @@ function validateBody(body: AiRunIngestBody): void {
     ) {
       throw new AiRunIngestError(
         'Invalid failureCategory',
+        'AI_RUN_VALIDATION',
+      );
+    }
+    if (
+      body.retryAfterSeconds !== undefined
+      && (
+        typeof body.retryAfterSeconds !== 'number'
+        || !Number.isFinite(body.retryAfterSeconds)
+        || !Number.isInteger(body.retryAfterSeconds)
+        || body.retryAfterSeconds <= 0
+      )
+    ) {
+      throw new AiRunIngestError(
+        'retryAfterSeconds must be a positive integer',
         'AI_RUN_VALIDATION',
       );
     }
@@ -920,6 +1012,21 @@ async function getInteractiveActorBootstrap(
     interviewPhase: attempt.specSnapshot.guidedInterview?.phase ?? null,
   });
 
+  let disallowedTools = explicitExecution.disallowedTools;
+  if (attempt.specSnapshot.harness) {
+    const profile = getAreaProfile(attempt.specSnapshot.harness.area);
+    if (profile.version !== attempt.specSnapshot.harness.version) {
+      throw new AiRunIngestError(
+        `Area profile version mismatch for "${attempt.specSnapshot.harness.area}": expected ${profile.version}, got ${attempt.specSnapshot.harness.version}`,
+        'AI_RUN_ILLEGAL_TRANSITION',
+      );
+    }
+    disallowedTools = mergeDisallowedTools(
+      profile.disallowedTools,
+      explicitExecution.disallowedTools,
+    );
+  }
+
   return {
     kind: 'interactive-actor-v2',
     specification: attempt.specSnapshot,
@@ -930,11 +1037,13 @@ async function getInteractiveActorBootstrap(
     dispatchMessageId,
     absoluteDeadlineAt,
     effectiveDeadlines,
+    reconnectGraceMs: DEFAULT_INTERACTIVE_RECONNECT_GRACE_MS,
     cursorAgentId,
     mcpServers,
     projectId: existing.projectId,
     requestId: existing.id,
     ...explicitExecution,
+    disallowedTools,
   };
 }
 
@@ -1048,6 +1157,10 @@ function buildTerminalEvent(
   status: AiRunTerminalIngest['status'],
   runId: string,
   detail: string | undefined,
+  options?: {
+    failureCategory?: AiRunV2FailureCategory;
+    retryAfterSeconds?: number;
+  },
 ): SseEvent {
   if (status === 'completed') return { type: 'done', runId };
   if (status === 'failed') {
@@ -1055,6 +1168,12 @@ function buildTerminalEvent(
       type: 'error',
       error: detail ?? 'AI run failed',
       errorCode: 'fatal',
+      ...(options?.failureCategory !== undefined
+        ? { failureCategory: options.failureCategory }
+        : {}),
+      ...(options?.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: options.retryAfterSeconds }
+        : {}),
     };
   }
   return {
@@ -1073,9 +1192,27 @@ function buildTerminalEnvelope(
   detail: string | undefined,
 ): AgentRunEventEnvelope {
   const suppliedEvent = body.kind === 'terminal' ? body.event : undefined;
-  const event = suppliedEvent
+  const terminalOptions =
+    body.kind === 'terminal'
+      ? {
+          failureCategory: body.failureCategory,
+          retryAfterSeconds: body.retryAfterSeconds,
+        }
+      : undefined;
+  let event = suppliedEvent
     ? sanitizeEvent(suppliedEvent, detail)
-    : buildTerminalEvent(status, row.id, detail);
+    : buildTerminalEvent(status, row.id, detail, terminalOptions);
+  if (status === 'failed' && event.type === 'error' && terminalOptions) {
+    event = {
+      ...event,
+      ...(event.failureCategory === undefined && terminalOptions.failureCategory !== undefined
+        ? { failureCategory: terminalOptions.failureCategory }
+        : {}),
+      ...(event.retryAfterSeconds === undefined && terminalOptions.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: terminalOptions.retryAfterSeconds }
+        : {}),
+    };
+  }
   return {
     eventId: randomUUID(),
     threadId: row.threadId,
@@ -2017,6 +2154,7 @@ export async function ingest(
     }
     const run = updated[0] ? mapRow(updated[0]) : terminal;
     await reflectFailedGeneration(existing.threadId, dependencies);
+    await persistCancelAckUsage(existing, body, dependencies);
     return { run, cancelRequested: true };
   }
 

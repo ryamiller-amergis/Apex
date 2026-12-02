@@ -1,3 +1,4 @@
+import { isSdkToolName } from '../cursorToolNames';
 import {
   AdapterSpecificationError,
   type AdapterAcquireInput,
@@ -48,11 +49,27 @@ export function validateAdapterSpecification(spec: AdapterSpecification): void {
   ) {
     throw new AdapterSpecificationError('Cursor adapter specification requires explicit toolAllowlist');
   }
+  if (spec.toolAllowlist !== null) {
+    for (const tool of spec.toolAllowlist) {
+      if (!isSdkToolName(tool)) {
+        throw new AdapterSpecificationError(
+          `Cursor adapter specification lists unknown tool "${tool}" in toolAllowlist`,
+        );
+      }
+    }
+  }
   if (
     !Array.isArray(spec.disallowedTools)
     || !spec.disallowedTools.every((tool) => typeof tool === 'string' && tool.trim().length > 0)
   ) {
     throw new AdapterSpecificationError('Cursor adapter specification requires explicit disallowedTools');
+  }
+  for (const tool of spec.disallowedTools) {
+    if (!isSdkToolName(tool)) {
+      throw new AdapterSpecificationError(
+        `Cursor adapter specification lists unknown tool "${tool}" in disallowedTools`,
+      );
+    }
   }
   if (
     !Array.isArray(spec.settingSources)

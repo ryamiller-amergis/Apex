@@ -10,6 +10,13 @@ import type { ExecutionSnapshot } from '../../shared/types/agentRunLifecycle';
 import { isPlaybookAgentRunPolicy } from '../../shared/types/playbookExecutionCapability';
 import type { InterviewRepositoryPhase } from '../../shared/types/interview';
 
+/**
+ * Default reconnect grace window (ms) resolved on App Service and carried on
+ * `InteractiveActorBootstrap` so interactive actor hosts hold no policy default
+ * (`v2-worker-no-policy`).
+ */
+export const DEFAULT_INTERACTIVE_RECONNECT_GRACE_MS = 60_000;
+
 export type DerivedCursorSandboxSpecification = Readonly<{
   enabled: boolean;
   omitSandbox?: boolean;
@@ -21,6 +28,32 @@ export type ExplicitCursorExecutionFields = Readonly<{
   settingSources: readonly string[];
   sandbox: DerivedCursorSandboxSpecification;
 }>;
+
+/**
+ * Merges profile-level and derived disallowed tool lists into a fresh,
+ * deterministic, exact-string-deduplicated array (`profileTools` first,
+ * followed by entries from `derivedTools` not already present).
+ */
+export function mergeDisallowedTools(
+  profileTools: readonly string[],
+  derivedTools: readonly string[],
+): readonly string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const tool of profileTools) {
+    if (!seen.has(tool)) {
+      seen.add(tool);
+      merged.push(tool);
+    }
+  }
+  for (const tool of derivedTools) {
+    if (!seen.has(tool)) {
+      seen.add(tool);
+      merged.push(tool);
+    }
+  }
+  return merged;
+}
 
 /** True when a Playbook agent step needs shell access for Azure CLI (`az`). */
 export function playbookStepNeedsAzureCli(

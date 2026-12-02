@@ -16,6 +16,11 @@ jest.mock('../services/nativeReadToolAdapter', () => ({
 import {
   acquireInteractiveCursorAgent,
 } from '../services/interactiveActorHost/interactiveCursorExecution';
+import * as cursorSdkAdapterAcquire from '../services/cursorSdkAdapter/acquire';
+import type {
+  AdapterConnectionStateEvent,
+  AdapterSpecification,
+} from '../services/cursorSdkAdapter/types';
 import { createLocalCursorExecution } from '../services/aiRunsWorker/cursorExecution';
 import type { ExecutionSnapshot } from '../../shared/types/agentRunLifecycle';
 import type { RepoReader } from '../../shared/types/repoReader';
@@ -450,6 +455,179 @@ describe('interactive Cursor execution repository tools', () => {
         ),
       ).rejects.toThrow('service unavailable');
       expect(mockCreateAgent).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.CURSOR_API_KEY;
+      jest.clearAllMocks();
+    }
+  });
+
+  it('VT-16: forwards input.disallowedTools to the adapter specification and SDK options', async () => {
+    process.env.CURSOR_API_KEY = 'test-key';
+    mockCreateAgent.mockResolvedValue({
+      id: 'agent-disallowed',
+      send: jest.fn(),
+      [Symbol.asyncDispose]: jest.fn().mockResolvedValue(undefined),
+    });
+    mockCreateNativeReadTools.mockReturnValue({});
+
+    const capturedSpecs: AdapterSpecification[] = [];
+    const realCreate = cursorSdkAdapterAcquire.createCursorSdkAdapter;
+    const createAdapterSpy = jest
+      .spyOn(cursorSdkAdapterAcquire, 'createCursorSdkAdapter')
+      .mockImplementation((opts) => {
+        const realAdapter = realCreate(opts);
+        return {
+          ...realAdapter,
+          acquire: (spec, input) => {
+            capturedSpecs.push(spec);
+            return realAdapter.acquire(spec, input);
+          },
+        };
+      });
+
+    const restricted = ['shell', 'read', 'grep', 'glob', 'ls', 'semSearch', 'task'];
+    try {
+      await acquireInteractiveCursorAgent(
+        {
+          model: 'composer-2.5',
+          effort: null,
+          workspaceRef: '/warm/vt16',
+          interviewPhase: null,
+          disallowedTools: restricted,
+        },
+        {} as RepoReader,
+        { mcpServers: {} },
+      );
+
+      expect(capturedSpecs).toHaveLength(1);
+      expect(capturedSpecs[0].disallowedTools).toEqual(restricted);
+      expect(capturedSpecs[0].compatibilityKey).toContain(
+        'glob,grep,ls,read,semSearch,shell,task',
+      );
+      expect(mockCreateAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          disallowedTools: restricted,
+        }),
+      );
+    } finally {
+      createAdapterSpy.mockRestore();
+      delete process.env.CURSOR_API_KEY;
+      jest.clearAllMocks();
+    }
+  });
+
+  it('VT-16: computes order-independent deduplicated disallowedTools signature in compatibilityKey', async () => {
+    process.env.CURSOR_API_KEY = 'test-key';
+    mockCreateAgent.mockResolvedValue({
+      id: 'agent-key',
+      send: jest.fn(),
+      [Symbol.asyncDispose]: jest.fn().mockResolvedValue(undefined),
+    });
+    mockCreateNativeReadTools.mockReturnValue({});
+
+    const capturedKeys: string[] = [];
+    const realCreate = cursorSdkAdapterAcquire.createCursorSdkAdapter;
+    const createAdapterSpy = jest
+      .spyOn(cursorSdkAdapterAcquire, 'createCursorSdkAdapter')
+      .mockImplementation((opts) => {
+        const realAdapter = realCreate(opts);
+        return {
+          ...realAdapter,
+          acquire: (spec, input) => {
+            capturedKeys.push(spec.compatibilityKey);
+            return realAdapter.acquire(spec, input);
+          },
+        };
+      });
+
+    try {
+      const acquireWith = (disallowedTools: readonly string[]) =>
+        acquireInteractiveCursorAgent(
+          {
+            model: 'composer-2.5',
+            effort: null,
+            workspaceRef: '/warm/vt16-key',
+            interviewPhase: null,
+            disallowedTools,
+          },
+          {} as RepoReader,
+          { mcpServers: {} },
+        );
+
+      await acquireWith(['shell', 'task']);
+      await acquireWith(['task', 'shell']);
+      await acquireWith(['task', 'shell', 'task']);
+      await acquireWith(['task']);
+
+      expect(capturedKeys).toHaveLength(4);
+      const [keyShellTask, keyTaskShell, keyDedup, keyTaskOnly] = capturedKeys;
+      expect(keyShellTask).toBe(keyTaskShell);
+      expect(keyShellTask).toBe(keyDedup);
+      expect(keyShellTask).not.toBe(keyTaskOnly);
+    } finally {
+      createAdapterSpy.mockRestore();
+      delete process.env.CURSOR_API_KEY;
+      jest.clearAllMocks();
+    }
+  });
+
+  it('VT-10: forwards onConnectionState through InteractiveCursorAgentHandle.send on resumed and created agents', async () => {
+    process.env.CURSOR_API_KEY = 'test-key';
+    const run = { supports: jest.fn(), stream: jest.fn(), wait: jest.fn() };
+    const resumedSend = jest.fn().mockResolvedValue(run);
+    mockResumeAgent.mockResolvedValueOnce({
+      id: 'agent-resumed-interactive',
+      send: resumedSend,
+      [Symbol.asyncDispose]: jest.fn().mockResolvedValue(undefined),
+    });
+    mockCreateNativeReadTools.mockReturnValue({});
+
+    try {
+      const acquired = await acquireInteractiveCursorAgent(
+        {
+          model: 'composer-2.5',
+          effort: null,
+          workspaceRef: '/warm/vt10',
+          interviewPhase: null,
+          requestId: 'req-vt10',
+        },
+        {} as RepoReader,
+        { resumeAgentId: 'agent-resumed-interactive', mcpServers },
+      );
+
+      expect(acquired.mode).toBe('resumed');
+      const events: AdapterConnectionStateEvent[] = [];
+      await acquired.handle.send('Resume turn', {
+        requestId: 'req-vt10-send',
+        onConnectionState: (event) => events.push(event),
+      });
+
+      expect(mockResumeAgent).toHaveBeenCalledTimes(1);
+      expect(mockCreateAgent).not.toHaveBeenCalled();
+      expect(resumedSend).toHaveBeenCalledTimes(1);
+
+      const sdkSendOptions = resumedSend.mock.calls[0][1];
+      expect(sdkSendOptions.idempotencyKey).toBe('req-vt10-send');
+      expect(typeof sdkSendOptions.local?.onConnectionStateChange).toBe('function');
+
+      sdkSendOptions.local.onConnectionStateChange({
+        state: 'reconnecting',
+        attempt: 2,
+        trigger: { errorClass: 'RetriableError', stallAborted: true },
+      });
+      sdkSendOptions.local.onConnectionStateChange({ state: 'connected' });
+
+      expect(events).toEqual([
+        {
+          state: 'reconnecting',
+          attempt: 2,
+          trigger: { errorClass: 'RetriableError', stallAborted: true },
+        },
+        { state: 'connected' },
+      ]);
+
+      await acquired.handle.send('Turn without callback');
+      expect(resumedSend.mock.calls[1][1]).not.toHaveProperty('local');
     } finally {
       delete process.env.CURSOR_API_KEY;
       jest.clearAllMocks();

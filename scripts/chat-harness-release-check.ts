@@ -13,8 +13,9 @@
  *   rate (<= 1%, with LocalAgentStore escalation > 2% over a week outside
  *   deploys), post-deploy recreated-turn rate (<= 5% when a deploy occurred in
  *   the window, otherwise flags "post-deploy 5% bound is not yet verified"),
- *   Apex-controlled failure rate (<= 1%), and per-reason recreation share
- *   limits across all 6 `HARNESS_RECREATE_REASONS`.
+ *   Apex-controlled failure rate (<= 1%), per-reason recreation share limits
+ *   across all 8 `HARNESS_RECREATE_REASONS`, and zero-tolerance alerting for
+ *   any rebuild recording `recreateReason === 'unknown'`.
  *
  * Privacy (BR-007 / PBI-019 NFR):
  *   Outputs only area ids, target names, numeric timings/rates/counts,
@@ -115,9 +116,11 @@ export interface BaselineAreaEntry {
 export interface BaselineDocument {
   schemaVersion?: number;
   sdkVersion?: string;
+  sdkReconnectDetectionMs?: number;
   windowStart?: string;
   windowEnd?: string;
   deployInWindow?: boolean;
+  deployWindowNote?: string;
   areas?: Record<string, BaselineAreaEntry | undefined>;
 }
 
@@ -162,7 +165,8 @@ export type ReleaseCheckFailureCode =
   | 'MISSING_PRODUCTION_INPUT'
   | 'PRODUCTION_TARGET_FAILED'
   | 'ESCALATION_TRIGGERED'
-  | 'RECREATE_REASON_LIMIT_EXCEEDED';
+  | 'RECREATE_REASON_LIMIT_EXCEEDED'
+  | 'UNKNOWN_RECREATE_REASON';
 
 export interface ReleaseCheckFailure {
   gate: 'baseline' | 'ci' | 'production';
@@ -180,6 +184,7 @@ export interface ReleaseCheckResult {
   flags: string[];
   escalationTriggered: boolean;
   postDeployVerified: boolean;
+  unknownReasonAlert: boolean;
 }
 
 export interface ParsedCliArgs {
@@ -303,10 +308,25 @@ export function evaluateChatHarnessReleaseCheck(
   const lines: string[] = [];
   let escalationTriggered = false;
   let postDeployVerified = false;
+  let unknownReasonAlert = false;
 
   const sdkVersion = sanitizeSdkVersion(input.baseline?.sdkVersion);
+  const rawReconnectDetectionMs = input.baseline?.sdkReconnectDetectionMs;
+  let reconnectDetectionSuffix = '';
+  if (rawReconnectDetectionMs !== undefined) {
+    if (isNonNegativeFinite(rawReconnectDetectionMs)) {
+      reconnectDetectionSuffix = `, sdkReconnectDetectionMs=${rawReconnectDetectionMs}`;
+    } else {
+      failures.push({
+        gate: 'baseline',
+        target: 'sdk_reconnect_detection_ms',
+        code: 'INVALID_MEASUREMENT',
+        message: 'Baseline sdkReconnectDetectionMs must be a non-negative finite number',
+      });
+    }
+  }
   lines.push(
-    `Chat Harness Release Check (mode=${mode}, areas=${HARNESS_AREA_IDS.length}, baselineSdk=${sdkVersion})`,
+    `Chat Harness Release Check (mode=${mode}, areas=${HARNESS_AREA_IDS.length}, baselineSdk=${sdkVersion}${reconnectDetectionSuffix})`,
   );
   lines.push('');
 
@@ -614,12 +634,12 @@ export function evaluateChatHarnessReleaseCheck(
       );
       lines.push('');
 
-      // 5. Recreated turns by reason (all 6 HARNESS_RECREATE_REASONS)
+      // 5. Recreated turns by reason (all 8 HARNESS_RECREATE_REASONS; zero tolerance on 'unknown')
       lines.push('### Recreated Turns by Reason');
       lines.push(
-        `${pad('Reason', 18)} | ${pad('Value', 12)} | ${pad('Share', 10)} | ${pad('Limit', 12)} | Status`,
+        `${pad('Reason', 26)} | ${pad('Value', 12)} | ${pad('Share', 10)} | ${pad('Limit', 12)} | Status`,
       );
-      lines.push('-'.repeat(70));
+      lines.push('-'.repeat(78));
 
       const rawValues: Record<HarnessRecreateReason, number> = {
         deploy: 0,
@@ -628,6 +648,8 @@ export function evaluateChatHarnessReleaseCheck(
         'sdk-version': 0,
         'idle-eviction': 0,
         unknown: 0,
+        'connection-lost': 0,
+        'warm-first-event-timeout': 0,
       };
       let totalRaw = 0;
       let hasAnyCountAboveOne = false;
@@ -658,7 +680,8 @@ export function evaluateChatHarnessReleaseCheck(
         const share =
           totalRaw === 0 ? 0 : treatedAsCounts ? raw / totalRaw : raw;
         const limit = prod.reasonShareLimits?.[reason];
-        let limitText = 'none';
+        const valueText = treatedAsCounts ? String(raw) : formatPct(raw);
+        let limitText = reason === 'unknown' ? '== 0' : 'none';
         let status = 'PASS';
 
         if (limit !== undefined) {
@@ -672,22 +695,34 @@ export function evaluateChatHarnessReleaseCheck(
               message: `Share limit for recreate reason ${reason} is invalid`,
             });
           } else {
-            limitText = `<= ${formatPct(limit)}`;
+            limitText = reason === 'unknown' ? '== 0' : `<= ${formatPct(limit)}`;
             if (share > limit) {
               status = 'FAIL';
               failures.push({
                 gate: 'production',
                 target: reason,
                 code: 'RECREATE_REASON_LIMIT_EXCEEDED',
-                message: `Recreate reason ${reason}: share ${formatPct(share)} exceeds limit ${limitText}`,
+                message: `Recreate reason ${reason}: share ${formatPct(share)} exceeds limit <= ${formatPct(limit)}`,
               });
             }
           }
         }
 
-        const valueText = treatedAsCounts ? String(raw) : formatPct(raw);
+        if (reason === 'unknown' && raw > 0) {
+          unknownReasonAlert = true;
+          status = 'FAIL (ALERT)';
+          const unknownAlert = `ALERT: unknown recreate reason reported (${valueText}, share ${formatPct(share)}); zero tolerance requires 0 unknown rebuilds`;
+          flags.push(unknownAlert);
+          failures.push({
+            gate: 'production',
+            target: 'unknown',
+            code: 'UNKNOWN_RECREATE_REASON',
+            message: unknownAlert,
+          });
+        }
+
         lines.push(
-          `${pad(reason, 18)} | ${pad(valueText, 12)} | ${pad(formatPct(share), 10)} | ${pad(limitText, 12)} | ${status}`,
+          `${pad(reason, 26)} | ${pad(valueText, 12)} | ${pad(formatPct(share), 10)} | ${pad(limitText, 12)} | ${status}`,
         );
       }
       lines.push('');
@@ -715,7 +750,7 @@ export function evaluateChatHarnessReleaseCheck(
   }
 
   lines.push(
-    `Result: ${ok ? 'PASS' : 'FAIL'} (exitCode=${exitCode}, failures=${failures.length}, escalationTriggered=${escalationTriggered}, postDeployVerified=${postDeployVerified})`,
+    `Result: ${ok ? 'PASS' : 'FAIL'} (exitCode=${exitCode}, failures=${failures.length}, escalationTriggered=${escalationTriggered}, postDeployVerified=${postDeployVerified}, unknownReasonAlert=${unknownReasonAlert})`,
   );
 
   return {
@@ -726,6 +761,7 @@ export function evaluateChatHarnessReleaseCheck(
     flags,
     escalationTriggered,
     postDeployVerified,
+    unknownReasonAlert,
   };
 }
 

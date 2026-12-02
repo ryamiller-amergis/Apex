@@ -90,7 +90,7 @@ const BASE_SPEC: DurableInteractiveTurnSpecification = {
 const VALID_HARNESS_SPEC: FrozenHarnessSpec = {
   area: 'agent-home',
   version: 1,
-  toolAllowlist: ['Read', 'Grep'],
+  toolAllowlist: ['read', 'grep'],
   customTools: [
     {
       name: 'propose_prd_diff',
@@ -363,10 +363,13 @@ describe('TBI-006 DoD-2: state frame, snapshot, context refs, and recreate reaso
       'recreating',
       'running',
       'summarizing',
+      'sdk-reconnecting',
     ]);
     for (const phase of HARNESS_AGENT_PHASES) {
       expect(isHarnessAgentPhase(phase)).toBe(true);
     }
+    expect(isHarnessAgentPhase('sdk-reconnecting')).toBe(true);
+    expect(isHarnessAgentPhase('unknown-future-phase')).toBe(false);
     expect(isHarnessAgentPhase('stopped')).toBe(false);
   });
 
@@ -393,7 +396,7 @@ describe('TBI-006 DoD-2: state frame, snapshot, context refs, and recreate reaso
     expect(isHarnessContextRef(null)).toBe(false);
   });
 
-  it('validates recreation reasons', () => {
+  it('VT-01 / TBI-012 DoD-0, DoD-1: validates recreation reasons including SDK 1.5.3 additions', () => {
     expect(HARNESS_RECREATE_REASONS).toEqual([
       'deploy',
       'folder-change',
@@ -401,11 +404,43 @@ describe('TBI-006 DoD-2: state frame, snapshot, context refs, and recreate reaso
       'sdk-version',
       'idle-eviction',
       'unknown',
+      'connection-lost',
+      'warm-first-event-timeout',
     ]);
     for (const reason of HARNESS_RECREATE_REASONS) {
       expect(isHarnessRecreateReason(reason)).toBe(true);
     }
+    expect(isHarnessRecreateReason('connection-lost')).toBe(true);
+    expect(isHarnessRecreateReason('warm-first-event-timeout')).toBe(true);
     expect(isHarnessRecreateReason('manual')).toBe(false);
+  });
+
+  it('VT-01 / TBI-012 DoD-0: exposes optional failureCategory and retryAfterSeconds on HarnessMessageFailureState and SSE contracts', () => {
+    const failure: import('../../../shared/types/chatHarness').HarnessMessageFailureState = {
+      runId: RUN_ID,
+      reason: 'Rate limited',
+      failedAt: '2026-12-02T15:52:32.000Z',
+      failureCategory: 'rate_limited',
+      retryAfterSeconds: 30,
+    };
+    const retrying: import('../../../shared/types/chat').SseRetryingEvent = {
+      type: 'retrying',
+      attempt: 1,
+      maxAttempts: 3,
+      reason: 'sdk-reconnecting',
+    };
+    const errorEvent: import('../../../shared/types/chat').SseErrorEvent = {
+      type: 'error',
+      error: 'Rate limited',
+      errorCode: 'fatal',
+      failureCategory: 'rate_limited',
+      retryAfterSeconds: 30,
+    };
+    expect(failure.failureCategory).toBe('rate_limited');
+    expect(failure.retryAfterSeconds).toBe(30);
+    expect(retrying.reason).toBe('sdk-reconnecting');
+    expect(errorEvent.failureCategory).toBe('rate_limited');
+    expect(errorEvent.retryAfterSeconds).toBe(30);
   });
 });
 

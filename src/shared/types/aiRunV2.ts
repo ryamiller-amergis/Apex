@@ -101,6 +101,8 @@ export const AI_RUN_V2_FAILURE_CATEGORIES = [
   'tool_timeout',
   'worker_start_failed',
   'validation_failed',
+  'rate_limited',
+  'mcp_server_blocked',
 ] as const;
 export type AiRunV2FailureCategory =
   (typeof AI_RUN_V2_FAILURE_CATEGORIES)[number];

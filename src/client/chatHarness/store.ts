@@ -3,6 +3,7 @@ import type {
   ChatMessage,
   SseEvent,
 } from '../../shared/types/chat';
+import { isHarnessAgentPhase } from '../../shared/types/chatHarness';
 import {
   formatHarnessReceipt,
   type ConnectionState,
@@ -115,9 +116,9 @@ function createInitialRuntimeState(
   };
 }
 
-function phaseProgressLabel(
+export function phaseProgressLabel(
   phase: HarnessAgentPhase,
-  currentLabel: string | null,
+  currentLabel: string | null = null,
 ): string | null {
   switch (phase) {
     case 'starting':
@@ -125,6 +126,7 @@ function phaseProgressLabel(
     case 'resuming':
       return 'Resuming…';
     case 'recreating':
+    case 'sdk-reconnecting':
       return 'Reconnecting…';
     case 'summarizing':
       return SUMMARY_RUNNING_TEXT;
@@ -134,6 +136,8 @@ function phaseProgressLabel(
         : currentLabel;
     case 'idle':
       return null;
+    default:
+      return currentLabel;
   }
 }
 
@@ -346,6 +350,10 @@ export function createChatHarnessStore(
       }
     }
 
+    const nextPhase = isHarnessAgentPhase(snapshot.state.phase)
+      ? snapshot.state.phase
+      : state.phase;
+
     setState({
       ...state,
       snapshotLoaded: true,
@@ -354,11 +362,11 @@ export function createChatHarnessStore(
       canWrite: nextCanWrite,
       status: nextStatus,
       activeRunId: snapshot.state.activeRunId,
-      phase: snapshot.state.phase,
+      phase: nextPhase,
       harnessArea: snapshot.state.harnessArea,
       latestSummary: nextLatestSummary,
       summaryNotice: deriveSummaryNotice(
-        snapshot.state.phase,
+        nextPhase,
         nextLatestSummary,
         state.summaryNotice,
       ),
@@ -383,7 +391,7 @@ export function createChatHarnessStore(
           }
         : {
             progressLabel: phaseProgressLabel(
-              snapshot.state.phase,
+              nextPhase,
               state.progressLabel,
             ),
           }),
@@ -442,8 +450,12 @@ export function createChatHarnessStore(
       }
     }
 
+    const nextPhase = isHarnessAgentPhase(serverState.phase)
+      ? serverState.phase
+      : state.phase;
+
     const nextProgressLabel = isRunning
-      ? phaseProgressLabel(serverState.phase, state.progressLabel)
+      ? phaseProgressLabel(nextPhase, state.progressLabel)
       : hasPendingTurnCommand
         ? state.progressLabel
         : null;
@@ -452,14 +464,14 @@ export function createChatHarnessStore(
       ...state,
       status: nextStatus,
       activeRunId: serverState.activeRunId,
-      phase: serverState.phase,
+      phase: nextPhase,
       harnessArea: serverState.harnessArea,
       latestSummary: serverState.latestSummary,
       canWrite: serverState.canWrite ?? state.canWrite,
       pendingCommands: nextPending,
       stopping: isRunning ? state.stopping : false,
       summaryNotice: deriveSummaryNotice(
-        serverState.phase,
+        nextPhase,
         serverState.latestSummary,
         state.summaryNotice,
       ),

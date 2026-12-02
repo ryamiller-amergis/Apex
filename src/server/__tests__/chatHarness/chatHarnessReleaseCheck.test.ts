@@ -54,6 +54,7 @@ interface BaselineAreaEntry {
 interface BaselineDocument {
   schemaVersion?: number;
   sdkVersion?: string;
+  sdkReconnectDetectionMs?: number;
   windowStart?: string;
   windowEnd?: string;
   deployInWindow?: boolean;
@@ -106,11 +107,20 @@ interface ReleaseCheckResult {
   flags: string[];
   escalationTriggered: boolean;
   postDeployVerified: boolean;
+  unknownReasonAlert: boolean;
 }
 
 interface ReleaseCheckModule {
   CI_TIMING_THRESHOLDS_MS: Readonly<Record<CiTimingTarget, number>>;
   CI_TIMING_TARGETS: readonly CiTimingTarget[];
+  PRODUCTION_THRESHOLDS: Readonly<{
+    minFullMemoryShare: number;
+    maxWeeklyRecreatedRate: number;
+    weeklyEscalationRecreatedRate: number;
+    escalationWindowDays: number;
+    maxPostDeployRecreatedRate: number;
+    maxApexControlledFailureRate: number;
+  }>;
   evaluateChatHarnessReleaseCheck: (input: ReleaseCheckInput) => ReleaseCheckResult;
   runReleaseCheckCli: (argv: string[]) => ReleaseCheckResult;
 }
@@ -516,5 +526,172 @@ describe('scripts/chat-harness-release-check (S11 / PBI-019 VT-33..VT-37)', () =
     ]);
     expect(missingProdResult.ok).toBe(false);
     expect(missingProdResult.exitCode).toBe(1);
+  });
+});
+
+describe('scripts/chat-harness-release-check (FEAT-003 S8 / TBI-015 / PBI-012 VT-22..VT-24)', () => {
+  it('VT-22 / TBI-015 DoD-0,DoD-2,DoD-3 / PBI-012 AC-0: checked-in baseline records sdkVersion 1.5.3 and sdkReconnectDetectionMs 30000 and passes release check against 1% failure limit', () => {
+    const { evaluateChatHarnessReleaseCheck, PRODUCTION_THRESHOLDS } =
+      loadReleaseCheckModule();
+    const baseline = loadCheckedInBaseline();
+
+    expect(baseline.sdkVersion).toBe('1.5.3');
+    expect(baseline.sdkReconnectDetectionMs).toBe(30_000);
+    expect(PRODUCTION_THRESHOLDS.maxApexControlledFailureRate).toBe(0.01);
+    expect(PRODUCTION_THRESHOLDS.maxPostDeployRecreatedRate).toBe(0.05);
+
+    const result = evaluateChatHarnessReleaseCheck({
+      baseline,
+      ci: makePassingCiInput(),
+      production: makePassingProdInput({
+        apexControlledFailureRate: 0.008,
+        recreatedByReason: {
+          deploy: 10,
+          'folder-change': 2,
+          'replica-move': 1,
+          'sdk-version': 0,
+          'idle-eviction': 4,
+          unknown: 0,
+          'connection-lost': 2,
+          'warm-first-event-timeout': 1,
+        },
+        reasonShareLimits: {
+          'replica-move': 0.25,
+          'connection-lost': 0.25,
+          'warm-first-event-timeout': 0.25,
+        },
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.failures).toEqual([]);
+    expect(result.unknownReasonAlert).toBe(false);
+    expect(result.report).toContain('baselineSdk=1.5.3');
+    expect(result.report).toContain('sdkReconnectDetectionMs=30000');
+    for (const reason of HARNESS_RECREATE_REASONS) {
+      expect(result.report).toContain(reason);
+    }
+  });
+
+  it('VT-23 / TBI-015 DoD-1 / PBI-012 AC-3: fails and raises a blocking alert whenever production export reports >= 1 rebuild with unknown reason (zero tolerance)', () => {
+    const { evaluateChatHarnessReleaseCheck } = loadReleaseCheckModule();
+
+    // Case 1: count = 1, even when reasonShareLimits omits unknown or sets a lenient limit
+    const withLenientLimit = evaluateChatHarnessReleaseCheck({
+      baseline: loadCheckedInBaseline(),
+      ci: makePassingCiInput(),
+      production: makePassingProdInput({
+        recreatedByReason: {
+          deploy: 18,
+          'folder-change': 1,
+          'replica-move': 0,
+          'sdk-version': 0,
+          'idle-eviction': 0,
+          unknown: 1,
+          'connection-lost': 0,
+          'warm-first-event-timeout': 0,
+        },
+        reasonShareLimits: {
+          unknown: 0.25,
+        },
+      }),
+    });
+
+    expect(withLenientLimit.ok).toBe(false);
+    expect(withLenientLimit.exitCode).toBe(1);
+    expect(withLenientLimit.unknownReasonAlert).toBe(true);
+    expect(
+      withLenientLimit.failures.some(
+        (f) => f.code === 'UNKNOWN_RECREATE_REASON' && f.target === 'unknown',
+      ),
+    ).toBe(true);
+    expect(
+      withLenientLimit.flags.some((flag) => /unknown/i.test(flag)),
+    ).toBe(true);
+    expect(withLenientLimit.report).toMatch(/unknown[\s\S]*FAIL/);
+
+    // Case 2: count = 1 with no reasonShareLimits at all (must never pass silently)
+    const withoutLimits = evaluateChatHarnessReleaseCheck({
+      baseline: loadCheckedInBaseline(),
+      ci: makePassingCiInput(),
+      production: makePassingProdInput({
+        recreatedByReason: {
+          deploy: 9,
+          unknown: 1,
+        },
+        reasonShareLimits: undefined,
+      }),
+    });
+
+    expect(withoutLimits.ok).toBe(false);
+    expect(withoutLimits.exitCode).toBe(1);
+    expect(withoutLimits.unknownReasonAlert).toBe(true);
+    expect(
+      withoutLimits.failures.some(
+        (f) => f.code === 'UNKNOWN_RECREATE_REASON' && f.target === 'unknown',
+      ),
+    ).toBe(true);
+
+    // Case 3: fractional rate > 0 in rate-only mode also triggers zero-tolerance alert
+    const fractionalUnknown = evaluateChatHarnessReleaseCheck({
+      baseline: loadCheckedInBaseline(),
+      ci: makePassingCiInput(),
+      production: makePassingProdInput({
+        recreatedByReason: {
+          deploy: 0.4,
+          'connection-lost': 0.1,
+          unknown: 0.01,
+        },
+        reasonShareLimits: undefined,
+      }),
+    });
+
+    expect(fractionalUnknown.ok).toBe(false);
+    expect(fractionalUnknown.exitCode).toBe(1);
+    expect(fractionalUnknown.unknownReasonAlert).toBe(true);
+    expect(
+      fractionalUnknown.failures.some(
+        (f) => f.code === 'UNKNOWN_RECREATE_REASON' && f.target === 'unknown',
+      ),
+    ).toBe(true);
+  });
+
+  it('VT-24 / PBI-012 AC-2: raises no unknown-reason alert when production export has 0 unknown rebuilds across all 8 recreate reasons', () => {
+    const { evaluateChatHarnessReleaseCheck } = loadReleaseCheckModule();
+
+    const result = evaluateChatHarnessReleaseCheck({
+      baseline: loadCheckedInBaseline(),
+      ci: makePassingCiInput(),
+      production: makePassingProdInput({
+        recreatedByReason: {
+          deploy: 10,
+          'folder-change': 2,
+          'replica-move': 1,
+          'sdk-version': 1,
+          'idle-eviction': 3,
+          unknown: 0,
+          'connection-lost': 2,
+          'warm-first-event-timeout': 1,
+        },
+        reasonShareLimits: {
+          'replica-move': 0.25,
+          'connection-lost': 0.25,
+          'warm-first-event-timeout': 0.25,
+        },
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.unknownReasonAlert).toBe(false);
+    expect(
+      result.failures.some((f) => f.code === 'UNKNOWN_RECREATE_REASON'),
+    ).toBe(false);
+    expect(result.flags.some((flag) => /unknown/i.test(flag))).toBe(false);
+    expect(HARNESS_RECREATE_REASONS).toHaveLength(8);
+    for (const reason of HARNESS_RECREATE_REASONS) {
+      expect(result.report).toContain(reason);
+    }
   });
 });

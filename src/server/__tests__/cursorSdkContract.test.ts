@@ -13,15 +13,15 @@ const fixturePath = path.join(
   repoRoot,
   'scripts',
   'cursor-sdk-contract',
-  'cursor-sdk-1.4.0.contract.json'
+  'cursor-sdk-1.5.3.contract.json'
 );
 
 function readJson(filePath: string): unknown {
   return JSON.parse(readFileSync(filePath, 'utf8'));
 }
 
-describe('Cursor SDK installed contract (TBI-001)', () => {
-  it('DoD-0 VT-01 — manifest and lock pin SDK 1.4.0 exactly', () => {
+describe('Cursor SDK installed contract (TBI-011 / TBI-012)', () => {
+  it('TBI-011 DoD-0 / VT-03 — manifest and lock pin SDK 1.5.3 exactly', () => {
     const manifest = readJson(path.join(repoRoot, 'package.json')) as {
       dependencies: Record<string, string>;
     };
@@ -32,12 +32,12 @@ describe('Cursor SDK installed contract (TBI-001)', () => {
       >;
     };
 
-    expect(manifest.dependencies['@cursor/sdk']).toBe('1.4.0');
-    expect(lock.packages[''].dependencies?.['@cursor/sdk']).toBe('1.4.0');
-    expect(lock.packages['node_modules/@cursor/sdk'].version).toBe('1.4.0');
+    expect(manifest.dependencies['@cursor/sdk']).toBe('1.5.3');
+    expect(lock.packages[''].dependencies?.['@cursor/sdk']).toBe('1.5.3');
+    expect(lock.packages['node_modules/@cursor/sdk'].version).toBe('1.5.3');
   });
 
-  it('DoD-0 — 1.4.0 drops CursorSDK and exports Agent and Cursor', async () => {
+  it('TBI-011 DoD-0 — 1.5.3 drops CursorSDK and exports Agent and Cursor', async () => {
     const sdk = (await import('@cursor/sdk')) as {
       CursorSDK?: unknown;
       Agent?: unknown;
@@ -48,7 +48,7 @@ describe('Cursor SDK installed contract (TBI-001)', () => {
     expect(typeof sdk.Cursor).toBe('function');
   });
 
-  it('VT-02 — generated Agent/LocalAgent/sandbox/settings snapshot matches fixture', () => {
+  it('TBI-012 DoD-2 / VT-03 — generated Agent/LocalAgent/sandbox/settings snapshot matches 1.5.3 fixture', () => {
     const generated = spawnSync(process.execPath, [generatorPath, '--stdout'], {
       cwd: repoRoot,
       encoding: 'utf8',
@@ -67,7 +67,7 @@ describe('Cursor SDK installed contract (TBI-001)', () => {
     expect(snapshot).toEqual(readJson(fixturePath));
     expect(snapshot.package).toEqual({
       name: '@cursor/sdk',
-      version: '1.4.0',
+      version: '1.5.3',
     });
 
     for (const area of ['Agent', 'LocalAgent', 'sandbox', 'trustedSettings']) {
