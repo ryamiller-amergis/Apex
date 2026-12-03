@@ -624,8 +624,8 @@ export function resolveRepoCacheMinFreeBytes(env: NodeJS.ProcessEnv = process.en
 }
 
 /**
- * Room a cold clone needs; the largest mirror (MaxView) is about 6.8 GiB.
- * `REPO_CACHE_MIN_FREE_BYTES` overrides it for a host whose volume is smaller than the default.
+ * Free space a cold clone needs before it starts. `REPO_CACHE_MIN_FREE_BYTES` overrides it
+ * for a host whose volume is smaller than the default.
  */
 export const REPO_CACHE_MIN_FREE_BYTES = resolveRepoCacheMinFreeBytes();
 
