@@ -24,6 +24,7 @@ import {
   validateHarnessContext,
   type AreaProfileResolverDeps,
 } from '../../services/chatHarness/areaProfileResolver';
+import { isSdkToolName } from '../../services/cursorToolNames';
 
 const REPO_ROOT = resolve(__dirname, '../../../..');
 
@@ -483,7 +484,7 @@ describe('Safety rules (3-rule table-driven verification across all 12 areas)', 
   });
 
   it.each(HARNESS_AREA_IDS)(
-    'enforces all 3 safety rules on %s (settingSources=[], shell=none with Shell disallowed, repositoryCode=none excludes repo tools)',
+    'enforces all 3 safety rules on %s (settingSources=[], shell=none with shell disallowed, repositoryCode=none excludes repo tools)',
     (area) => {
       const profile = getAreaProfile(area);
 
@@ -492,8 +493,8 @@ describe('Safety rules (3-rule table-driven verification across all 12 areas)', 
 
       // Rule 2: Shell is disabled until SDK supports explicit env scrubbing
       expect(profile.safety.shell).toBe('none');
-      expect(profile.disallowedTools).toContain('Shell');
-      expect(profile.toolAllowlist).not.toContain('Shell');
+      expect(profile.disallowedTools).toContain('shell');
+      expect(profile.toolAllowlist).not.toContain('shell');
 
       // Rule 3: repositoryCode='none' areas exclude all repository read/search tools
       if (area === 'interview' || area === 'build-intake') {
@@ -507,6 +508,103 @@ describe('Safety rules (3-rule table-driven verification across all 12 areas)', 
       }
     },
   );
+});
+
+describe('VT-05 / VT-06 / VT-09 (PBI-007 AC-0, PBI-008 AC-0..2, TBI-007 DoD-0..3): exact @cursor/sdk ToolName enforcement', () => {
+  it('VT-05: all 12 AREA_PROFILES pass assertAreaProfile, disallow "shell" when shell="none", and list only valid SDK ToolName values', () => {
+    expect(AREA_PROFILES.size).toBe(12);
+    for (const [area, profile] of AREA_PROFILES.entries()) {
+      expect(() => assertAreaProfile(profile)).not.toThrow();
+      if (profile.safety.shell === 'none') {
+        expect(profile.disallowedTools).toContain('shell');
+        expect(profile.toolAllowlist).not.toContain('shell');
+      }
+      for (const tool of profile.toolAllowlist) {
+        expect(isSdkToolName(tool)).toBe(true);
+      }
+      for (const tool of profile.disallowedTools) {
+        expect(isSdkToolName(tool)).toBe(true);
+      }
+      expect(profile.area).toBe(area);
+    }
+  });
+
+  it.each(['Shell', 'SemanticSearch'])(
+    'VT-06 (PBI-008 AC-1): rejects interview profile with unknown disallowed tool %j naming area and tool',
+    (badTool) => {
+      const interview = getAreaProfile('interview');
+      const invalid = {
+        ...interview,
+        disallowedTools: [badTool],
+      } as unknown as AreaProfile;
+
+      expect(() => assertAreaProfile(invalid)).toThrow(HarnessProfileError);
+      try {
+        assertAreaProfile(invalid);
+      } catch (error) {
+        expect(error).toBeInstanceOf(HarnessProfileError);
+        const profileError = error as HarnessProfileError;
+        expect(profileError.code).toBe('invalid-profile');
+        expect(profileError.field).toBe('disallowedTools');
+        expect(profileError.message).toContain('interview');
+        expect(profileError.message).toContain(badTool);
+      }
+    },
+  );
+
+  it('VT-06 (TBI-007 DoD-1): rejects profile with unknown tool in toolAllowlist naming area and tool', () => {
+    const home = getAreaProfile('agent-home');
+    const invalid = {
+      ...home,
+      toolAllowlist: ['Read'],
+    } as unknown as AreaProfile;
+
+    expect(() => assertAreaProfile(invalid)).toThrow(HarnessProfileError);
+    try {
+      assertAreaProfile(invalid);
+    } catch (error) {
+      expect(error).toBeInstanceOf(HarnessProfileError);
+      const profileError = error as HarnessProfileError;
+      expect(profileError.code).toBe('invalid-profile');
+      expect(profileError.field).toBe('toolAllowlist');
+      expect(profileError.message).toContain('agent-home');
+      expect(profileError.message).toContain('Read');
+    }
+  });
+
+  it('VT-06 (PBI-008 AC-2): accepts empty disallowedTools and toolAllowlist when safety allows', () => {
+    const home = getAreaProfile('agent-home');
+    const scrubbedWithEmptyLists: AreaProfile = {
+      ...home,
+      toolAllowlist: [],
+      disallowedTools: [],
+      safety: {
+        ...home.safety,
+        shell: 'scrubbed',
+      },
+    };
+
+    expect(() => assertAreaProfile(scrubbedWithEmptyLists)).not.toThrow();
+  });
+
+  it('VT-09 (PBI-007 AC-0, TBI-007 DoD-0): interview and build-intake disallow "shell" and all 5 lowercase REPOSITORY_CODE_TOOLS', () => {
+    expect(REPOSITORY_CODE_TOOLS).toEqual([
+      'read',
+      'grep',
+      'glob',
+      'ls',
+      'semSearch',
+    ]);
+
+    for (const area of ['interview', 'build-intake'] as const) {
+      const profile = getAreaProfile(area);
+      expect(profile.toolAllowlist).toEqual([]);
+      expect(profile.disallowedTools).toContain('shell');
+      for (const repoTool of ['read', 'grep', 'glob', 'ls', 'semSearch']) {
+        expect(profile.disallowedTools).toContain(repoTool);
+      }
+    }
+  });
 });
 
 describe('validateHarnessContext', () => {

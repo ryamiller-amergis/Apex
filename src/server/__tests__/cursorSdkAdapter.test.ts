@@ -7,20 +7,27 @@ const mockResumeAgent = jest.fn();
 const mockPrewarmWorkspace = jest.fn();
 const mockCreateAgentPlatform = jest.fn();
 
-jest.mock('@cursor/sdk', () => ({
-  Agent: {
-    create: (...args: unknown[]) => mockCreateAgent(...args),
-    resume: (...args: unknown[]) => mockResumeAgent(...args),
-  },
-  createAgentPlatform: (...args: unknown[]) => mockCreateAgentPlatform(...args),
-}));
+jest.mock('@cursor/sdk', () => {
+  const actual = jest.requireActual('@cursor/sdk') as typeof import('@cursor/sdk');
+  return {
+    Agent: {
+      create: (...args: unknown[]) => mockCreateAgent(...args),
+      resume: (...args: unknown[]) => mockResumeAgent(...args),
+    },
+    createAgentPlatform: (...args: unknown[]) => mockCreateAgentPlatform(...args),
+    RateLimitError: actual.RateLimitError,
+  };
+});
 
+import { RateLimitError } from '@cursor/sdk';
 import {
   AdapterResumeStalledError,
   AdapterSpecificationError,
+  classifyAdapterError,
   createCursorSdkAdapter,
   deriveInteractiveCursorExecutionFields,
   deriveWorkerCursorExecutionFields,
+  type AdapterConnectionStateEvent,
   type AdapterSpecification,
 } from '../services/cursorSdkAdapter';
 import {
@@ -471,6 +478,7 @@ describe('cursorSdkAdapter no-policy validation and parity (TBI-002 NFR / VT-18)
         disallowedTools: [],
         settingSources: [],
         sandbox: { enabled: false },
+        reconnectGraceMs: 60_000,
       }),
     ).toBe(true);
     expect(
@@ -481,6 +489,7 @@ describe('cursorSdkAdapter no-policy validation and parity (TBI-002 NFR / VT-18)
         disallowedTools: [],
         settingSources: [],
         sandbox: { enabled: false },
+        reconnectGraceMs: 60_000,
       }),
     ).toBe(false);
   });
@@ -759,5 +768,451 @@ describe('cursorSdkAdapter no-policy validation and parity (TBI-002 NFR / VT-18)
       }),
     });
     expect(adapterDocOpts.disallowedTools).toBeUndefined();
+  });
+});
+
+describe('classifyAdapterError (FEAT-003 S3: PBI-009, PBI-010, TBI-016)', () => {
+  it('VT-05 / PBI-009 AC-0: classifies real SDK RateLimitError with retryAfterMs=30000 as rate_limited with retryAfterSeconds=30', () => {
+    const err = new RateLimitError('Too many requests', {
+      retryAfterMs: 30_000,
+    });
+    expect(classifyAdapterError(err, 1_765_000_000_000)).toEqual({
+      kind: 'rate_limited',
+      failureCategory: 'rate_limited',
+      retryAfterSeconds: 30,
+      detail: 'The AI service is busy. Try again in 30 seconds.',
+    });
+  });
+
+  it('VT-07 / PBI-009 AC-1: computes retryAfterSeconds from rateLimit.reset (Unix epoch seconds) when retryAfterMs is absent', () => {
+    const nowMs = 1_765_000_000_000;
+    const err = new RateLimitError('Quota exceeded', {
+      rateLimit: {
+        limit: 100,
+        remaining: 0,
+        reset: Math.floor(nowMs / 1000) + 45,
+      },
+    });
+    expect(classifyAdapterError(err, nowMs)).toEqual({
+      kind: 'rate_limited',
+      failureCategory: 'rate_limited',
+      retryAfterSeconds: 45,
+      detail: 'The AI service is busy. Try again in 45 seconds.',
+    });
+  });
+
+  it('VT-06 / PBI-009 AC-2: omits retryAfterSeconds and uses fallback detail when RateLimitError has no retryAfterMs or future reset', () => {
+    const nowMs = 1_765_000_000_000;
+    const noHints = new RateLimitError('Rate limited');
+    expect(classifyAdapterError(noHints, nowMs)).toEqual({
+      kind: 'rate_limited',
+      failureCategory: 'rate_limited',
+      detail: 'The AI service is busy. Try again shortly.',
+    });
+
+    const pastReset = new RateLimitError('Rate limited', {
+      rateLimit: { reset: Math.floor(nowMs / 1000) - 5 },
+    });
+    expect(classifyAdapterError(pastReset, nowMs)).toEqual({
+      kind: 'rate_limited',
+      failureCategory: 'rate_limited',
+      detail: 'The AI service is busy. Try again shortly.',
+    });
+  });
+
+  it('VT-09 / PBI-010 AC-0: classifies InlineMcpServersBlockedError and McpServerBlockedError with sanitized names and policyReason (no URLs/tokens)', () => {
+    const inlineBlocked = Object.assign(new Error('Inline MCP blocked'), {
+      name: 'InlineMcpServersBlockedError',
+      servers: [
+        { name: 'ado-skills', reason: 'disabled_by_team_policy' },
+        { name: 'ado-skills', reason: 'disabled_by_team_policy' },
+        {
+          name: 'https://internal.example/mcp?token=secret123',
+          reason: 'https://internal.example/mcp?token=secret123',
+        },
+        { name: 'github-mcp', message: 'Bearer secret-bearer' },
+      ],
+    });
+    expect(classifyAdapterError(inlineBlocked)).toEqual({
+      kind: 'mcp_server_blocked',
+      failureCategory: 'mcp_server_blocked',
+      detail: 'This MCP server is blocked by team policy. Ask an admin.',
+      blockedServerNames: ['ado-skills', 'github-mcp'],
+      policyReason: 'disabled_by_team_policy',
+    });
+
+    const singleBlocked = Object.assign(new Error('MCP server blocked'), {
+      name: 'McpServerBlockedError',
+      serverName: 'pendo-mcp',
+      reason: 'org_blocklist',
+    });
+    expect(classifyAdapterError(singleBlocked)).toEqual({
+      kind: 'mcp_server_blocked',
+      failureCategory: 'mcp_server_blocked',
+      detail: 'This MCP server is blocked by team policy. Ask an admin.',
+      blockedServerNames: ['pendo-mcp'],
+      policyReason: 'org_blocklist',
+    });
+  });
+
+  it('VT-11 / PBI-010 AC-2 & VT-25 / TBI-016: unwraps cause chain for wrapped RateLimitError and blocked MCP errors, and returns null for unrelated errors', () => {
+    const wrappedRateLimit = Object.assign(new Error('wait failed'), {
+      cause: Object.assign(new Error('429'), {
+        name: 'RateLimitError',
+        retryAfterMs: 12_000,
+      }),
+    });
+    expect(classifyAdapterError(wrappedRateLimit)).toEqual({
+      kind: 'rate_limited',
+      failureCategory: 'rate_limited',
+      retryAfterSeconds: 12,
+      detail: 'The AI service is busy. Try again in 12 seconds.',
+    });
+
+    const wrappedBlocked = Object.assign(new Error('wait failed'), {
+      cause: Object.assign(new Error('blocked'), {
+        name: 'McpServerBlockedError',
+        serverName: 'blocked-srv',
+      }),
+    });
+    expect(classifyAdapterError(wrappedBlocked)).toEqual({
+      kind: 'mcp_server_blocked',
+      failureCategory: 'mcp_server_blocked',
+      detail: 'This MCP server is blocked by team policy. Ask an admin.',
+      blockedServerNames: ['blocked-srv'],
+      policyReason: 'team_policy',
+    });
+
+    expect(
+      classifyAdapterError(
+        Object.assign(new Error('Connection stalled'), {
+          name: 'NetworkError',
+          code: 'connection_stalled',
+          isRetryable: true,
+        }),
+      ),
+    ).toBeNull();
+    expect(classifyAdapterError(null)).toBeNull();
+  });
+});
+
+describe('cursorSdkAdapter disallowedTools validation and forwarding (FEAT-002 S4: TBI-009, PBI-007, PBI-008)', () => {
+  const originalKey = process.env.CURSOR_API_KEY;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env.CURSOR_API_KEY = 'adapter-test-key';
+    mockCreateAgentPlatform.mockResolvedValue({
+      prewarmLocalWorkspace: (...args: unknown[]) => mockPrewarmWorkspace(...args),
+    });
+  });
+
+  afterAll(() => {
+    if (originalKey === undefined) delete process.env.CURSOR_API_KEY;
+    else process.env.CURSOR_API_KEY = originalKey;
+  });
+
+  it('VT-01 (PBI-007 AC-0, TBI-009 DoD-1/2/3): acquire without priorAgentBinding forwards disallowedTools to Agent.create', async () => {
+    mockCreateAgent.mockResolvedValueOnce(makeMockSdkAgent('agent-create-disallowed'));
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const acquired = await adapter.acquire(
+      baseSpec({
+        priorAgentBinding: null,
+        disallowedTools: ['shell', 'task'],
+      }),
+      {},
+    );
+
+    expect(acquired.mode).toBe('recreated');
+    expect(mockResumeAgent).not.toHaveBeenCalled();
+    expect(mockCreateAgent).toHaveBeenCalledTimes(1);
+    expect(mockCreateAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        disallowedTools: ['shell', 'task'],
+      }),
+    );
+  });
+
+  it('VT-02 (PBI-007 AC-2, TBI-009 DoD-1/2): acquire with priorAgentBinding forwards disallowedTools to Agent.resume and returns mode resumed', async () => {
+    mockResumeAgent.mockResolvedValueOnce(makeMockSdkAgent('agent-1'));
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const acquired = await adapter.acquire(
+      baseSpec({
+        priorAgentBinding: 'agent-1',
+        disallowedTools: ['shell', 'task'],
+      }),
+      {},
+    );
+
+    expect(acquired.mode).toBe('resumed');
+    expect(acquired.agentId).toBe('agent-1');
+    expect(mockCreateAgent).not.toHaveBeenCalled();
+    expect(mockResumeAgent).toHaveBeenCalledTimes(1);
+    expect(mockResumeAgent).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({
+        disallowedTools: ['shell', 'task'],
+      }),
+    );
+  });
+
+  it('VT-03 (PBI-007 AC-3, PBI-008 AC-3, TBI-009 DoD-0): acquire and prewarm with unknown disallowedTools throw AdapterSpecificationError before cache lookup or SDK calls', async () => {
+    mockCreateAgent.mockResolvedValueOnce(makeMockSdkAgent('agent-warm-valid'));
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const warmSeed = await adapter.acquire(baseSpec(), {});
+    expect(warmSeed.mode).toBe('recreated');
+    expect(mockCreateAgent).toHaveBeenCalledTimes(1);
+    mockCreateAgent.mockClear();
+
+    await expect(
+      adapter.acquire(
+        baseSpec({ disallowedTools: ['unknown-tool'] }),
+        {},
+      ),
+    ).rejects.toThrow(AdapterSpecificationError);
+
+    await expect(
+      adapter.acquire(
+        baseSpec({ disallowedTools: ['unknown-tool'] }),
+        {},
+      ),
+    ).rejects.toThrow(/unknown-tool/);
+
+    await expect(
+      adapter.prewarm(baseSpec({ disallowedTools: ['unknown-tool'] })),
+    ).rejects.toThrow(AdapterSpecificationError);
+
+    await expect(
+      adapter.prewarm(baseSpec({ disallowedTools: ['unknown-tool'] })),
+    ).rejects.toThrow(/unknown-tool/);
+
+    expect(mockCreateAgent).not.toHaveBeenCalled();
+    expect(mockResumeAgent).not.toHaveBeenCalled();
+    expect(mockPrewarmWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('VT-04 (PBI-008 AC-3, TBI-009 DoD-0): acquire rejects non-canonical SDK tool names in disallowedTools and toolAllowlist with AdapterSpecificationError', async () => {
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    await expect(
+      adapter.acquire(baseSpec({ disallowedTools: ['Shell'] }), {}),
+    ).rejects.toThrow(AdapterSpecificationError);
+    await expect(
+      adapter.acquire(baseSpec({ disallowedTools: ['Shell'] }), {}),
+    ).rejects.toThrow(/Shell/);
+
+    await expect(
+      adapter.acquire(baseSpec({ disallowedTools: ['SemanticSearch'] }), {}),
+    ).rejects.toThrow(AdapterSpecificationError);
+    await expect(
+      adapter.acquire(baseSpec({ disallowedTools: ['SemanticSearch'] }), {}),
+    ).rejects.toThrow(/SemanticSearch/);
+
+    await expect(
+      adapter.acquire(baseSpec({ toolAllowlist: ['Read'] }), {}),
+    ).rejects.toThrow(AdapterSpecificationError);
+    await expect(
+      adapter.acquire(baseSpec({ toolAllowlist: ['Read'] }), {}),
+    ).rejects.toThrow(/Read/);
+
+    expect(mockCreateAgent).not.toHaveBeenCalled();
+    expect(mockResumeAgent).not.toHaveBeenCalled();
+  });
+
+  it('VT-07 (PBI-008 AC-2, TBI-009 DoD-1): acquire with empty disallowedTools omits disallowedTools from Agent.create options', async () => {
+    mockCreateAgent.mockResolvedValueOnce(makeMockSdkAgent('agent-empty-disallowed'));
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const acquired = await adapter.acquire(
+      baseSpec({
+        priorAgentBinding: null,
+        disallowedTools: [],
+      }),
+      {},
+    );
+
+    expect(acquired.mode).toBe('recreated');
+    expect(mockCreateAgent).toHaveBeenCalledTimes(1);
+    const sdkOptions = mockCreateAgent.mock.calls[0][0];
+    expect(sdkOptions).not.toHaveProperty('disallowedTools');
+    expect(sdkOptions.disallowedTools).toBeUndefined();
+  });
+});
+
+describe('cursorSdkAdapter onConnectionState forwarding (FEAT-001 S3: TBI-002 / VT-10)', () => {
+  const originalKey = process.env.CURSOR_API_KEY;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env.CURSOR_API_KEY = 'adapter-test-key';
+    mockCreateAgentPlatform.mockResolvedValue({
+      prewarmLocalWorkspace: (...args: unknown[]) => mockPrewarmWorkspace(...args),
+    });
+  });
+
+  afterAll(() => {
+    if (originalKey === undefined) delete process.env.CURSOR_API_KEY;
+    else process.env.CURSOR_API_KEY = originalKey;
+  });
+
+  it('VT-10 (fresh create): forwards local.onConnectionStateChange and maps reconnecting (attempt + trigger) and connected events', async () => {
+    const sdkAgent = makeMockSdkAgent('agent-fresh-conn');
+    mockCreateAgent.mockResolvedValueOnce(sdkAgent);
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const handle = await adapter.acquire(baseSpec(), {});
+    expect(handle.mode).toBe('recreated');
+
+    const received: AdapterConnectionStateEvent[] = [];
+    await handle.send('First turn', {
+      onConnectionState: (event) => received.push(event),
+    });
+
+    expect(mockCreateAgent).toHaveBeenCalledTimes(1);
+    expect(mockResumeAgent).not.toHaveBeenCalled();
+    expect(sdkAgent.send).toHaveBeenCalledTimes(1);
+
+    const sendOpts = sdkAgent.send.mock.calls[0][1];
+    expect(typeof sendOpts.local?.onConnectionStateChange).toBe('function');
+
+    sendOpts.local.onConnectionStateChange({
+      state: 'reconnecting',
+      attempt: 1,
+      trigger: { errorClass: 'RetriableError', stallAborted: true },
+    });
+    sendOpts.local.onConnectionStateChange({
+      state: 'reconnecting',
+      attempt: 2,
+    });
+    sendOpts.local.onConnectionStateChange({ state: 'connected' });
+
+    expect(received).toEqual([
+      {
+        state: 'reconnecting',
+        attempt: 1,
+        trigger: { errorClass: 'RetriableError', stallAborted: true },
+      },
+      {
+        state: 'reconnecting',
+        attempt: 2,
+      },
+      {
+        state: 'connected',
+      },
+    ]);
+  });
+
+  it('VT-10 (warm reuse): forwards each new turn callback without leaking the prior turn callback', async () => {
+    const sdkAgent = makeMockSdkAgent('agent-warm-conn');
+    mockCreateAgent.mockResolvedValueOnce(sdkAgent);
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const firstHandle = await adapter.acquire(baseSpec({ requestId: 'req-1' }), {});
+    const turn1Events: AdapterConnectionStateEvent[] = [];
+    await firstHandle.send('Turn 1', {
+      onConnectionState: (event) => turn1Events.push(event),
+    });
+
+    const warmHandle = await adapter.acquire(baseSpec({ requestId: 'req-2' }), {});
+    expect(warmHandle.mode).toBe('warm');
+    expect(mockCreateAgent).toHaveBeenCalledTimes(1);
+    expect(mockResumeAgent).not.toHaveBeenCalled();
+
+    const turn2Events: AdapterConnectionStateEvent[] = [];
+    await warmHandle.send('Turn 2', {
+      onConnectionState: (event) => turn2Events.push(event),
+    });
+
+    const secondSendOpts = sdkAgent.send.mock.calls[1][1];
+    expect(secondSendOpts.idempotencyKey).toBe('req-2');
+    expect(typeof secondSendOpts.local?.onConnectionStateChange).toBe('function');
+
+    secondSendOpts.local.onConnectionStateChange({
+      state: 'reconnecting',
+      attempt: 3,
+      trigger: { stallAborted: true },
+    });
+    secondSendOpts.local.onConnectionStateChange({ state: 'connected' });
+
+    expect(turn1Events).toEqual([]);
+    expect(turn2Events).toEqual([
+      { state: 'reconnecting', attempt: 3, trigger: { stallAborted: true } },
+      { state: 'connected' },
+    ]);
+  });
+
+  it('VT-10 (Agent.resume): forwards local.onConnectionStateChange on the first send after resume with zero extra SDK calls', async () => {
+    const sdkAgent = makeMockSdkAgent('agent-resumed-conn');
+    mockResumeAgent.mockResolvedValueOnce(sdkAgent);
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const resumedHandle = await adapter.acquire(
+      baseSpec({ priorAgentBinding: 'agent-resumed-conn', requestId: 'req-resume-1' }),
+      {},
+    );
+    expect(resumedHandle.mode).toBe('resumed');
+
+    const received: AdapterConnectionStateEvent[] = [];
+    await resumedHandle.send('Continue after restart', {
+      onConnectionState: (event) => received.push(event),
+    });
+
+    expect(mockResumeAgent).toHaveBeenCalledTimes(1);
+    expect(mockCreateAgent).not.toHaveBeenCalled();
+    expect(sdkAgent.reload).not.toHaveBeenCalled();
+    expect(sdkAgent.send).toHaveBeenCalledTimes(1);
+
+    const sendOpts = sdkAgent.send.mock.calls[0][1];
+    expect(sendOpts.idempotencyKey).toBe('req-resume-1');
+    expect(typeof sendOpts.local?.onConnectionStateChange).toBe('function');
+
+    sendOpts.local.onConnectionStateChange({
+      state: 'reconnecting',
+      attempt: 1,
+      trigger: { errorClass: 'NetworkError' },
+    });
+    sendOpts.local.onConnectionStateChange({ state: 'connected' });
+
+    expect(received).toEqual([
+      {
+        state: 'reconnecting',
+        attempt: 1,
+        trigger: { errorClass: 'NetworkError' },
+      },
+      { state: 'connected' },
+    ]);
+  });
+
+  it('VT-10 (cloud agent & no callback): omits local options when callback is absent or agent is cloud-backed', async () => {
+    const localAgent = makeMockSdkAgent('agent-no-cb');
+    mockCreateAgent.mockResolvedValueOnce(localAgent);
+    const adapter = createCursorSdkAdapter({ cacheMax: 4 });
+
+    const localHandle = await adapter.acquire(baseSpec({ sessionKey: 'thread-no-cb' }), {});
+    await localHandle.send('No callback turn');
+
+    expect(localAgent.send).toHaveBeenCalledTimes(1);
+    expect(localAgent.send.mock.calls[0][1]).not.toHaveProperty('local');
+
+    const cloudAgent = makeMockSdkAgent('bc-cloud-agent-1');
+    mockResumeAgent.mockResolvedValueOnce(cloudAgent);
+    const cloudHandle = await adapter.acquire(
+      baseSpec({
+        sessionKey: 'thread-cloud',
+        priorAgentBinding: 'bc-cloud-agent-1',
+      }),
+      {},
+    );
+    const cloudEvents: AdapterConnectionStateEvent[] = [];
+    await cloudHandle.send('Cloud agent turn', {
+      onConnectionState: (event) => cloudEvents.push(event),
+    });
+
+    expect(cloudAgent.send).toHaveBeenCalledTimes(1);
+    expect(cloudAgent.send.mock.calls[0][1]).not.toHaveProperty('local');
+    expect(cloudEvents).toEqual([]);
   });
 });

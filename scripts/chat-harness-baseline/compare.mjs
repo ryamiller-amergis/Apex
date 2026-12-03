@@ -151,8 +151,15 @@ export function compareBaselines(baselineDoc, currentDoc) {
   const lines = [];
   let allPassed = true;
 
+  const reconnectSuffix =
+    typeof baselineDoc?.sdkReconnectDetectionMs === 'number' &&
+    Number.isFinite(baselineDoc.sdkReconnectDetectionMs) &&
+    baselineDoc.sdkReconnectDetectionMs >= 0
+      ? `, sdkReconnectDetectionMs=${baselineDoc.sdkReconnectDetectionMs}`
+      : '';
+
   lines.push(
-    `Chat Harness Baseline Comparison (SDK baseline=${baselineDoc?.sdkVersion ?? 'unknown'}, minSamples=${MIN_SAMPLES_FOR_P95})`,
+    `Chat Harness Baseline Comparison (SDK baseline=${baselineDoc?.sdkVersion ?? 'unknown'}${reconnectSuffix}, minSamples=${MIN_SAMPLES_FOR_P95})`,
   );
   if (baselineDoc?.deployWindowNote) {
     lines.push(`Deploy window note: ${baselineDoc.deployWindowNote}`);

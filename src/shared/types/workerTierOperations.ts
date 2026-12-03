@@ -55,7 +55,11 @@ export type WorkerTierSafePropertyKey =
   | 'stage'
   | 'area'
   | 'acquisitionMode'
-  | 'recreateReason';
+  | 'recreateReason'
+  | 'failureCode'
+  | 'retryAfterSeconds'
+  | 'blockedServerNames'
+  | 'policyReason';
 
 export interface WorkerTierTelemetryEventProperties {
   runId?: string;
@@ -71,6 +75,14 @@ export interface WorkerTierTelemetryEventProperties {
   acquisitionMode?: string;
   /** Reason a recreated interactive turn could not resume its prior agent. */
   recreateReason?: string;
+  /** Machine-readable failure code (e.g. `rate_limited`, `mcp_server_blocked`). */
+  failureCode?: string;
+  /** Positive retry delay in seconds (serialized as a string property). */
+  retryAfterSeconds?: string;
+  /** Comma-separated blocked MCP server names (never URLs or tokens). */
+  blockedServerNames?: string;
+  /** Policy reason code for blocked MCP servers or policy rejections. */
+  policyReason?: string;
 }
 
 /**

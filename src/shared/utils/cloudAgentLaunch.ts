@@ -1,4 +1,4 @@
-import { skillNameFromPath } from '../skillPaths';
+import { normalizeRepoRelativePath, skillNameFromPath } from '../skillPaths';
 import {
   DEFAULT_DEVELOPMENT_MODEL,
   DEFAULT_DEVELOPMENT_SKILL_PATH,
@@ -130,11 +130,33 @@ export function recommendGuidedJobSkill(input: {
   return recommendGuidedSiteSkill(input);
 }
 
+function isInstalledSkillPath(
+  skills: ReadonlyArray<Pick<CloudAgentSkillChoice, 'path'>>,
+  skillPath: string,
+): boolean {
+  const wanted = normalizeRepoRelativePath(skillPath);
+  return skills.some((skill) => normalizeRepoRelativePath(skill.path) === wanted);
+}
+
+/**
+ * The project's saved development skill wins when the repository has it installed.
+ * Otherwise the built-in names for the work item type are tried, then the saved skill
+ * even if it is missing, then dev-orchestrator as a last resort.
+ */
 export function recommendImplementationSkill(input: {
   workItemType: string;
   skills: ReadonlyArray<Pick<CloudAgentSkillChoice, 'name' | 'path'>>;
   configuredSkillPath?: string | null;
 }): { skillPath: string; skillName: string | null; reason: string } {
+  const configured = input.configuredSkillPath?.trim();
+  if (configured && isInstalledSkillPath(input.skills, configured)) {
+    return {
+      skillPath: configured,
+      skillName: skillNameFromPath(configured),
+      reason: `${input.workItemType} work uses the project's development skill.`,
+    };
+  }
+
   const preferences = IMPLEMENTATION_SKILL_PREFERENCES[input.workItemType] ?? ['dev-orchestrator'];
   for (const name of preferences) {
     const path = installedSkillPath(input.skills, name);
@@ -146,7 +168,6 @@ export function recommendImplementationSkill(input: {
     };
   }
 
-  const configured = input.configuredSkillPath?.trim();
   if (configured) {
     return {
       skillPath: configured,

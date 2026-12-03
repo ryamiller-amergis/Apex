@@ -17,9 +17,13 @@ import {
 import {
   createCursorSdkAdapter,
   deriveInteractiveCursorExecutionFields,
+  type AdapterConnectionStateEvent,
+  type AdapterReconnectTrigger,
   type AdapterSandboxSpecification,
   type McpServerConfig,
 } from '../cursorSdkAdapter';
+
+export type { AdapterConnectionStateEvent, AdapterReconnectTrigger };
 
 /** Live Cursor Agent handle that can serve multiple serialized `send` calls. */
 export interface InteractiveCursorAgentHandle {
@@ -43,6 +47,8 @@ export interface InteractiveCursorAgentHandle {
 
 export type InteractiveSendOptions = {
   onDelta?(update: unknown): Promise<void> | void;
+  /** Per-send local SDK transport retry state callback (not persisted across resumes). */
+  onConnectionState?: (event: AdapterConnectionStateEvent) => void;
   /** Tool proxy URLs carry a per-attempt token, so a reused agent needs this turn's set. */
   mcpServers?: Readonly<Record<string, McpServerConfig>>;
   /** Per-turn request id so warm cached handles forward the current run's id on every send. */
@@ -77,6 +83,12 @@ export type InteractiveCursorAcquireOptions = Readonly<{
   onProgress?: (label: string) => void;
 }>;
 
+export function serializeDisallowedToolsKey(
+  disallowedTools?: readonly string[],
+): string {
+  return [...new Set(disallowedTools ?? [])].sort().join(',');
+}
+
 export async function acquireInteractiveCursorAgent(
   input: InteractiveCursorAcquireInput,
   checkout: RepoReader,
@@ -108,9 +120,10 @@ export async function acquireInteractiveCursorAgent(
 
   const sessionKey = input.sessionKey?.trim() || input.workspaceRef || 'interactive';
   const paramsKey = serializeModelParamsKey(input.effort, input.modelParams);
+  const disallowedToolsSignature = serializeDisallowedToolsKey(disallowedTools);
   const compatibilityKey =
     input.compatibilityKey?.trim()
-    || `${input.model}|${paramsKey}|${input.workspaceRef}|${input.interviewPhase ?? 'none'}`;
+    || `${input.model}|${paramsKey}|${input.workspaceRef}|${input.interviewPhase ?? 'none'}|${disallowedToolsSignature}`;
   const requestId = input.requestId?.trim() || sessionKey;
 
   const acquired = await adapter.acquire(
@@ -147,6 +160,7 @@ export async function acquireInteractiveCursorAgent(
     send: async (prompt, sendOpts) =>
       (await acquired.send(prompt, {
         onDelta: sendOpts?.onDelta,
+        onConnectionState: sendOpts?.onConnectionState,
         mcpServers: sendOpts?.mcpServers,
         requestId: sendOpts?.requestId,
       })) as unknown as WorkerCursorExecutionRun,

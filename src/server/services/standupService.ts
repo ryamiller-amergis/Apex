@@ -505,12 +505,12 @@ export async function submitParticipant(participantId: string): Promise<void> {
 // ── Facilitator ───────────────────────────────────────────────────────────────
 
 const FACILITATOR_DISALLOWED_TOOLS = [
-  'Shell',
-  'Read',
-  'Grep',
-  'Glob',
-  'LS',
-  'SemanticSearch',
+  'shell',
+  'read',
+  'grep',
+  'glob',
+  'ls',
+  'semSearch',
 ] as const;
 
 let sharedFacilitatorAdapter: CursorSdkAdapter | null = null;

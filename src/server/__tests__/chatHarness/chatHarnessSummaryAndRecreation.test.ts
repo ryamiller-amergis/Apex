@@ -123,7 +123,7 @@ const DISPATCH_ID = '70000000-0000-4000-8000-000000000007';
 const HARNESS_SPEC: FrozenHarnessSpec = {
   area: 'agent-home',
   version: 1,
-  toolAllowlist: ['Read', 'Glob'],
+  toolAllowlist: ['read', 'glob'],
   customTools: [],
   writeConfirmation: [],
   safety: {

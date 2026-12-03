@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import type { AiRunV2FailureCategory } from '../../../shared/types/aiRunV2';
 import type {
   AgentRunEventStatus,
   AgentRunHealth,
@@ -555,16 +556,52 @@ function clearStaleAcceptedSteerReceipt(
   return lastReceipt;
 }
 
+function resolveTerminalFailureMessage(
+  detail: string | undefined,
+  failureCategory: AiRunV2FailureCategory | undefined,
+  retryAfterSeconds: number | undefined,
+): string {
+  if (failureCategory === 'rate_limited') {
+    if (
+      typeof retryAfterSeconds === 'number' &&
+      Number.isFinite(retryAfterSeconds) &&
+      retryAfterSeconds > 0
+    ) {
+      return `The AI service is busy. Try again in ${Math.max(1, Math.ceil(retryAfterSeconds))} seconds.`;
+    }
+    return 'The AI service is busy. Try again shortly.';
+  }
+  if (failureCategory === 'mcp_server_blocked') {
+    return 'This MCP server is blocked by team policy. Ask an admin.';
+  }
+  return friendlyChatErrorMessage(detail);
+}
+
 function buildFailedEnding(
   state: RuntimeState,
   meta: EventReducerMeta,
   runId: string | null,
   detail: string | undefined,
   now: number,
+  options?: {
+    failureCategory?: AiRunV2FailureCategory;
+    retryAfterSeconds?: number;
+  },
 ): RuntimeState {
   rememberCompletedRunId(meta, runId ?? state.activeRunId);
   const cleared = clearTurnProgressFields(state, meta);
-  const friendlyReason = friendlyChatErrorMessage(detail);
+  const failureCategory = options?.failureCategory;
+  const retryAfterSeconds =
+    typeof options?.retryAfterSeconds === 'number' &&
+    Number.isFinite(options.retryAfterSeconds) &&
+    options.retryAfterSeconds > 0
+      ? options.retryAfterSeconds
+      : undefined;
+  const friendlyReason = resolveTerminalFailureMessage(
+    detail,
+    failureCategory,
+    retryAfterSeconds,
+  );
   const alreadyRecorded = Boolean(runId && meta.failedRunId === runId);
   meta.failedRunId = runId;
 
@@ -580,6 +617,8 @@ function buildFailedEnding(
         },
       ];
 
+  const isMcpBlocked = failureCategory === 'mcp_server_blocked';
+
   return {
     ...state,
     ...cleared,
@@ -588,12 +627,14 @@ function buildFailedEnding(
     stopping: false,
     pendingCommands: clearSettledTurnPendingCommands(state.pendingCommands),
     lastReceipt: clearStaleAcceptedSteerReceipt(state.lastReceipt),
-    retryableRunId: runId,
+    retryableRunId: isMcpBlocked ? null : runId,
     messages: nextMessages,
     lastFailure: {
       runId,
       reason: friendlyReason,
       failedAt: new Date(now).toISOString(),
+      ...(failureCategory !== undefined ? { failureCategory } : {}),
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
     },
     terminalRevision: state.terminalRevision + 1,
   };
@@ -1080,14 +1121,22 @@ export function reduceHarnessEvent(
 
     case 'retrying': {
       const retryEvent = event as SseRetryingEvent;
+      let retryReason: string;
+      if (retryEvent.reason === 'sdk-reconnecting') {
+        retryReason =
+          retryEvent.attempt > 1
+            ? `Reconnecting… (attempt ${retryEvent.attempt})`
+            : 'Reconnecting…';
+      } else if (retryEvent.reason === 'reconnecting') {
+        retryReason = 'Reconnecting to the agent…';
+      } else {
+        retryReason = `Retrying… (attempt ${retryEvent.attempt} of ${retryEvent.maxAttempts})`;
+      }
       state = {
         ...state,
         lastProgressAt: now,
         isRetrying: true,
-        retryReason:
-          retryEvent.reason === 'reconnecting'
-            ? 'Reconnecting to the agent…'
-            : `Retrying… (attempt ${retryEvent.attempt} of ${retryEvent.maxAttempts})`,
+        retryReason,
       };
       return { state, changed: true };
     }
@@ -1140,6 +1189,10 @@ export function reduceHarnessEvent(
         durableRunId,
         errorEvent.error,
         now,
+        {
+          failureCategory: errorEvent.failureCategory,
+          retryAfterSeconds: errorEvent.retryAfterSeconds,
+        },
       );
       return { state, changed: true };
     }

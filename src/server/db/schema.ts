@@ -375,6 +375,8 @@ export const devSessions = pgTable('dev_sessions', {
   currentRunPrUrl: text('current_run_pr_url'),
   currentRunPrStatus: text('current_run_pr_status').$type<'none' | 'open' | 'abandoned' | 'merged'>().default('none'),
   leftoverWork: jsonb('leftover_work').$type<LeftoverWorkSummary>(),
+  /** Handoff from the latest finished run on this item. See cloudAgentRunHandoff.ts. */
+  lastRunHandoff: text('last_run_handoff'),
 }, (t) => ({
   currentRunPrStatusCheck: check(
     'dev_sessions_current_run_pr_status_check',
@@ -2580,7 +2582,7 @@ export const aiRunAttempts = pgTable('ai_run_attempts', {
   ),
   failureCategoryCheck: check(
     'ai_run_attempts_failure_category_check',
-    sql`${t.failureCategory} IS NULL OR ${t.failureCategory} IN ('worker_lost', 'progress_timeout', 'queue_ttl', 'dispatch_ttl', 'forced_cancel', 'poison_message', 'artifact_verification_failed', 'lease_lost', 'internal_error', 'hard_timeout', 'tool_timeout', 'worker_start_failed', 'validation_failed')`,
+    sql`${t.failureCategory} IS NULL OR ${t.failureCategory} IN ('worker_lost', 'progress_timeout', 'queue_ttl', 'dispatch_ttl', 'forced_cancel', 'poison_message', 'artifact_verification_failed', 'lease_lost', 'internal_error', 'hard_timeout', 'tool_timeout', 'worker_start_failed', 'validation_failed', 'rate_limited', 'mcp_server_blocked')`,
   ),
   attemptNumberCheck: check(
     'ai_run_attempts_attempt_number_check',

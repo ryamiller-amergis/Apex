@@ -3,6 +3,7 @@ import {
   AgentActivityLog,
   AgentComposer,
   AgentConnectionBanner,
+  AgentHarnessPanel,
   AgentLiveWorkBox,
   AgentMessageFailure,
   AgentReplyRating,
@@ -11,6 +12,8 @@ import {
   AgentToolGroup,
   formatActivitySummaryLabel,
 } from '../index';
+import type { AiRunV2FailureCategory } from '../../../../shared/types/aiRunV2';
+import { createChatHarnessStore } from '../../../chatHarness/store';
 import type {
   AgentActivityItem,
   HarnessReceiptView,
@@ -687,5 +690,231 @@ describe('Custom testIds override (VT-42, TBI-018 DoD-3)', () => {
     expect(screen.getByTestId('brainstorm-composer-summarize')).toBeInTheDocument();
     expect(screen.getByTestId('brainstorm-composer-receipt')).toBeInTheDocument();
     expect(screen.getByTestId('brainstorm-readonly-notice')).toBeInTheDocument();
+  });
+});
+
+describe('AgentHarnessPanel — VT-13 & VT-14 failureCategory copy, sdk-reconnecting retry, and Retry visibility (PBI-009, PBI-010, TBI-017)', () => {
+  it('VT-13: renders rate_limited copy with retryAfterSeconds and without retryAfterSeconds in role="alert" with Retry visible', () => {
+    const store = createChatHarnessStore('thread-vt13-1');
+    store.applyEvent(
+      {
+        type: 'error',
+        error: '429 rate limit',
+        errorCode: 'fatal',
+        failureCategory: 'rate_limited',
+        retryAfterSeconds: 30,
+        runId: 'run-rl-1',
+      },
+      'ev-vt13-1',
+    );
+
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <AgentHarnessPanel
+        area="agent-home"
+        session={{
+          visibleMessages: [],
+          lastFailure: store.getState().lastFailure,
+          retryableRunId: store.getState().retryableRunId,
+          canWrite: true,
+          retryFailedRun: onRetry,
+        }}
+        testIdPrefix="chat-agent"
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The AI service is busy. Try again in 30 seconds.',
+    );
+    const retryBtn = screen.getByTestId('chat-agent-retry');
+    expect(retryBtn).toBeEnabled();
+    fireEvent.click(retryBtn);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    const storeNoRetryAfter = createChatHarnessStore('thread-vt13-2');
+    storeNoRetryAfter.applyEvent(
+      {
+        type: 'error',
+        error: '429 rate limit',
+        errorCode: 'fatal',
+        failureCategory: 'rate_limited',
+        runId: 'run-rl-2',
+      },
+      'ev-vt13-2',
+    );
+
+    rerender(
+      <AgentHarnessPanel
+        area="agent-home"
+        session={{
+          visibleMessages: [],
+          lastFailure: storeNoRetryAfter.getState().lastFailure,
+          retryableRunId: storeNoRetryAfter.getState().retryableRunId,
+          canWrite: true,
+          retryFailedRun: onRetry,
+        }}
+        testIdPrefix="chat-agent"
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The AI service is busy. Try again shortly.',
+    );
+    expect(screen.getByTestId('chat-agent-retry')).toBeEnabled();
+  });
+
+  it('VT-13: displays sdk-reconnecting retryReason in live work box for attempt 1 and attempt 2', () => {
+    const store = createChatHarnessStore('thread-vt13-reconn');
+    store.applyEvent(
+      {
+        type: 'retrying',
+        attempt: 1,
+        maxAttempts: 3,
+        reason: 'sdk-reconnecting',
+        runId: 'run-reconn',
+      },
+      'ev-vt13-reconn-1',
+    );
+
+    const { rerender } = render(
+      <AgentHarnessPanel
+        area="agent-home"
+        session={{
+          visibleMessages: [],
+          isRunning: true,
+          isRetrying: store.getState().isRetrying,
+          retryReason: store.getState().retryReason,
+        }}
+        testIdPrefix="chat-agent"
+        testIds={{ progressLabel: 'chat-agent-progress-label' }}
+      />,
+    );
+
+    expect(screen.getByTestId('chat-agent-progress-label')).toHaveTextContent('Reconnecting…');
+
+    store.applyEvent(
+      {
+        type: 'retrying',
+        attempt: 2,
+        maxAttempts: 3,
+        reason: 'sdk-reconnecting',
+        runId: 'run-reconn',
+      },
+      'ev-vt13-reconn-2',
+    );
+
+    rerender(
+      <AgentHarnessPanel
+        area="agent-home"
+        session={{
+          visibleMessages: [],
+          isRunning: true,
+          isRetrying: store.getState().isRetrying,
+          retryReason: store.getState().retryReason,
+        }}
+        testIdPrefix="chat-agent"
+        testIds={{ progressLabel: 'chat-agent-progress-label' }}
+      />,
+    );
+
+    expect(screen.getByTestId('chat-agent-progress-label')).toHaveTextContent(
+      'Reconnecting… (attempt 2)',
+    );
+  });
+
+  it('VT-14: hides Retry button in AgentHarnessPanel ONLY for mcp_server_blocked and keeps it visible for validation_failed and unknown categories', () => {
+    const blockedStore = createChatHarnessStore('thread-vt14-blocked');
+    blockedStore.applyEvent(
+      {
+        type: 'error',
+        error: 'MCP policy blocked',
+        errorCode: 'fatal',
+        failureCategory: 'mcp_server_blocked',
+        runId: 'run-mcp-1',
+      },
+      'ev-vt14-blocked',
+    );
+
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <AgentHarnessPanel
+        area="agent-home"
+        session={{
+          visibleMessages: [],
+          lastFailure: blockedStore.getState().lastFailure,
+          retryableRunId: blockedStore.getState().retryableRunId,
+          canWrite: true,
+          retryFailedRun: onRetry,
+        }}
+        testIdPrefix="chat-agent"
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This MCP server is blocked by team policy. Ask an admin.',
+    );
+    expect(screen.queryByTestId('chat-agent-retry')).not.toBeInTheDocument();
+
+    const validationStore = createChatHarnessStore('thread-vt14-val');
+    validationStore.applyEvent(
+      {
+        type: 'error',
+        error: 'Interactive turn failed: invalid input',
+        errorCode: 'fatal',
+        failureCategory: 'validation_failed',
+        runId: 'run-val-1',
+      },
+      'ev-vt14-val',
+    );
+
+    rerender(
+      <AgentHarnessPanel
+        area="agent-home"
+        session={{
+          visibleMessages: [],
+          lastFailure: validationStore.getState().lastFailure,
+          retryableRunId: validationStore.getState().retryableRunId,
+          canWrite: true,
+          retryFailedRun: onRetry,
+        }}
+        testIdPrefix="chat-agent"
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Something went wrong while answering. Please retry.',
+    );
+    expect(screen.getByTestId('chat-agent-retry')).toBeInTheDocument();
+
+    const unknownStore = createChatHarnessStore('thread-vt14-unk');
+    unknownStore.applyEvent(
+      {
+        type: 'error',
+        error: 'Interactive turn failed: surprise',
+        errorCode: 'fatal',
+        failureCategory: 'unrecognized_code' as unknown as AiRunV2FailureCategory,
+        runId: 'run-unk-1',
+      },
+      'ev-vt14-unk',
+    );
+
+    rerender(
+      <AgentHarnessPanel
+        area="agent-home"
+        session={{
+          visibleMessages: [],
+          lastFailure: unknownStore.getState().lastFailure,
+          retryableRunId: unknownStore.getState().retryableRunId,
+          canWrite: true,
+          retryFailedRun: onRetry,
+        }}
+        testIdPrefix="chat-agent"
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Something went wrong while answering. Please retry.',
+    );
+    expect(screen.getByTestId('chat-agent-retry')).toBeInTheDocument();
   });
 });

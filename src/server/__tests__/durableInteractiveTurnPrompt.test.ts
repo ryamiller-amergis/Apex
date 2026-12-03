@@ -1,6 +1,10 @@
 import type { BrainstormTurnSources } from '../../shared/types/brainstormSources';
 import type { ChatMessage, ChatThread, ChatTurnSkill } from '../../shared/types/chat';
+import type { HarnessAreaId } from '../../shared/types/chatHarness';
+import type { FrozenHarnessSpec } from '../../shared/types/durableInteractiveTurn';
 import type { InteractiveWorkflowClass } from '../../shared/types/interactiveWorkflow';
+import * as areaProfiles from '../services/chatHarness/areaProfiles';
+import * as chatHarnessRecreation from '../services/chatHarness/chatHarnessRecreation';
 import {
   createDurableInteractiveTurnService,
   GroundingStillPreparingError,
@@ -39,10 +43,12 @@ function message(role: 'user' | 'agent', text: string, index: number): ChatMessa
 function thread(
   messages: ChatMessage[],
   kickoffOverrides: Partial<ChatThread['kickoff']> = {},
+  harnessArea?: HarnessAreaId,
 ): ChatThread {
   return {
     id: THREAD_ID,
     userId: USER_ID,
+    ...(harnessArea ? { harnessArea } : {}),
     kickoff: {
       project: 'project-1',
       repo: 'repo-1',
@@ -66,6 +72,9 @@ async function admittedSpecification(
   options: {
     workflowClass?: InteractiveWorkflowClass;
     kickoff?: Partial<ChatThread['kickoff']>;
+    harnessArea?: HarnessAreaId;
+    harness?: FrozenHarnessSpec;
+    latestFullSummary?: chatHarnessRecreation.RecreationSummaryInput | null;
     turnSkill?: ChatTurnSkill;
     effort?: null;
     guided?: boolean;
@@ -100,11 +109,15 @@ async function admittedSpecification(
       .fn()
       .mockResolvedValueOnce({
         access: 'owner',
-        thread: thread(options.priorTurnMessages ?? messages, options.kickoff),
+        thread: thread(
+          options.priorTurnMessages ?? messages,
+          options.kickoff,
+          options.harnessArea,
+        ),
       })
       .mockResolvedValue({
         access: 'owner',
-        thread: thread(messages, options.kickoff),
+        thread: thread(messages, options.kickoff, options.harnessArea),
       }),
     resolveSkillConfig: jest.fn().mockResolvedValue(
       'skillConfig' in options
@@ -127,6 +140,10 @@ async function admittedSpecification(
     loadInterviewContext: jest.fn().mockResolvedValue(options.interviewContext ?? null),
     loadReferenceSources: jest.fn().mockResolvedValue(options.referenceSources ?? null),
     loadLinkedContext: jest.fn().mockResolvedValue(options.linkedContext ?? null),
+    loadLatestFullSummary: jest
+      .fn()
+      .mockResolvedValue(options.latestFullSummary ?? null),
+    stampThreadHarness: jest.fn().mockResolvedValue(true),
     resolveMaxviewCapability: jest.fn().mockResolvedValue('disabled'),
     resolveDeadlines:
       options.resolveDeadlines ??
@@ -159,6 +176,7 @@ async function admittedSpecification(
     text: 'confirm',
     attachments: [],
     turnSkill: options.turnSkill,
+    ...(options.harness ? { harness: options.harness } : {}),
     ...('effort' in options ? { effort: options.effort } : {}),
     ...(options.adoToolGrant ? { toolGrant: { allowedOperations: ['ado:read'], delegatedAdoToken: null } } : {}),
   });
@@ -797,5 +815,207 @@ describe('durable guided interview turn with background grounding', () => {
       ),
     ).rejects.toMatchObject({ code: 'INTERACTIVE_V2_GROUNDING_PREPARING' });
     expect(resolveGrounding).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('recreation prompt area profile cap (TBI-005 / VT-24..27)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function numberedMessage(
+    role: 'user' | 'agent',
+    text: string,
+    index: number,
+  ): ChatMessage {
+    return {
+      id: `recreation-msg-${index}`,
+      role,
+      text,
+      ts: new Date(Date.UTC(2026, 9, 7, 15, 0, index)).toISOString(),
+    } as ChatMessage;
+  }
+
+  function extractHistoryTail(recreationPrompt: string): string {
+    const afterSummaryHeader = '# Messages after the summary\n';
+    const recentHeader = '# Recent conversation\n';
+    const currentTurnBoundary = '\n\n# Current turn\n';
+    const header = recreationPrompt.includes(afterSummaryHeader)
+      ? afterSummaryHeader
+      : recentHeader;
+    const start = recreationPrompt.indexOf(header);
+    if (start < 0) return '';
+    const bodyStart = start + header.length;
+    const end = recreationPrompt.indexOf(currentTurnBoundary, bodyStart);
+    return end >= 0
+      ? recreationPrompt.slice(bodyStart, end)
+      : recreationPrompt.slice(bodyStart);
+  }
+
+  function frozenHarnessFor(area: HarnessAreaId): FrozenHarnessSpec {
+    const profile = areaProfiles.getAreaProfile(area);
+    return {
+      area: profile.area,
+      version: profile.version,
+      toolAllowlist: [...profile.toolAllowlist],
+      customTools: [...profile.customTools],
+      writeConfirmation: profile.writeConfirmation.map(
+        ({ tool, writes, mode }) => ({ tool, writes, mode }),
+      ),
+      safety: {
+        repositoryCode: profile.safety.repositoryCode,
+        shell: profile.safety.shell,
+        settingSources: [],
+      },
+    };
+  }
+
+  it('VT-24: trims long thread history tail to the 24,000-char area profile cap', async () => {
+    const messages = Array.from({ length: 10 }, (_, idx) => {
+      const ordinal = idx + 1;
+      const role = ordinal % 2 === 1 ? 'user' : 'agent';
+      return numberedMessage(
+        role,
+        `MSG-${ordinal}-${'x'.repeat(4_000)}`,
+        ordinal,
+      );
+    });
+
+    const specification = await admittedSpecification(messages, {
+      harnessArea: 'interview',
+    });
+
+    const historyTail = extractHistoryTail(specification.recreationPrompt);
+    expect(historyTail.length).toBeGreaterThan(0);
+    expect(historyTail.length).toBeLessThanOrEqual(24_000);
+    expect(historyTail).toContain('MSG-10-');
+    expect(historyTail).not.toContain('MSG-1-');
+  });
+
+  it('VT-25: explicitly passes resolved area profile recreationCapChars as maxChars to buildRecreationPrompt', async () => {
+    const buildSpy = jest.spyOn(
+      chatHarnessRecreation,
+      'buildRecreationPrompt',
+    );
+    const messages = [
+      numberedMessage('user', 'First question', 1),
+      numberedMessage('agent', 'First answer', 2),
+    ];
+
+    // Path 1: explicit frozenHarness passed on admit
+    await admittedSpecification(messages, {
+      workflowClass: 'brainstorm',
+      kickoff: { agentModule: 'brainstorm', skillPath: undefined },
+      skillConfig: null,
+      harness: frozenHarnessFor('brainstorm'),
+    });
+
+    expect(buildSpy).toHaveBeenCalledTimes(1);
+    const [harnessArg] = buildSpy.mock.calls[0];
+    expect(Object.prototype.hasOwnProperty.call(harnessArg, 'maxChars')).toBe(
+      true,
+    );
+    expect(harnessArg.maxChars).toBe(
+      areaProfiles.getAreaProfile('brainstorm').recreationCapChars,
+    );
+
+    // Path 2: unstamped thread with no input.harness resolves via inferHarnessArea(thread)
+    buildSpy.mockClear();
+    await admittedSpecification(messages, {
+      workflowClass: 'interview',
+      kickoff: { agentModule: 'interview' },
+    });
+
+    expect(buildSpy).toHaveBeenCalledTimes(1);
+    const [inferredArg] = buildSpy.mock.calls[0];
+    expect(Object.prototype.hasOwnProperty.call(inferredArg, 'maxChars')).toBe(
+      true,
+    );
+    expect(inferredArg.maxChars).toBe(
+      areaProfiles.getAreaProfile('interview').recreationCapChars,
+    );
+  });
+
+  it('VT-26: includes full thread history without trimming when shorter than the area profile cap', async () => {
+    const messages = [
+      numberedMessage('user', 'SHORT-1: Can we add dark mode?', 1),
+      numberedMessage('agent', 'SHORT-2: Which pages should change first?', 2),
+      numberedMessage('user', 'SHORT-3: Start with the settings view.', 3),
+      numberedMessage('agent', 'SHORT-4: Noted, settings view first.', 4),
+    ];
+
+    const specification = await admittedSpecification(messages, {
+      workflowClass: 'home-chat',
+      harnessArea: 'agent-home',
+    });
+
+    const historyTail = extractHistoryTail(specification.recreationPrompt);
+    expect(historyTail.length).toBeLessThan(24_000);
+    for (const msg of messages) {
+      expect(historyTail).toContain(msg.text);
+    }
+  });
+
+  it('VT-27: passes and trims to each area profile own recreationCapChars when two areas have distinct caps', async () => {
+    const realGetAreaProfile = areaProfiles.getAreaProfile;
+    const smallCap = 700;
+    const largeCap = 2_500;
+    jest
+      .spyOn(areaProfiles, 'getAreaProfile')
+      .mockImplementation((area: string) => {
+        const profile = realGetAreaProfile(area);
+        if (profile.area === 'interview') {
+          return { ...profile, recreationCapChars: smallCap };
+        }
+        if (profile.area === 'brainstorm') {
+          return { ...profile, recreationCapChars: largeCap };
+        }
+        return profile;
+      });
+    const buildSpy = jest.spyOn(
+      chatHarnessRecreation,
+      'buildRecreationPrompt',
+    );
+
+    // 8 messages (~450 chars each formatted -> ~3,600 chars total):
+    // exceeds both caps so trimming clearly distinguishes 700 vs 2,500.
+    const messages = Array.from({ length: 8 }, (_, idx) => {
+      const ordinal = idx + 1;
+      const role = ordinal % 2 === 1 ? 'user' : 'agent';
+      return numberedMessage(
+        role,
+        `TURN-MSG-${ordinal}-${'a'.repeat(380)}`,
+        ordinal,
+      );
+    });
+
+    const interviewSpec = await admittedSpecification(messages, {
+      workflowClass: 'interview',
+      harnessArea: 'interview',
+    });
+    expect(buildSpy).toHaveBeenCalledTimes(1);
+    expect(buildSpy.mock.calls[0][0].maxChars).toBe(smallCap);
+    const interviewTail = extractHistoryTail(interviewSpec.recreationPrompt);
+    expect(interviewTail.length).toBeGreaterThan(0);
+    expect(interviewTail.length).toBeLessThanOrEqual(smallCap);
+    expect(interviewTail).toContain('TURN-MSG-8-');
+    expect(interviewTail).not.toContain('TURN-MSG-5-');
+
+    buildSpy.mockClear();
+
+    const brainstormSpec = await admittedSpecification(messages, {
+      workflowClass: 'brainstorm',
+      kickoff: { agentModule: 'brainstorm', skillPath: undefined },
+      skillConfig: null,
+      harness: frozenHarnessFor('brainstorm'),
+    });
+    expect(buildSpy).toHaveBeenCalledTimes(1);
+    expect(buildSpy.mock.calls[0][0].maxChars).toBe(largeCap);
+    const brainstormTail = extractHistoryTail(brainstormSpec.recreationPrompt);
+    expect(brainstormTail.length).toBeGreaterThan(smallCap);
+    expect(brainstormTail.length).toBeLessThanOrEqual(largeCap);
+    expect(brainstormTail).toContain('TURN-MSG-8-');
+    expect(brainstormTail).toContain('TURN-MSG-5-');
+    expect(brainstormTail).not.toContain('TURN-MSG-1-');
   });
 });

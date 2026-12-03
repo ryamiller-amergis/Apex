@@ -782,7 +782,7 @@ describe('W3-B / S8 — Custom tools through the tool proxy (TBI-012, PBI-009)',
       const tampered: FrozenHarnessSpec = {
         area: 'prd-assistant',
         version: 1,
-        toolAllowlist: ['Read'],
+        toolAllowlist: ['read'],
         customTools: [
           {
             name: 'update_prd',

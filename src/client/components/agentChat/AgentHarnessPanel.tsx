@@ -346,12 +346,14 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
     void Promise.resolve(cancelFn());
   }, [canWrite, onCancel, session.cancel]);
 
+  const isMcpBlockedFailure = lastFailure?.failureCategory === 'mcp_server_blocked';
+
   const handleRetry = useCallback(() => {
-    if (!canWrite) return;
+    if (!canWrite || isMcpBlockedFailure) return;
     const retryFn = onRetry ?? (session.retryFailedRun ? () => session.retryFailedRun?.() : undefined);
     if (!retryFn) return;
     void Promise.resolve(retryFn());
-  }, [canWrite, onRetry, session]);
+  }, [canWrite, isMcpBlockedFailure, onRetry, session]);
 
   // Resolved test ids
   const rootTestId = dataTestId ?? testIds?.root ?? `${testIdPrefix}-harness-panel`;
@@ -461,11 +463,15 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   const hasFailure = Boolean(
     lastFailure || (session.retryableRunId && !isRunning && !isSending),
   );
+  const canRetryFailure =
+    canWrite &&
+    !isMcpBlockedFailure &&
+    Boolean(onRetry || session.retryFailedRun);
   const messageFailure: React.ReactNode = hasFailure ? (
     <AgentMessageFailure
       reason={lastFailure?.reason ?? 'The previous reply did not finish.'}
       failedAt={lastFailure?.failedAt}
-      canRetry={canWrite && Boolean(onRetry || session.retryFailedRun)}
+      canRetry={canRetryFailure}
       isRetrying={Boolean(session.isRetrying || isSending)}
       onRetry={handleRetry}
       testIdPrefix={testIdPrefix}

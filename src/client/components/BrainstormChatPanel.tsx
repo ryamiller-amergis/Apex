@@ -370,9 +370,13 @@ function BrainstormAgentWork({
       {!writing ? (
         <AgentLiveWorkBox
           activity={items}
-          progressLabel={chat.progressLabel ?? null}
-          progressPhase={chat.progressPhase ?? null}
-          toolProgress={toolProgress}
+          progressLabel={
+            chat.isRetrying && chat.retryReason
+              ? chat.retryReason
+              : (chat.progressLabel ?? null)
+          }
+          progressPhase={chat.isRetrying ? null : (chat.progressPhase ?? null)}
+          toolProgress={chat.isRetrying ? [] : toolProgress}
           fallbackLabel={activityLabel}
           testIdPrefix="brainstorm"
           testIds={BRAINSTORM_LIVE_WORK_TEST_IDS}
@@ -601,6 +605,12 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
 
   const handleRetry = async (message: BrainstormMessageDto) => {
     if (!message.runId) return;
+    if (
+      chat.lastFailure?.failureCategory === 'mcp_server_blocked' &&
+      (!chat.lastFailure.runId || chat.lastFailure.runId === message.runId)
+    ) {
+      return;
+    }
     setRetryingId(message.id);
     try {
       await chat.retryFailedRun(message.runId);
@@ -625,6 +635,12 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
     [busy, canMutate, chat, effectiveIsRunning, effectiveIsSending],
   );
 
+  const hasIncompleteLedgerRow = ledger.some(
+    (message) =>
+      message.role !== 'user' &&
+      (message.status === 'failed' || message.status === 'cancelled'),
+  );
+
   let thread: React.ReactNode;
   if (messagesQuery.isLoading) {
     thread = (
@@ -647,7 +663,7 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
         </button>
       </div>
     );
-  } else if (ledger.length === 0 && !showPending) {
+  } else if (ledger.length === 0 && !showPending && !chat.lastFailure) {
     thread = canMutate ? (
       <p className={styles.centered} {...{ 'data-testid': 'brainstorm-chat-empty' }}>
         Describe your idea to get started
@@ -665,8 +681,22 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
           const isStreaming = message.status === 'streaming';
           const text = isStreaming ? chat.streamingText || message.content : message.content;
           const incomplete = !isUser && (message.status === 'failed' || message.status === 'cancelled');
+          const matchingHarnessFailure =
+            incomplete &&
+            chat.lastFailure &&
+            (chat.lastFailure.runId
+              ? chat.lastFailure.runId === message.runId
+              : retryable?.id === message.id)
+              ? chat.lastFailure
+              : null;
+          const isMcpBlocked =
+            matchingHarnessFailure?.failureCategory === 'mcp_server_blocked';
+          const useHarnessFailureReason =
+            matchingHarnessFailure?.failureCategory === 'mcp_server_blocked' ||
+            matchingHarnessFailure?.failureCategory === 'rate_limited';
           const failureReason =
-            message.failureSummary
+            (useHarnessFailureReason ? matchingHarnessFailure?.reason : undefined)
+            ?? message.failureSummary
             ?? BRAINSTORM_FAILURE_SUMMARIES[message.failureCode ?? 'unknown'];
           return (
             <article
@@ -715,7 +745,7 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
                   reason={failureReason}
                   status={message.status === 'cancelled' ? 'cancelled' : 'failed'}
                   failedAt={message.createdAt}
-                  canRetry={canMutate && retryable?.id === message.id}
+                  canRetry={canMutate && retryable?.id === message.id && !isMcpBlocked}
                   isRetrying={retryingId === message.id}
                   onRetry={() => { void handleRetry(message); }}
                   testIdPrefix="brainstorm"
@@ -784,7 +814,7 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
         onSend={(text) => handleSend(text)}
         onCancel={() => { void chat.cancel(); }}
         locked={!canMutate}
-        renderTranscript={() => (
+        renderTranscript={({ messageFailure }) => (
           <div
             ref={threadRef}
             onScroll={handleThreadScroll}
@@ -792,6 +822,7 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
             {...{ 'data-testid': 'brainstorm-chat-thread' }}
           >
             {thread}
+            {!hasIncompleteLedgerRow && !turnInFlight && messageFailure}
           </div>
         )}
         composer={{
