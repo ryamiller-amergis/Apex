@@ -577,6 +577,73 @@ export interface CloudAgentStepConfig {
   deadlineMs?: number;
 }
 
+export const PLAYBOOK_GATE_ITEM_CONFIDENCES = ['high', 'medium', 'low', 'needs_input'] as const;
+export type PlaybookGateItemConfidence = (typeof PLAYBOOK_GATE_ITEM_CONFIDENCES)[number];
+
+export const PLAYBOOK_GATE_ITEM_DISPOSITIONS = [
+  'pending',
+  'accepted',
+  'edited',
+  'rejected',
+  'missing_context',
+] as const;
+export type PlaybookGateItemDisposition = (typeof PLAYBOOK_GATE_ITEM_DISPOSITIONS)[number];
+
+export const PLAYBOOK_GATE_ITEM_REASON_CODES = [
+  { code: 'wrong_citation', label: 'Wrong page/quote' },
+  { code: 'outdated_rule', label: 'Outdated rule' },
+  { code: 'missing_company_doc', label: 'Missing company doc' },
+  { code: 'nuance_tone', label: 'Nuance/tone' },
+  { code: 'false_positive', label: 'False positive' },
+  { code: 'other', label: 'Other' },
+] as const;
+export type PlaybookGateItemReasonCode = (typeof PLAYBOOK_GATE_ITEM_REASON_CODES)[number]['code'];
+
+export interface PlaybookGateReviewItemInput {
+  itemKey: string;
+  category?: string;
+  label: string;
+  value: unknown;
+  confidence?: PlaybookGateItemConfidence;
+  sourceCitation?: string | null;
+  skillPath?: string | null;
+}
+
+export interface PlaybookGateItemReviewRecord {
+  id?: string;
+  stepRunId: string;
+  itemKey: string;
+  category: string;
+  label: string;
+  originalValue: unknown;
+  editedValue: unknown | null;
+  confidence: PlaybookGateItemConfidence;
+  sourceCitation: string | null;
+  skillPath: string | null;
+  disposition: PlaybookGateItemDisposition;
+  reasonCode: string | null;
+  reasonNote: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+}
+
+export interface PlaybookGateItemDecisionInput {
+  itemKey: string;
+  disposition: Exclude<PlaybookGateItemDisposition, 'pending'>;
+  editedValue?: unknown;
+  reasonCode?: string | null;
+  reasonNote?: string | null;
+}
+
+export interface PlaybookGateReviewSummary {
+  total: number;
+  accepted: number;
+  edited: number;
+  rejected: number;
+  missingContext: number;
+  pending: number;
+}
+
 export interface ApprovalGateStepConfig {
   /** Overrides the descriptor's 48-hour default for this step only. */
   deadlineMs?: number;
@@ -588,6 +655,8 @@ export interface ApprovalGateStepConfig {
   gatedStepId?: string;
   /** Send each approver an Apex notification (and Teams bot message) when the gate opens. */
   notifyApprovers?: boolean;
+  /** Optional structured items for per-item confidence + Accept/Edit/Reject review (or binding). */
+  reviewItems?: PlaybookGateReviewItemInput[] | string;
 }
 
 export interface NotifyStepConfig {
@@ -824,6 +893,8 @@ export interface PlaybookGateDetail {
   fields: PlaybookSchemaDisplayField[];
   hasInputFields: boolean;
   canDecide: boolean;
+  /** Per-item review rows when the approval gate carries structured reviewItems. */
+  reviewItems?: PlaybookGateItemReviewRecord[];
 }
 
 export type PlaybookRunFilter = 'assigned-to-me';

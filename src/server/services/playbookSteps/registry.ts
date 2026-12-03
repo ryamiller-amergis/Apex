@@ -129,6 +129,20 @@ const CURSOR_AGENT_OUTPUT_SCHEMA = z.object({
   outcome: z.string().optional(),
 });
 
+const GATE_BINDING_STRING = z.string().regex(
+  /^\$\{(?:input\.[A-Za-z][A-Za-z0-9_]*|steps\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_]*)\}$/,
+);
+
+const APPROVAL_GATE_REVIEW_ITEM_SCHEMA = z.object({
+  itemKey: z.string().min(1),
+  category: z.string().min(1).optional(),
+  label: z.string().min(1),
+  value: z.unknown(),
+  confidence: z.enum(['high', 'medium', 'low', 'needs_input']).optional(),
+  sourceCitation: z.string().nullable().optional(),
+  skillPath: z.string().nullable().optional(),
+});
+
 const APPROVAL_GATE_INPUT_SCHEMA = z.object({
   // `positive()` also excludes NaN and Infinity, which is the whole requirement: a deadline that
   // never arrives is the thing BR-005 exists to prevent.
@@ -138,6 +152,7 @@ const APPROVAL_GATE_INPUT_SCHEMA = z.object({
   approverPool: z.enum(['prd', 'design_doc', 'design_prototype', 'test_case', 'adr']).optional(),
   gatedStepId: z.string().min(1).optional(),
   notifyApprovers: z.boolean().optional(),
+  reviewItems: z.union([z.array(APPROVAL_GATE_REVIEW_ITEM_SCHEMA), GATE_BINDING_STRING]).optional(),
 });
 
 const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
@@ -145,6 +160,15 @@ const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
   decidedBy: z.string(),
   /** What the decider wrote for the steps after the gate, for example which fix option to take. */
   note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
+  reviewedItems: z.array(z.record(z.string(), z.unknown())).optional(),
+  reviewSummary: z.object({
+    total: z.number().int().nonnegative(),
+    accepted: z.number().int().nonnegative(),
+    edited: z.number().int().nonnegative(),
+    rejected: z.number().int().nonnegative(),
+    missingContext: z.number().int().nonnegative(),
+    pending: z.number().int().nonnegative(),
+  }).optional(),
 });
 
 const CONNECTOR_INPUT_SCHEMA = z.object({

@@ -22,6 +22,10 @@
   animation: slideIn 180ms ease-out;
 }
 
+.floatingWide {
+  width: min(560px, calc(100% - 1.5rem));
+}
+
 @keyframes slideIn {
   from { transform: translateX(16px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }

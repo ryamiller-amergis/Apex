@@ -141,6 +141,11 @@ import {
   getGateDetail,
   isProductionGateStepRun,
 } from '../services/playbookGateService';
+import {
+  listGateReviewItemsForRunStep,
+  PlaybookGateItemReviewValidationError,
+  validateGateItemDecisions,
+} from '../services/playbookGateItemReviewService';
 import { getUserPermissions } from '../services/rbacService';
 import {
   PlaybookTemplateAlreadyPublishedError,
@@ -1761,11 +1766,29 @@ router.post(
   },
 );
 
+router.get(
+  '/runs/:runId/steps/:stepRunId/gate/items',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const items = await listGateReviewItemsForRunStep({
+      project,
+      runId: req.params.runId,
+      stepRunId: req.params.stepRunId,
+    });
+    if (items === null) {
+      res.status(404).json({ error: 'No such Playbook step in this project.' });
+      return;
+    }
+    res.json({ reviewItems: items });
+  },
+);
+
 router.post(
   '/runs/:runId/steps/:stepRunId/decision',
   async (req: Request, res: Response): Promise<void> => {
     const { runId, stepRunId } = req.params;
-    const { decision, comment } = (req.body ?? {}) as Record<string, unknown>;
+    const { decision, comment, itemReviews: rawItemReviews } = (req.body ?? {}) as Record<string, unknown>;
 
     if (decision !== 'approved' && decision !== 'rejected') {
       res.status(400).json({ error: "decision must be 'approved' or 'rejected'" });
@@ -1774,6 +1797,19 @@ router.post(
     if (comment !== undefined && (typeof comment !== 'string' || comment.length > PLAYBOOK_GATE_NOTE_MAX)) {
       res.status(400).json({ error: `The note must be text of at most ${PLAYBOOK_GATE_NOTE_MAX} characters.` });
       return;
+    }
+
+    let itemReviews: ReturnType<typeof validateGateItemDecisions> | undefined;
+    if (rawItemReviews !== undefined) {
+      try {
+        itemReviews = validateGateItemDecisions(rawItemReviews);
+      } catch (error) {
+        if (error instanceof PlaybookGateItemReviewValidationError) {
+          res.status(400).json({ error: error.message });
+          return;
+        }
+        throw error;
+      }
     }
 
     const deciderUserId = getUserId(req);
@@ -1800,6 +1836,7 @@ router.post(
             userId: deciderUserId,
             decision,
             ...(typeof comment === 'string' ? { comment } : {}),
+            ...(itemReviews && itemReviews.length > 0 ? { itemReviews } : {}),
           })
         : await submitApprovalDecision({
             stepRunId,
@@ -1807,6 +1844,7 @@ router.post(
             deciderUserId,
             decision,
             ...(typeof comment === 'string' ? { note: comment } : {}),
+            ...(itemReviews && itemReviews.length > 0 ? { itemReviews } : {}),
           });
 
       /*

@@ -19,6 +19,8 @@ import type {
   CancelPlaybookRunResponse,
   RetryPlaybookStepResponse,
   PlaybookGateDetail,
+  PlaybookGateItemDecisionInput,
+  PlaybookGateItemReviewRecord,
   PlaybookRunFilter,
   PlaybookStepActivity,
   StartRunResult,
@@ -142,11 +144,29 @@ export function useInteractiveAgentDecision(project: string, runId: string, step
   });
 }
 
+export function usePlaybookGateItems(
+  project: string | undefined,
+  runId: string | null,
+  stepRunId: string | null,
+  enabled = true,
+) {
+  return useQuery<{ reviewItems: PlaybookGateItemReviewRecord[] }>({
+    queryKey: ['playbook-gate-items', project, runId, stepRunId],
+    queryFn: () => apiFetch(
+      `/api/playbooks/runs/${encodeURIComponent(runId!)}/steps/${encodeURIComponent(stepRunId!)}`
+        + `/gate/items?project=${encodeURIComponent(project!)}`,
+    ),
+    enabled: Boolean(project && runId && stepRunId && enabled),
+    retry: false,
+  });
+}
+
 export function usePlaybookGateDecision(project: string, runId: string, stepRunId: string) {
   const queryClient = useQueryClient();
   return useMutation<unknown, PlaybookRunApiError, {
     decision: 'approved' | 'rejected';
     comment?: string;
+    itemReviews?: PlaybookGateItemDecisionInput[];
   }>({
     mutationFn: (decision) => apiFetch(
       `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/decision`,
@@ -160,6 +180,7 @@ export function usePlaybookGateDecision(project: string, runId: string, stepRunI
       await Promise.all([
         invalidateRunQueries(queryClient, project, runId),
         queryClient.invalidateQueries({ queryKey: ['playbook-gate', project, runId, stepRunId] }),
+        queryClient.invalidateQueries({ queryKey: ['playbook-gate-items', project, runId, stepRunId] }),
         queryClient.invalidateQueries({ queryKey: ['home-dashboard', project] }),
       ]);
     },

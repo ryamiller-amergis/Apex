@@ -1,7 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ChevronDown, Clock, ShieldCheck, UserCheck, Users } from 'lucide-react';
-import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
-import type { PlaybookRunDetail, PlaybookStepRun } from '../../shared/types/playbook';
+import {
+  PLAYBOOK_GATE_ITEM_CONFIDENCES,
+  PLAYBOOK_GATE_NOTE_MAX,
+} from '../../shared/types/playbook';
+import type {
+  PlaybookGateItemConfidence,
+  PlaybookGateItemReviewRecord,
+  PlaybookRunDetail,
+  PlaybookStepRun,
+} from '../../shared/types/playbook';
 import {
   PlaybookRunApiError,
   usePlaybookGate,
@@ -9,6 +17,12 @@ import {
 } from '../hooks/usePlaybookRuns';
 import { MarkdownWithMermaid } from './MarkdownWithMermaid';
 import { readableMarkdown } from '../utils/htmlToMarkdown';
+import {
+  buildInitialItemDrafts,
+  collectItemDecisions,
+  PlaybookGateItemReviewList,
+  type GateItemDraftMap,
+} from './PlaybookGateItemReviewList';
 import styles from './PlaybookGateReviewPanel.module.css';
 
 type DecisionMutation = ReturnType<typeof usePlaybookGateDecision>;
@@ -27,17 +41,75 @@ export function formatGateDeadline(iso: string, now = Date.now()): string {
   return `Due in ${left} · ${when}`;
 }
 
+const CONFIDENCE_SET: ReadonlySet<string> = new Set(PLAYBOOK_GATE_ITEM_CONFIDENCES);
+
+function inlineReviewItemsFor(
+  stepRunId: string,
+  rawItems: unknown,
+): PlaybookGateItemReviewRecord[] {
+  if (!Array.isArray(rawItems)) return [];
+  const items: PlaybookGateItemReviewRecord[] = [];
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const raw = rawItems[i];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
+    const itemKey = typeof entry.itemKey === 'string' && entry.itemKey.trim()
+      ? entry.itemKey.trim()
+      : `item-${i + 1}`;
+    const confidence: PlaybookGateItemConfidence =
+      typeof entry.confidence === 'string' && CONFIDENCE_SET.has(entry.confidence)
+        ? (entry.confidence as PlaybookGateItemConfidence)
+        : 'medium';
+    items.push({
+      stepRunId,
+      itemKey,
+      category: typeof entry.category === 'string' && entry.category.trim() ? entry.category.trim() : 'general',
+      label: typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim() : itemKey,
+      originalValue: entry.value !== undefined ? entry.value : (entry.originalValue ?? ''),
+      editedValue: null,
+      confidence,
+      sourceCitation: typeof entry.sourceCitation === 'string' && entry.sourceCitation.trim()
+        ? entry.sourceCitation.trim()
+        : null,
+      skillPath: typeof entry.skillPath === 'string' && entry.skillPath.trim()
+        ? entry.skillPath.trim()
+        : null,
+      disposition: 'pending',
+      reasonCode: null,
+      reasonNote: null,
+      reviewedBy: null,
+      reviewedAt: null,
+    });
+  }
+  return items;
+}
+
 const GateDecisionButtons: React.FC<{
   decision: DecisionMutation;
+  reviewItems?: readonly PlaybookGateItemReviewRecord[];
   onOpenDetails?: () => void;
-}> = ({ decision, onOpenDetails }) => {
+}> = ({ decision, reviewItems = [], onOpenDetails }) => {
   const [note, setNote] = useState('');
-  const decide = (value: 'approved' | 'rejected') => decision.mutate({
-    decision: value,
-    ...(note.trim() ? { comment: note.trim() } : {}),
-  });
+  const [drafts, setDrafts] = useState<GateItemDraftMap>(() => buildInitialItemDrafts(reviewItems));
+  const decide = (value: 'approved' | 'rejected') => {
+    const itemReviews = reviewItems.length > 0 ? collectItemDecisions(reviewItems, drafts) : [];
+    decision.mutate({
+      decision: value,
+      ...(note.trim() ? { comment: note.trim() } : {}),
+      ...(itemReviews.length > 0 ? { itemReviews } : {}),
+    });
+  };
   return (
     <>
+      {reviewItems.length > 0 ? (
+        <PlaybookGateItemReviewList
+          data-testid="playbook-gate-item-review-list"
+          items={reviewItems}
+          drafts={drafts}
+          disabled={decision.isPending}
+          onChange={setDrafts}
+        />
+      ) : null}
       <label className={styles.note}>
         <span>Note for the next steps (optional)</span>
         <textarea
@@ -96,9 +168,10 @@ const GateCard: React.FC<{
   pooled: boolean;
   deadline: string | null;
   floating: boolean;
+  wide?: boolean;
   'data-testid': string;
   children: React.ReactNode;
-}> = ({ gateStep, subject, mode, pooled, deadline, floating, 'data-testid': testId, children }) => {
+}> = ({ gateStep, subject, mode, pooled, deadline, floating, wide = false, 'data-testid': testId, children }) => {
   const [minimized, setMinimized] = useState(false);
   const due = deadline ? formatGateDeadline(deadline) : '';
   const ModeIcon = pooled ? Users : UserCheck;
@@ -121,7 +194,7 @@ const GateCard: React.FC<{
 
   return (
     <section
-      className={`${styles.card} ${floating ? styles.floating : ''}`}
+      className={`${styles.card} ${floating ? styles.floating : ''} ${floating && wide ? styles.floatingWide : ''}`}
       aria-labelledby={`gate-title-${gateStep.id}`}
       data-testid={testId}
     >
@@ -194,6 +267,12 @@ export const PlaybookGateReviewPanel: React.FC<{
     isPooled ? gateStep?.id ?? null : null,
   );
   const decision = usePlaybookGateDecision(project, run.runId, gateStep?.id ?? '');
+  const gateStepId = gateStep?.id ?? '';
+  const inlineRawItems = gateStep?.inputInline?.reviewItems;
+  const inlineReviewItems = useMemo(
+    () => (gateStepId ? inlineReviewItemsFor(gateStepId, inlineRawItems) : []),
+    [gateStepId, inlineRawItems],
+  );
   if (!isApprovalGate || !gateStep) return null;
 
   const testId = rest['data-testid'] ?? 'playbook-gate-detail';
@@ -216,10 +295,16 @@ export const PlaybookGateReviewPanel: React.FC<{
         pooled={false}
         deadline={gateStep.expiresAt ?? null}
         floating={floating}
+        wide={inlineReviewItems.length > 0}
         data-testid={testId}
       >
         <ReportPreview report={report} />
-        <GateDecisionButtons decision={decision} onOpenDetails={openDetails} />
+        <GateDecisionButtons
+          key={`${gateStep.id}-${inlineReviewItems.length}`}
+          decision={decision}
+          reviewItems={inlineReviewItems}
+          onOpenDetails={openDetails}
+        />
       </GateCard>
     );
   }
@@ -239,6 +324,10 @@ export const PlaybookGateReviewPanel: React.FC<{
   }
   if (!gate.data) return null;
 
+  const pooledReviewItems = gate.data.reviewItems && gate.data.reviewItems.length > 0
+    ? gate.data.reviewItems
+    : inlineReviewItems;
+
   return (
     <GateCard
       key={gateStep.id}
@@ -248,6 +337,7 @@ export const PlaybookGateReviewPanel: React.FC<{
       pooled
       deadline={gate.data.deadline ?? gateStep.expiresAt ?? null}
       floating={floating}
+      wide={pooledReviewItems.length > 0}
       data-testid={testId}
     >
       <ReportPreview report={report} />
@@ -267,7 +357,12 @@ export const PlaybookGateReviewPanel: React.FC<{
         )}
       </fieldset>
       {gate.data.canDecide ? (
-        <GateDecisionButtons decision={decision} onOpenDetails={openDetails} />
+        <GateDecisionButtons
+          key={`${gateStep.id}-${pooledReviewItems.length}`}
+          decision={decision}
+          reviewItems={pooledReviewItems}
+          onOpenDetails={openDetails}
+        />
       ) : (
         <p className={styles.recorded} data-testid="playbook-gate-decision-recorded">Your decision is recorded.</p>
       )}
