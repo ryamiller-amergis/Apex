@@ -318,11 +318,14 @@ function assignmentGroups(payload: unknown): AssignmentGroup[] {
   if (!Array.isArray(result)) return [];
   return result.map((raw) => {
     const row = asRecord(raw) ?? {};
-    return { sysId: cell(row, 'sys_id').value.toLowerCase(), name: cell(row, 'name').value };
+    return { sysId: cell(row, 'sys_id').value.toLowerCase(), name: cell(row, 'name').value.trim() };
   });
 }
 
-/** Resolves each exact group name to its sys_id. A name must match exactly one group. */
+/**
+ * Resolves each group name to its sys_id. Names match ignoring surrounding spaces, because some
+ * ServiceNow group names carry a trailing space. A name must match exactly one group.
+ */
 export async function lookupAssignmentGroupsByName(
   names: string[],
   deps: ServiceNowClientDeps = {},
@@ -330,7 +333,7 @@ export async function lookupAssignmentGroupsByName(
   if (names.length === 0) return [];
   const config = readConfig();
   const params = new URLSearchParams({
-    sysparm_query: `nameIN${names.join(',')}`,
+    sysparm_query: `nameIN${names.flatMap((name) => [name, `${name} `]).join(',')}`,
     sysparm_fields: 'sys_id,name',
     sysparm_limit: String(MAX_LOOKUP_ROWS),
     sysparm_no_count: 'true',

@@ -406,8 +406,16 @@ describe('serviceNowClient', () => {
       const call = tableCalls(calls)[0];
       const url = new URL(call.url);
       expect(url.origin + url.pathname).toBe(`${INSTANCE}/api/now/table/sys_user_group`);
-      expect(url.searchParams.get('sysparm_query')).toBe('nameINMaxView Support,Other Group');
+      expect(url.searchParams.get('sysparm_query')).toBe('nameINMaxView Support,MaxView Support ,Other Group,Other Group ');
       expect(url.searchParams.get('sysparm_fields')).toBe('sys_id,name');
+    });
+
+    it('matches a ServiceNow group name that has a trailing space', async () => {
+      const { deps } = makeDeps([tokenResponse(), jsonResponse(200, { result: [groupRow(GROUP_B, 'Other Group ')] })]);
+
+      const groups = await lookupAssignmentGroupsByName(['Other Group'], deps);
+
+      expect(groups).toEqual([{ sysId: GROUP_B, name: 'Other Group' }]);
     });
 
     it('rejects a name that ServiceNow does not have', async () => {
