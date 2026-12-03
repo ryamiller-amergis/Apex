@@ -257,6 +257,11 @@ export async function decideGate(input: {
   if (!complete) return { outcome: 'recorded', advanced: false };
 
   const note = input.comment?.trim();
+  const cellUpdates = Array.isArray(input.payload?.cellUpdates) ? input.payload.cellUpdates : undefined;
+  const values =
+    input.payload?.values && typeof input.payload.values === 'object' && !Array.isArray(input.payload.values)
+      ? (input.payload.values as Record<string, unknown>)
+      : undefined;
   const moved = await resumeStepRun({
     stepRunId: gate.stepRunId,
     output: {
@@ -264,6 +269,8 @@ export async function decideGate(input: {
       decidedBy: input.userId,
       ...(note ? { note } : {}),
       ...(input.payload ? { payload: input.payload } : {}),
+      ...(cellUpdates ? { cellUpdates } : {}),
+      ...(values ? { values } : {}),
     },
   });
   return moved

@@ -20,11 +20,16 @@ import { getSkillConfig } from './projectSettingsService';
 import { listRepoDir } from './skillCatalogFacade';
 import { readPlaybookProjectTextFile } from './playbookRepoFileService';
 import { listMcpServers } from './mcpServerConnectionService';
-import { emitSkillSignal } from './skillSignalService';
+import { recordSkillSignal } from './skillSignalService';
 import { startRun } from './playbookRunService';
 import { advanceRun } from './playbookAdvanceService';
 import { decideGate, isProductionGateStepRun } from './playbookGateService';
 import { submitApprovalDecision } from './playbookSteps/approvalGateAdapter';
+import {
+  isApprovalGateStepType,
+  isExportTemplateStepType,
+  isIngestDocumentsStepType,
+} from './playbookSteps/registry';
 import {
   evaluatePromptfooAssertions,
   evaluateTrainingExamplesBenchmark,
@@ -449,7 +454,7 @@ export async function getOrCreateHarnessReviewByRunId(
     .orderBy(desc(harnessReviews.createdAt))
     .limit(1);
 
-  if (existing) {
+  if (existing && (existing.status !== 'pending' || Boolean(existing.gateStepRunId))) {
     const corrections = await db
       .select()
       .from(harnessFieldCorrections)
@@ -516,6 +521,26 @@ export async function getOrCreateHarnessReviewByRunId(
     suiteRef: repoSuite.suiteRef,
   });
 
+  if (existing) {
+    const [updated] = await db
+      .update(harnessReviews)
+      .set({
+        gateStepRunId,
+        title: reviewPackage.title,
+        reviewPackage: reviewPackage as unknown as Record<string, unknown>,
+        promptfooSummary: promptfooSummary as unknown as Record<string, unknown>,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(harnessReviews.id, existing.id))
+      .returning();
+    const corrections = await db
+      .select()
+      .from(harnessFieldCorrections)
+      .where(eq(harnessFieldCorrections.reviewId, existing.id))
+      .orderBy(asc(harnessFieldCorrections.createdAt));
+    return mapReviewRow(updated, corrections.map(mapCorrectionRow));
+  }
+
   const [inserted] = await db
     .insert(harnessReviews)
     .values({
@@ -560,6 +585,73 @@ export async function getHarnessReviewById(
   return mapReviewRow(row, corrections.map(mapCorrectionRow));
 }
 
+export function finalizeHarnessReviewValues(
+  reviewPackage: HarnessReviewPackageV1,
+  corrections: readonly Pick<HarnessFieldCorrectionInput, 'fieldKey' | 'humanValue'>[],
+) {
+  const finalizedValues: Record<string, unknown> = {};
+  const cellUpdates: Array<{ sheet: string; cell: string; value: string | number }> = [];
+  const fieldTargetMap = new Map<string, { sheet?: string; cell?: string }>();
+
+  const fieldOptions = new Map<string, readonly string[]>();
+
+  for (const view of reviewPackage.views) {
+    if (view.kind === 'document') {
+      for (const sec of view.sections) {
+        for (const f of sec.fields) {
+          finalizedValues[f.fieldKey] = f.value;
+          if (Array.isArray(f.options) && f.options.length > 0) fieldOptions.set(f.fieldKey, f.options);
+          if (f.exportTarget?.sheet && f.exportTarget?.cell) {
+            fieldTargetMap.set(f.fieldKey, f.exportTarget);
+          }
+        }
+      }
+    } else if (view.kind === 'sheet') {
+      for (const r of view.rows) {
+        finalizedValues[r.field.fieldKey] = r.field.value;
+        if (Array.isArray(r.field.options) && r.field.options.length > 0) {
+          fieldOptions.set(r.field.fieldKey, r.field.options);
+        }
+        if (r.field.exportTarget?.sheet && r.field.exportTarget?.cell) {
+          fieldTargetMap.set(r.field.fieldKey, r.field.exportTarget);
+        }
+      }
+    } else if (view.kind === 'qa') {
+      for (const item of view.items) {
+        finalizedValues[item.qaId] = item.answer;
+      }
+    }
+  }
+
+  for (const c of corrections) {
+    finalizedValues[c.fieldKey] = c.humanValue;
+  }
+
+  // The review form trims what a person picks, but a template list item can end in a space
+  // ("...evaluation process "). Excel matches the list text exactly, so write the template's spelling.
+  for (const [fieldKey, options] of fieldOptions.entries()) {
+    const val = finalizedValues[fieldKey];
+    if (typeof val !== 'string' || options.includes(val)) continue;
+    const canonical = options.find((option) => option.trim() === val.trim());
+    if (canonical) finalizedValues[fieldKey] = canonical;
+  }
+
+  // Emit one cell update per mapped exportTarget whose merged value (AI-confirmed or human-filled)
+  // is a non-empty string or number, so downstream `export-template` steps receive every answer.
+  for (const [fieldKey, target] of fieldTargetMap.entries()) {
+    const val = finalizedValues[fieldKey];
+    if (
+      target.sheet
+      && target.cell
+      && (typeof val === 'number' || (typeof val === 'string' && val.trim().length > 0))
+    ) {
+      cellUpdates.push({ sheet: target.sheet, cell: target.cell, value: val });
+    }
+  }
+
+  return { finalizedValues, cellUpdates };
+}
+
 export async function submitHarnessReview(input: {
   project: string;
   reviewId: string;
@@ -587,48 +679,7 @@ export async function submitHarnessReview(input: {
 
   const now = new Date().toISOString();
   const reviewPackage = row.reviewPackage as unknown as HarnessReviewPackageV1;
-
-  // Build finalized values & export cell updates from human edits
-  const finalizedValues: Record<string, unknown> = {};
-  const cellUpdates: Array<{ sheet: string; cell: string; value: string | number }> = [];
-  const fieldTargetMap = new Map<string, { sheet?: string; cell?: string }>();
-
-  for (const view of reviewPackage.views) {
-    if (view.kind === 'document') {
-      for (const sec of view.sections) {
-        for (const f of sec.fields) {
-          finalizedValues[f.fieldKey] = f.value;
-          if (f.exportTarget?.sheet && f.exportTarget?.cell) {
-            fieldTargetMap.set(f.fieldKey, f.exportTarget);
-          }
-        }
-      }
-    } else if (view.kind === 'sheet') {
-      for (const r of view.rows) {
-        finalizedValues[r.field.fieldKey] = r.field.value;
-        if (r.field.exportTarget?.sheet && r.field.exportTarget?.cell) {
-          fieldTargetMap.set(r.field.fieldKey, r.field.exportTarget);
-        }
-      }
-    } else if (view.kind === 'qa') {
-      for (const item of view.items) {
-        finalizedValues[item.qaId] = item.answer;
-      }
-    }
-  }
-
-  for (const c of input.corrections) {
-    finalizedValues[c.fieldKey] = c.humanValue;
-    const target = fieldTargetMap.get(c.fieldKey);
-    if (
-      target?.sheet
-      && target?.cell
-      && (typeof c.humanValue === 'string' || typeof c.humanValue === 'number')
-    ) {
-      cellUpdates.push({ sheet: target.sheet, cell: target.cell, value: c.humanValue });
-    }
-  }
-
+  const { finalizedValues, cellUpdates } = finalizeHarnessReviewValues(reviewPackage, input.corrections);
   const finalizedPayload: Record<string, unknown> = {
     reviewId: row.id,
     decision: input.decision,
@@ -744,7 +795,7 @@ export async function submitHarnessReview(input: {
   for (const c of savedCorrections) {
     const isPositive = c.action === 'confirmed' || c.action === 'filled';
     try {
-      await emitSkillSignal({
+      await recordSkillSignal({
         project: input.project,
         surface: 'playbook',
         subjectType: 'playbook_step',
@@ -1078,7 +1129,7 @@ export async function getHarnessOverview(project: string): Promise<HarnessOvervi
       definitionId: row.definitionId,
       name: row.name,
       description: row.description,
-      hasIngestDocuments: Boolean(graph.nodes?.some((n) => n.stepType === 'ingest-documents')),
+      hasIngestDocuments: Boolean(graph.nodes?.some((n) => Boolean(n.stepType && isIngestDocumentsStepType(n.stepType)))),
       publishedVersionNumber: row.versionNumber,
     });
   }
@@ -1123,7 +1174,7 @@ export async function getHarnessOverview(project: string): Promise<HarnessOvervi
 
   const runItems: HarnessRunQueueItem[] = recentRuns.map((r) => {
     const steps = stepsByRun.get(r.runId) ?? [];
-    const pendingGate = steps.find((s) => s.stepType === 'approval-gate' && s.status === 'suspended');
+    const pendingGate = steps.find((s) => isApprovalGateStepType(s.stepType) && s.status === 'suspended');
     const review = reviewByRunId.get(r.runId) ?? null;
     const counts = countPackageItems((review?.reviewPackage as unknown as HarnessReviewPackageV1 | null) ?? null);
     const runInput = (r.runInput ?? {}) as Record<string, unknown>;
@@ -1136,7 +1187,7 @@ export async function getHarnessOverview(project: string): Promise<HarnessOvervi
 
     const exportedArtifacts: HarnessRunQueueItem['exportedArtifacts'] = [];
     for (const step of steps) {
-      if (step.stepType === 'export-template' && step.status === 'completed' && step.outputInline) {
+      if (isExportTemplateStepType(step.stepType) && step.status === 'completed' && step.outputInline) {
         const fileName = typeof step.outputInline.fileName === 'string' ? step.outputInline.fileName : null;
         const format = step.outputInline.format === 'docx' || step.outputInline.format === 'xlsx'
           ? step.outputInline.format

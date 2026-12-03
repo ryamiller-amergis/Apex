@@ -19,6 +19,8 @@ jest.mock('../utils/superAdminUser', () => ({
 }));
 
 import { deriveWorkerCursorExecutionFields } from '../services/cursorExecutionSpecification';
+import { finalizeHarnessReviewValues } from '../services/learningHarnessService';
+import { resolvePlaybookBindings } from '../services/playbookBindingResolver';
 import { resolvePlaybookAgentRunPolicy } from '../services/playbookExecutionCapabilityService';
 import { executeStep } from '../services/playbookSteps';
 import { buildDocxBuffer, buildXlsxBuffer } from '../services/playbookSteps/exportTemplateAdapter';
@@ -103,6 +105,61 @@ describe('Gap 5a — project-rules capability loads .cursor/rules safely under e
 });
 
 describe('Gap 2 & 3 — ingest-documents, deterministic-verify, and export-template E2E pipeline', () => {
+  it('writes the exact template option to D13 after a reviewer submits the trimmed label', async () => {
+    const option = 'Included in the evaluation process ';
+    const sheet = 'Gov Scorecard';
+    const fieldKey = 'evaluation';
+    const { finalizedValues, cellUpdates } = finalizeHarnessReviewValues({
+      schemaVersion: 'review_package@1',
+      title: 'Scorecard',
+      summaryMarkdown: '',
+      sourceFiles: [],
+      views: [{
+        viewId: 'scorecard', kind: 'sheet', title: sheet,
+        rows: [{
+          rowId: '13', category: 'Evaluation', prompt: 'Evaluation process?',
+          field: {
+            fieldKey, label: 'Evaluation', inputType: 'select', origin: 'missing_from_source',
+            value: null, options: ['Not included', option],
+            exportTarget: { deliverableId: 'scorecard', sheet, cell: 'D13' },
+          },
+        }],
+      }],
+    }, [{ fieldKey, humanValue: option.trim() }]);
+    expect(finalizedValues[fieldKey]).toBe(option);
+    expect(cellUpdates).toEqual([{ sheet, cell: 'D13', value: option }]);
+
+    const templatePath = path.join(tempDir, 'template.xlsx');
+    await fs.writeFile(templatePath, await buildXlsxBuffer([{ name: sheet, headers: ['Question'], rows: [] }]));
+    const result = await executeStep(stepContext('export-template', {
+      format: 'xlsx', templatePath, cellUpdates, fileName: 'scorecard.xlsx', outputDir: tempDir,
+    }));
+    expect(result.kind).toBe('completed');
+    const zip = await JSZip.loadAsync(await fs.readFile(path.join(tempDir, 'scorecard.xlsx')));
+    const xml = await zip.file('xl/worksheets/sheet1.xml')?.async('string');
+    expect(xml).toContain(`<c r="D13" t="inlineStr"><is><t xml:space="preserve">${option}</t></is></c>`);
+  });
+
+  it('exports number and boolean whole-string bindings as DOCX table cell text', async () => {
+    const config = resolvePlaybookBindings({
+      format: 'docx', fileName: 'summary.docx', outputDir: tempDir, title: 'Summary',
+      sections: [{
+        heading: 'Verification',
+        table: {
+          headers: ['Files', 'Rescue required'],
+          rows: [['${steps.ingest.totalFiles}', '${steps.verify.needsRescuePass}']],
+        },
+      }],
+    }, { input: {}, steps: { ingest: { totalFiles: 2 }, verify: { needsRescuePass: false } } });
+    expect(config.sections[0].table.rows).toEqual([[2, false]]);
+    const result = await executeStep(stepContext('export-template', config));
+    expect(result.kind).toBe('completed');
+    const zip = await JSZip.loadAsync(await fs.readFile(path.join(tempDir, 'summary.docx')));
+    const xml = await zip.file('word/document.xml')?.async('string');
+    const cellTexts = Array.from((xml ?? '').matchAll(/<w:tc>[\s\S]*?<w:t\b[^>]*>([^<]*)<\/w:t>[\s\S]*?<\/w:tc>/g), (match) => match[1]);
+    expect(cellTexts).toEqual(['Files', 'Rescue required', '2', 'false']);
+  });
+
   it('ingests multi-file DOCX + XLSX + TXT, runs Pass 2 deterministic verification, and exports DOCX + XLSX + formula-preserving template patch', async () => {
     // 1. Create real DOCX, multi-tab XLSX, and TXT fixtures
     const docxPath = path.join(tempDir, 'sample-rfp.docx');

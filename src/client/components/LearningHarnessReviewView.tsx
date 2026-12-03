@@ -567,6 +567,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
   };
 
   const isDecided = review.status !== 'pending';
+  const isAwaitingPreGate = !isDecided && Boolean(review.playbookRunId) && !review.gateStepRunId;
   const activeView = views.find((v) => v.viewId === activeViewId) ?? views[0] ?? null;
   const selectedFieldItem = allFields.find((f) => f.field.fieldKey === selectedFieldKey) ?? null;
 
@@ -1092,6 +1093,12 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
         </div>
       </div>
 
+      {isAwaitingPreGate && (
+        <div className={styles.quoteBox} data-testid="review-awaiting-pregate-banner">
+          AI extraction is still running on this Playbook. Draft answers and citations will appear
+          automatically once the run reaches the human approval gate.
+        </div>
+      )}
       {bannerMsg && <div className={styles.quoteBox}>{bannerMsg}</div>}
       {errorMsg && <div className={styles.errorBox}>{errorMsg}</div>}
 
@@ -1310,12 +1317,16 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
               <button
                 type="button"
                 className={styles.primaryBtn}
-                disabled={submitMutation.isPending}
+                disabled={submitMutation.isPending || isAwaitingPreGate}
                 onClick={() => handleDecision('approved')}
                 data-testid="review-approve-btn"
               >
                 <Check size={14} />{' '}
-                {submitMutation.isPending ? 'Submitting...' : 'Approve & Export Deliverables'}
+                {submitMutation.isPending
+                  ? 'Submitting...'
+                  : isAwaitingPreGate
+                  ? 'Waiting for AI Extraction...'
+                  : 'Approve & Export Deliverables'}
               </button>
             </div>
           )}

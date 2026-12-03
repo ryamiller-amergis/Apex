@@ -488,9 +488,9 @@ export async function executeExportTemplateStep(
     });
     sectionCount = config.sections.length;
   } else if (config.templatePath) {
-    if (!config.cellUpdates || config.cellUpdates.length === 0) {
+    if (!Array.isArray(config.cellUpdates)) {
       throw new PlaybookExportTemplateError(
-        'XLSX template patch requires at least one entry in cellUpdates.'
+        'XLSX template patch requires a cellUpdates array.'
       );
     }
     let templateBytes: Buffer;
@@ -508,7 +508,7 @@ export async function executeExportTemplateStep(
       templateBytes,
       cellUpdates: config.cellUpdates,
     });
-    sheetCount = new Set(config.cellUpdates.map((u) => u.sheet)).size;
+    sheetCount = Math.max(1, new Set(config.cellUpdates.map((u) => u.sheet)).size);
   } else {
     if (!config.sheets || config.sheets.length === 0) {
       throw new PlaybookExportTemplateError(

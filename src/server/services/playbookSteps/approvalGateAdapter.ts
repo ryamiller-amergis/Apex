@@ -233,11 +233,18 @@ export async function submitApprovalDecision(input: {
    * suspended, so the second of two concurrent submissions moves nothing and is told so.
    */
   const note = input.note?.trim();
+  const cellUpdates = Array.isArray(input.payload?.cellUpdates) ? input.payload.cellUpdates : undefined;
+  const values =
+    input.payload?.values && typeof input.payload.values === 'object' && !Array.isArray(input.payload.values)
+      ? (input.payload.values as Record<string, unknown>)
+      : undefined;
   const output = parseStepOutput(STEP_TYPE, {
     decision: input.decision,
     decidedBy: input.deciderUserId,
     ...(note ? { note } : {}),
     ...(input.payload ? { payload: input.payload } : {}),
+    ...(cellUpdates ? { cellUpdates } : {}),
+    ...(values ? { values } : {}),
   });
   const moved = await resumeStepRun({
     stepRunId: input.stepRunId,

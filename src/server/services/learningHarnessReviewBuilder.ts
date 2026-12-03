@@ -11,9 +11,17 @@ import { db } from '../db/drizzle';
 import { playbookRuns, playbookStepRuns } from '../db/schema';
 import { resolveDataRoot } from '../utils/dataDir';
 import { createPlaybookStepOutputStore } from './playbookStepOutputStore';
+import {
+  INGEST_DOCUMENTS_STEP_TYPE,
+  isAgentStepType,
+  isApprovalGateStepType,
+  isDeterministicVerifyStepType,
+  isIngestDocumentsStepType,
+} from './playbookSteps/registry';
 import type { PlaybookStepBlobRef } from '../../shared/types/playbook';
 import type {
   HarnessDocumentSection,
+  HarnessFieldOrigin,
   HarnessFindingItem,
   HarnessReviewField,
   HarnessReviewPackageV1,
@@ -52,6 +60,165 @@ function isReviewPackageV1(value: unknown): value is HarnessReviewPackageV1 {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const candidate = value as Record<string, unknown>;
   return candidate.schemaVersion === 'review_package@1' && Array.isArray(candidate.views);
+}
+
+interface AgentExtractedFieldEntry {
+  value?: string | number | boolean | null;
+  origin?: HarnessFieldOrigin;
+  confidence?: 'high' | 'medium' | 'low';
+  pageNum?: number;
+  fileName?: string;
+  sectionRef?: string;
+  verbatimQuote?: string;
+  reasoning?: string;
+}
+
+interface ParsedAgentExtraction {
+  reviewPackage?: HarnessReviewPackageV1;
+  extractedFields: Record<string, AgentExtractedFieldEntry>;
+  summaryMarkdown?: string;
+}
+
+function tryParseJsonCandidate(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Try extracting the outermost JSON object if surrounded by markdown prose
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        const parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeAgentFieldEntry(raw: unknown): AgentExtractedFieldEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const citationObj =
+    obj.citation && typeof obj.citation === 'object' && !Array.isArray(obj.citation)
+      ? (obj.citation as Record<string, unknown>)
+      : null;
+
+  const rawValue = obj.value;
+  const value =
+    typeof rawValue === 'string' || typeof rawValue === 'number' || typeof rawValue === 'boolean' || rawValue === null
+      ? rawValue
+      : undefined;
+  const rawOrigin = obj.origin;
+  const origin: HarnessFieldOrigin | undefined =
+    rawOrigin === 'found' || rawOrigin === 'missing_from_source'
+      ? rawOrigin
+      : undefined;
+  const rawConf = obj.confidence;
+  const confidence =
+    rawConf === 'high' || rawConf === 'medium' || rawConf === 'low' ? rawConf : undefined;
+  const rawPage = obj.pageNum ?? citationObj?.pageNum;
+  const pageNum = typeof rawPage === 'number' && Number.isInteger(rawPage) && rawPage > 0
+    ? rawPage
+    : typeof rawPage === 'string' && /^\d+$/.test(rawPage.trim())
+      ? Number(rawPage.trim())
+      : undefined;
+  const fileName =
+    typeof obj.fileName === 'string' ? obj.fileName
+      : typeof citationObj?.fileName === 'string' ? citationObj.fileName : undefined;
+  const sectionRef =
+    typeof obj.sectionRef === 'string' ? obj.sectionRef
+      : typeof citationObj?.sectionRef === 'string' ? citationObj.sectionRef : undefined;
+  const verbatimQuote =
+    typeof obj.verbatimQuote === 'string' ? obj.verbatimQuote
+      : typeof citationObj?.verbatimQuote === 'string' ? citationObj.verbatimQuote : undefined;
+  const reasoning = typeof obj.reasoning === 'string' ? obj.reasoning : undefined;
+
+  return { value, origin, confidence, pageNum, fileName, sectionRef, verbatimQuote, reasoning };
+}
+
+/**
+ * Extracts structured `review_package@1` or `extractedFields` JSON from a completed
+ * `cursor-agent` step's output text (either fenced ```json blocks or raw JSON).
+ */
+export function parseAgentExtractionFromStepOutput(
+  hydrated: Record<string, unknown> | null,
+): ParsedAgentExtraction {
+  const empty: ParsedAgentExtraction = { extractedFields: {} };
+  if (!hydrated) return empty;
+
+  if (isReviewPackageV1(hydrated.reviewPackage)) {
+    return { reviewPackage: hydrated.reviewPackage, extractedFields: {} };
+  }
+
+  const candidateTexts: string[] = [];
+  if (typeof hydrated.output === 'string' && hydrated.output.trim()) {
+    candidateTexts.push(hydrated.output);
+  }
+  if (typeof hydrated.reportMd === 'string' && hydrated.reportMd.trim() && hydrated.reportMd !== hydrated.output) {
+    candidateTexts.push(hydrated.reportMd);
+  }
+
+  const jsonCandidates: Record<string, unknown>[] = [];
+  if (hydrated.extractedFields && typeof hydrated.extractedFields === 'object') {
+    jsonCandidates.push(hydrated);
+  }
+  for (const text of candidateTexts) {
+    const fencedMatches = [...text.matchAll(/```(?:json)?\s*\r?\n([\s\S]*?)```/gi)];
+    for (const match of fencedMatches) {
+      const parsed = tryParseJsonCandidate(match[1]);
+      if (parsed) jsonCandidates.push(parsed);
+    }
+    const whole = tryParseJsonCandidate(text);
+    if (whole) jsonCandidates.push(whole);
+  }
+
+  for (const parsed of jsonCandidates) {
+    if (isReviewPackageV1(parsed)) {
+      return { reviewPackage: parsed, extractedFields: {} };
+    }
+    if (isReviewPackageV1(parsed.reviewPackage)) {
+      return { reviewPackage: parsed.reviewPackage, extractedFields: {} };
+    }
+
+    const extractedFields: Record<string, AgentExtractedFieldEntry> = {};
+    const rawMap = parsed.extractedFields;
+    if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+      for (const [key, val] of Object.entries(rawMap as Record<string, unknown>)) {
+        const entry = normalizeAgentFieldEntry(val);
+        if (entry) extractedFields[key] = entry;
+      }
+    } else if (Array.isArray(parsed.fields)) {
+      for (const item of parsed.fields) {
+        if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).fieldKey === 'string') {
+          const entry = normalizeAgentFieldEntry(item);
+          if (entry) extractedFields[(item as Record<string, unknown>).fieldKey as string] = entry;
+        }
+      }
+    }
+
+    if (Object.keys(extractedFields).length > 0) {
+      return {
+        extractedFields,
+        summaryMarkdown: typeof parsed.summaryMarkdown === 'string'
+          ? parsed.summaryMarkdown
+          : typeof parsed.summary === 'string'
+            ? parsed.summary
+            : undefined,
+      };
+    }
+  }
+
+  return empty;
 }
 
 function extractIngestOutput(output: Record<string, unknown> | null): {
@@ -112,8 +279,8 @@ export async function buildReviewPackageFromPlaybookRun(input: {
     .orderBy(asc(playbookStepRuns.createdAt));
 
   const gateStep = steps.find(
-    (s) => s.stepType === 'approval-gate' && s.status === 'suspended'
-  ) ?? steps.find((s) => s.stepType === 'approval-gate') ?? null;
+    (s) => isApprovalGateStepType(s.stepType) && s.status === 'suspended'
+  ) ?? steps.find((s) => isApprovalGateStepType(s.stepType)) ?? null;
 
   let ingestData = {
     files: [] as HarnessSourceFileMeta[],
@@ -123,17 +290,26 @@ export async function buildReviewPackageFromPlaybookRun(input: {
   };
   let verifyOutput: Record<string, unknown> | null = null;
   let explicitPackage: HarnessReviewPackageV1 | null = null;
+  let agentExtractedFields: Record<string, AgentExtractedFieldEntry> = {};
+  let agentSummaryMarkdown: string | undefined;
 
   for (const step of steps) {
-    if (step.stepType === 'ingest-documents' && step.status === 'completed') {
+    if (isIngestDocumentsStepType(step.stepType) && step.status === 'completed') {
       const hydrated = await hydrateStepOutput(step);
       ingestData = extractIngestOutput(hydrated);
-    } else if (step.stepType === 'deterministic-verify' && step.status === 'completed') {
+    } else if (isDeterministicVerifyStepType(step.stepType) && step.status === 'completed') {
       verifyOutput = await hydrateStepOutput(step);
-    } else if (step.stepType === 'cursor-agent' && step.status === 'completed') {
+    } else if (isAgentStepType(step.stepType) && step.status === 'completed') {
       const hydrated = await hydrateStepOutput(step);
-      if (hydrated && isReviewPackageV1(hydrated.reviewPackage)) {
-        explicitPackage = hydrated.reviewPackage;
+      const parsed = parseAgentExtractionFromStepOutput(hydrated);
+      if (parsed.reviewPackage) {
+        explicitPackage = parsed.reviewPackage;
+      }
+      if (Object.keys(parsed.extractedFields).length > 0) {
+        agentExtractedFields = { ...agentExtractedFields, ...parsed.extractedFields };
+      }
+      if (parsed.summaryMarkdown) {
+        agentSummaryMarkdown = parsed.summaryMarkdown;
       }
     }
   }
@@ -156,7 +332,126 @@ export async function buildReviewPackageFromPlaybookRun(input: {
   const skillPath = input.workflow?.skillPath ?? undefined;
 
   // 1. If the workflow defines a structured Deliverable / Scorecard Blueprint, render it first
-  //    clearly separating missing-from-source fields vs found fields.
+  //    clearly separating missing-from-source fields vs AI-extracted / found fields.
+  const buildBlueprintField = (
+    bf: NonNullable<HarnessWorkflowRecord['reviewBlueprint']>['fields'][number],
+    categoryCounts: Array<Record<string, unknown>>,
+    uncitedPages: Array<Record<string, unknown>>,
+  ): HarnessReviewField => {
+    const agentEntry = agentExtractedFields[bf.fieldKey];
+    if (agentEntry) {
+      const hasValue = agentEntry.value !== undefined && agentEntry.value !== null && agentEntry.value !== '';
+      // If this is a select field with allowed options, ensure AI value matches an allowed option (exact or trimmed)
+      let resolvedValue: string | number | boolean | null = hasValue ? (agentEntry.value as string | number | boolean) : null;
+      if (
+        typeof resolvedValue === 'string'
+        && bf.inputType === 'select'
+        && Array.isArray(bf.options)
+        && bf.options.length > 0
+        && !bf.options.includes(resolvedValue)
+      ) {
+        const trimmedMatch = bf.options.find(
+          (opt) => opt.trim().toLowerCase() === (resolvedValue as string).trim().toLowerCase()
+        );
+        if (trimmedMatch) resolvedValue = trimmedMatch;
+      }
+
+      const resolvedOrigin: HarnessReviewField['origin'] =
+        agentEntry.origin
+          ?? (resolvedValue !== null ? 'found' : 'missing_from_source');
+      const matchedFile = agentEntry.fileName ?? ingestData.files[0]?.fileName;
+      const pageNum = agentEntry.pageNum;
+      const fallbackSnippet = pageNum
+        ? ingestData.pages.find((p) => p.pageNum === pageNum)?.text.replace(/\s+/g, ' ').trim().slice(0, 220)
+        : undefined;
+      const hasCitation = Boolean(pageNum || agentEntry.sectionRef || agentEntry.verbatimQuote);
+
+      return {
+        fieldKey: bf.fieldKey,
+        label: bf.label,
+        description: agentEntry.reasoning
+          ? (bf.defaultMissingPrompt ? `${agentEntry.reasoning}` : agentEntry.reasoning)
+          : bf.defaultMissingPrompt,
+        origin: resolvedOrigin,
+        value: resolvedValue,
+        inputType: bf.inputType,
+        options: bf.options,
+        ...(resolvedOrigin !== 'missing_from_source'
+          ? { confidence: agentEntry.confidence ?? (hasCitation ? 'high' : 'medium') }
+          : {}),
+        ...(hasCitation
+          ? {
+              citation: {
+                sourceType: 'uploaded-document' as const,
+                fileIndex: matchedFile ? (fileIndexByName.get(matchedFile) ?? 0) : 0,
+                fileName: matchedFile,
+                ...(pageNum ? { pageNum } : {}),
+                sectionRef: agentEntry.sectionRef || bf.section,
+                verbatimQuote: agentEntry.verbatimQuote || fallbackSnippet,
+              },
+            }
+          : {}),
+        exportTarget: bf.exportTarget,
+        skillPath,
+      };
+    }
+
+    const matchedHit = uncitedPages.find((u) => {
+      const cats = Array.isArray(u.categories) ? u.categories.map(String) : [];
+      return cats.some((c) => bf.fieldKey.toLowerCase().includes(c.replace(/_/g, ''))
+        || bf.label.toLowerCase().includes(c.replace(/_/g, ' ')));
+    });
+    const matchedCat = categoryCounts.find((c) =>
+      typeof c.id === 'string' && (
+        bf.fieldKey.toLowerCase().includes(c.id.replace(/_/g, ''))
+        || bf.label.toLowerCase().includes(String(c.label ?? '').toLowerCase().split(' ')[0])
+      )
+    );
+    const foundInDoc = Boolean(matchedHit || (matchedCat && Number(matchedCat.totalHits ?? 0) > 0));
+    const pageNum = typeof matchedHit?.pageNum === 'number'
+      ? matchedHit.pageNum
+      : Array.isArray(matchedCat?.matchedPages) && typeof matchedCat.matchedPages[0] === 'number'
+        ? (matchedCat.matchedPages[0] as number)
+        : undefined;
+    const matchedFile = typeof matchedHit?.file === 'string'
+      ? matchedHit.file
+      : ingestData.files[0]?.fileName;
+    const snippet = typeof matchedHit?.snippet === 'string'
+      ? matchedHit.snippet
+      : pageNum
+        ? ingestData.pages.find((p) => p.pageNum === pageNum)?.text.slice(0, 220)
+        : undefined;
+
+    return {
+      fieldKey: bf.fieldKey,
+      label: bf.label,
+      description: bf.defaultMissingPrompt,
+      origin: foundInDoc ? 'found' : 'missing_from_source',
+      value: foundInDoc && bf.options && bf.options.length > 0
+        ? bf.options[0]
+        : foundInDoc && matchedCat
+          ? `${matchedCat.totalHits} clause hit(s) detected across ${(matchedCat.matchedPages as unknown[] | undefined)?.length ?? 0} page(s)`
+          : null,
+      inputType: bf.inputType,
+      options: bf.options,
+      ...(foundInDoc ? { confidence: matchedHit ? 'high' : 'medium' } : {}),
+      ...(foundInDoc && pageNum
+        ? {
+            citation: {
+              sourceType: 'uploaded-document',
+              fileIndex: matchedFile ? (fileIndexByName.get(matchedFile) ?? 0) : 0,
+              fileName: matchedFile,
+              pageNum,
+              sectionRef: typeof matchedCat?.label === 'string' ? matchedCat.label : bf.section,
+              verbatimQuote: snippet,
+            },
+          }
+        : {}),
+      exportTarget: bf.exportTarget,
+      skillPath,
+    };
+  };
+
   if (blueprint && blueprint.fields.length > 0) {
     const categoryCounts = Array.isArray(verifyOutput?.categoryCounts)
       ? (verifyOutput.categoryCounts as Array<Record<string, unknown>>)
@@ -166,68 +461,12 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       : [];
 
     if (blueprint.defaultViewKind === 'sheet') {
-      const rows: HarnessSheetRow[] = blueprint.fields.map((bf, idx) => {
-        const matchedHit = uncitedPages.find((u) => {
-          const cats = Array.isArray(u.categories) ? u.categories.map(String) : [];
-          return cats.some((c) => bf.fieldKey.toLowerCase().includes(c.replace(/_/g, ''))
-            || bf.label.toLowerCase().includes(c.replace(/_/g, ' ')));
-        });
-        const matchedCat = categoryCounts.find((c) =>
-          typeof c.id === 'string' && (
-            bf.fieldKey.toLowerCase().includes(c.id.replace(/_/g, ''))
-            || bf.label.toLowerCase().includes(String(c.label ?? '').toLowerCase().split(' ')[0])
-          )
-        );
-        const foundInDoc = Boolean(matchedHit || (matchedCat && Number(matchedCat.totalHits ?? 0) > 0));
-        const pageNum = typeof matchedHit?.pageNum === 'number'
-          ? matchedHit.pageNum
-          : Array.isArray(matchedCat?.matchedPages) && typeof matchedCat.matchedPages[0] === 'number'
-            ? (matchedCat.matchedPages[0] as number)
-            : undefined;
-        const matchedFile = typeof matchedHit?.file === 'string'
-          ? matchedHit.file
-          : ingestData.files[0]?.fileName;
-        const snippet = typeof matchedHit?.snippet === 'string'
-          ? matchedHit.snippet
-          : pageNum
-            ? ingestData.pages.find((p) => p.pageNum === pageNum)?.text.slice(0, 220)
-            : undefined;
-
-        const field: HarnessReviewField = {
-          fieldKey: bf.fieldKey,
-          label: bf.label,
-          description: bf.defaultMissingPrompt,
-          origin: foundInDoc ? 'found' : 'missing_from_source',
-          value: foundInDoc && bf.options && bf.options.length > 0
-            ? bf.options[0]
-            : foundInDoc && matchedCat
-              ? `${matchedCat.totalHits} clause hit(s) detected across ${(matchedCat.matchedPages as unknown[] | undefined)?.length ?? 0} page(s)`
-              : null,
-          inputType: bf.inputType,
-          options: bf.options,
-          ...(foundInDoc ? { confidence: matchedHit ? 'high' : 'medium' } : {}),
-          ...(foundInDoc && pageNum
-            ? {
-                citation: {
-                  sourceType: 'uploaded-document',
-                  fileIndex: matchedFile ? (fileIndexByName.get(matchedFile) ?? 0) : 0,
-                  fileName: matchedFile,
-                  pageNum,
-                  sectionRef: typeof matchedCat?.label === 'string' ? matchedCat.label : bf.section,
-                  verbatimQuote: snippet,
-                },
-              }
-            : {}),
-          exportTarget: bf.exportTarget,
-          skillPath,
-        };
-        return {
-          rowId: `row-${idx + 1}`,
-          category: bf.section || 'General',
-          prompt: bf.label,
-          field,
-        };
-      });
+      const rows: HarnessSheetRow[] = blueprint.fields.map((bf, idx) => ({
+        rowId: `row-${idx + 1}`,
+        category: bf.section || 'General',
+        prompt: bf.label,
+        field: buildBlueprintField(bf, categoryCounts, uncitedPages),
+      }));
 
       views.push({
         viewId: 'deliverable-sheet',
@@ -248,17 +487,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
           heading: key,
           fields: [],
         };
-        sec.fields.push({
-          fieldKey: bf.fieldKey,
-          label: bf.label,
-          description: bf.defaultMissingPrompt,
-          origin: 'missing_from_source',
-          value: null,
-          inputType: bf.inputType,
-          options: bf.options,
-          exportTarget: bf.exportTarget,
-          skillPath,
-        });
+        sec.fields.push(buildBlueprintField(bf, categoryCounts, uncitedPages));
         sectionMap.set(key, sec);
       }
       views.push({
@@ -274,6 +503,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
   // 2. Document Summary view grounded directly in ingested source files
   if (ingestData.files.length > 0) {
     const firstPage = ingestData.pages[0];
+    const firstScannedPage = ingestData.pages.find((p) => p.scannedCandidate) ?? firstPage;
     const summaryFields: HarnessReviewField[] = [
       {
         fieldKey: 'source_documents_count',
@@ -303,6 +533,18 @@ export async function buildReviewPackageFromPlaybookRun(input: {
           : 'None — 100% machine-readable text',
         inputType: 'text',
         confidence: 'high',
+        citation: firstScannedPage
+          ? {
+              sourceType: 'uploaded-document',
+              fileIndex: fileIndexByName.get(firstScannedPage.file) ?? 0,
+              fileName: firstScannedPage.file,
+              pageNum: firstScannedPage.pageNum,
+              sectionRef: ingestData.scannedCandidateCount > 0
+                ? `Low-text candidate (Page ${firstScannedPage.pageNum})`
+                : `Pages 1–${ingestData.totalPages} (100% searchable text verified)`,
+              verbatimQuote: firstScannedPage.text.replace(/\s+/g, ' ').trim().slice(0, 220) || undefined,
+            }
+          : undefined,
         skillPath,
       },
     ];
@@ -409,6 +651,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
     verifyOutput
       ? `**Deterministic rule sweep:** ${String(verifyOutput.uncitedHighRiskCount ?? 0)} high-risk page(s) flagged for review.`
       : null,
+    agentSummaryMarkdown ? `**AI Extraction Summary:** ${agentSummaryMarkdown}` : null,
   ].filter(Boolean);
 
   return {
@@ -443,7 +686,7 @@ export async function loadRunSourcePages(input: {
   const steps = await db
     .select()
     .from(playbookStepRuns)
-    .where(and(eq(playbookStepRuns.runId, input.runId), eq(playbookStepRuns.stepType, 'ingest-documents')))
+    .where(and(eq(playbookStepRuns.runId, input.runId), eq(playbookStepRuns.stepType, INGEST_DOCUMENTS_STEP_TYPE)))
     .limit(1);
 
   if (!steps[0]) {

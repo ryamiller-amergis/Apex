@@ -147,6 +147,16 @@ const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
   note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
   /** Optional structured payload passed downstream (e.g. finalized edits from Learning Harness). */
   payload: z.record(z.string(), z.unknown()).optional(),
+  /** Top-level pass-through of `payload.cellUpdates` so downstream `export-template` steps can bind `${steps.<gate>.cellUpdates}`. */
+  cellUpdates: z.array(
+    z.object({
+      sheet: z.string().min(1),
+      cell: z.string().min(2),
+      value: z.union([z.string(), z.number()]),
+    }),
+  ).optional(),
+  /** Top-level pass-through of `payload.values` for downstream step bindings `${steps.<gate>.values}`. */
+  values: z.record(z.string(), z.unknown()).optional(),
 });
 
 const CONNECTOR_INPUT_SCHEMA = z.object({
@@ -547,7 +557,11 @@ const EXPORT_TEMPLATE_INPUT_SCHEMA = z.object({
           table: z
             .object({
               headers: z.array(z.string()).min(1),
-              rows: z.union([z.array(z.array(z.string())), BINDING_STRING]),
+              // A whole-string binding such as `${steps.ingest.totalFiles}` keeps its number type.
+              rows: z.union([
+                z.array(z.array(z.union([z.string(), z.number(), z.boolean()]))),
+                BINDING_STRING,
+              ]),
               columnWidths: z.array(z.number().int().positive()).optional(),
             })
             .optional(),
@@ -940,6 +954,17 @@ export const isApprovalGateStepType = (stepType: string): boolean =>
 
 export const isBranchStepType = (stepType: string): boolean =>
   stepType === 'branch';
+
+export const INGEST_DOCUMENTS_STEP_TYPE = 'ingest-documents';
+
+export const isIngestDocumentsStepType = (stepType: string): boolean =>
+  stepType === INGEST_DOCUMENTS_STEP_TYPE;
+
+export const isDeterministicVerifyStepType = (stepType: string): boolean =>
+  stepType === 'deterministic-verify';
+
+export const isExportTemplateStepType = (stepType: string): boolean =>
+  stepType === 'export-template';
 
 export function requiredPermissionsForStep(
   stepType: string,

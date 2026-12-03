@@ -137,6 +137,13 @@ export function useHarnessReviewByRun(project: string, runId: string | null) {
       apiFetch<HarnessReviewRecord>(
         `/api/learning-harness/reviews/by-run/${encodeURIComponent(runId!)}?project=${encodeURIComponent(project)}`,
       ),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data && data.status === 'pending' && data.playbookRunId && !data.gateStepRunId) {
+        return 4000;
+      }
+      return false;
+    },
   });
 }
 
