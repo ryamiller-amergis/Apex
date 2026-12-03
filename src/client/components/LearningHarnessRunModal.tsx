@@ -52,7 +52,7 @@ export const LearningHarnessRunModal: React.FC<Props> = ({
     try {
       if (isPlaybookFileMode) {
         if (selectedFiles.length === 0) {
-          setError('Attach at least one PDF, DOCX, or XLSX file to run this workflow.');
+          setError('Attach at least one source file to run this workflow.');
           return;
         }
         setUploading(true);
@@ -121,14 +121,14 @@ export const LearningHarnessRunModal: React.FC<Props> = ({
 
         <div className={styles.fieldGroup}>
           <label className={styles.fieldGroupLabel} htmlFor="harness-run-label">
-            Session / solicitation / case label (optional)
+            Run label (optional)
           </label>
           <input
             id="harness-run-label"
             className={styles.input}
             value={runLabel}
             onChange={(e) => setRunLabel(e.target.value)}
-            placeholder="e.g. LA County DPH RFP-2026-014 or Q4 Security Questionnaire"
+            placeholder="e.g. December team review"
             data-testid="run-modal-label-input"
           />
         </div>
@@ -136,7 +136,7 @@ export const LearningHarnessRunModal: React.FC<Props> = ({
         {isPlaybookFileMode ? (
           <div className={styles.fieldGroup}>
             <label className={styles.fieldGroupLabel} htmlFor="harness-run-files">
-              <FileUp size={14} /> Upload source documents (PDF, DOCX, XLSX, CSV, MD, TXT)
+              <FileUp size={14} /> Upload source documents (PDF, DOCX, XLSX, XLS, CSV, MD, TXT, JSON)
             </label>
             <input
               id="harness-run-files"
@@ -220,7 +220,7 @@ export const LearningHarnessRunModal: React.FC<Props> = ({
                 rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Optional customer, policy, or ticket context for this training session..."
+                placeholder="What should reviewers know about this run?"
                 data-testid="run-modal-notes-input"
               />
             </div>

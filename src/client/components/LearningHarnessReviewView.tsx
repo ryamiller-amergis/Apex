@@ -1095,8 +1095,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
 
       {isAwaitingPreGate && (
         <div className={styles.quoteBox} data-testid="review-awaiting-pregate-banner">
-          AI extraction is still running on this Playbook. Draft answers and citations will appear
-          automatically once the run reaches the human approval gate.
+          You can approve this review when the playbook reaches its approval step.
         </div>
       )}
       {bannerMsg && <div className={styles.quoteBox}>{bannerMsg}</div>}
@@ -1159,7 +1158,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 onClick={() => setActiveViewId('__summary')}
                 data-testid="review-view-tab-summary"
               >
-                Executive Brief
+                {pkg.summaryTitle?.trim() || 'Summary'}
               </button>
             )}
           </div>
@@ -1325,8 +1324,8 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 {submitMutation.isPending
                   ? 'Submitting...'
                   : isAwaitingPreGate
-                  ? 'Waiting for AI Extraction...'
-                  : 'Approve & Export Deliverables'}
+                  ? 'Waiting for approval step'
+                  : 'Approve review'}
               </button>
             </div>
           )}

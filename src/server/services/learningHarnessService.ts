@@ -318,6 +318,9 @@ export async function launchHarnessWorkflow(input: {
   if (workflow.playbookDefinitionId) {
     const runInput: Record<string, unknown> = {
       harnessWorkflowId: workflow.id,
+      ...(workflow.reviewBlueprint?.templatePath
+        ? { templatePath: workflow.reviewBlueprint.templatePath }
+        : {}),
       ...(input.runLabel?.trim() ? { runLabel: input.runLabel.trim() } : {}),
       ...(input.files && input.files.length > 0 ? { files: input.files } : {}),
       ...(input.uploadBatchId ? { uploadBatchId: input.uploadBatchId } : {}),
@@ -362,7 +365,7 @@ export async function launchHarnessWorkflow(input: {
     views.push({
       viewId: 'qa-session',
       kind: 'qa',
-      title: `${workflow.name} — Q&A Grounding`,
+      title: workflow.reviewBlueprint?.deliverableTitle || `${workflow.name} — Q&A Grounding`,
       subtitle: 'Provide or refine reference-grounded answers; save confirmed pairs to the golden dataset.',
       items: qaItems,
     });
@@ -411,6 +414,7 @@ export async function launchHarnessWorkflow(input: {
     title: input.runLabel?.trim()
       ? `${workflow.name} — ${input.runLabel.trim()}`
       : `${workflow.name} — Review Session`,
+    summaryTitle: workflow.reviewBlueprint?.summaryTitle,
     summaryMarkdown: [
       `**Mode:** ${workflow.mode}`,
       workflow.repoContextPaths.length > 0

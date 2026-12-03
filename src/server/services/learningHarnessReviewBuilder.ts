@@ -62,6 +62,23 @@ function isReviewPackageV1(value: unknown): value is HarnessReviewPackageV1 {
   return candidate.schemaVersion === 'review_package@1' && Array.isArray(candidate.views);
 }
 
+type Severity = HarnessFindingItem['severity'];
+const severities: readonly Severity[] = ['critical', 'high', 'medium', 'low'];
+
+function categoryPageEvidence(category?: Record<string, unknown>) {
+  const rawPages = category?.samplePages ?? category?.matchedPages;
+  const pages = Array.isArray(rawPages)
+    ? rawPages.filter((p): p is number => Number.isInteger(p) && p > 0)
+    : [];
+  const count = typeof category?.matchedPageCount === 'number' ? category.matchedPageCount : pages.length;
+  return { pages, count };
+}
+
+function ruleMatchSummary(category: Record<string, unknown>, pages: number): string {
+  const hits = Number(category.totalHits ?? 0);
+  return `${hits} rule ${hits === 1 ? 'match' : 'matches'} across ${pages} ${pages === 1 ? 'page' : 'pages'}`;
+}
+
 interface AgentExtractedFieldEntry {
   value?: string | number | boolean | null;
   origin?: HarnessFieldOrigin;
@@ -331,7 +348,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
   const blueprint = input.workflow?.reviewBlueprint ?? null;
   const skillPath = input.workflow?.skillPath ?? undefined;
 
-  // 1. If the workflow defines a structured Deliverable / Scorecard Blueprint, render it first
+  // 1. If the workflow defines a structured deliverable blueprint, render it first
   //    clearly separating missing-from-source fields vs AI-extracted / found fields.
   const buildBlueprintField = (
     bf: NonNullable<HarnessWorkflowRecord['reviewBlueprint']>['fields'][number],
@@ -408,19 +425,17 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       )
     );
     const foundInDoc = Boolean(matchedHit || (matchedCat && Number(matchedCat.totalHits ?? 0) > 0));
+    const { pages, count } = categoryPageEvidence(matchedCat);
     const pageNum = typeof matchedHit?.pageNum === 'number'
       ? matchedHit.pageNum
-      : Array.isArray(matchedCat?.matchedPages) && typeof matchedCat.matchedPages[0] === 'number'
-        ? (matchedCat.matchedPages[0] as number)
-        : undefined;
+      : pages[0];
+    const pageObj = ingestData.pages.find((p) => p.pageNum === pageNum && (!matchedHit?.file || p.file === matchedHit.file));
     const matchedFile = typeof matchedHit?.file === 'string'
       ? matchedHit.file
-      : ingestData.files[0]?.fileName;
+      : pageObj?.file ?? ingestData.files[0]?.fileName;
     const snippet = typeof matchedHit?.snippet === 'string'
       ? matchedHit.snippet
-      : pageNum
-        ? ingestData.pages.find((p) => p.pageNum === pageNum)?.text.slice(0, 220)
-        : undefined;
+      : pageObj?.text.slice(0, 220);
 
     return {
       fieldKey: bf.fieldKey,
@@ -430,7 +445,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       value: foundInDoc && bf.options && bf.options.length > 0
         ? bf.options[0]
         : foundInDoc && matchedCat
-          ? `${matchedCat.totalHits} clause hit(s) detected across ${(matchedCat.matchedPages as unknown[] | undefined)?.length ?? 0} page(s)`
+          ? ruleMatchSummary(matchedCat, count)
           : null,
       inputType: bf.inputType,
       options: bf.options,
@@ -471,7 +486,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       views.push({
         viewId: 'deliverable-sheet',
         kind: 'sheet',
-        title: blueprint.deliverableTitle || `${input.definitionName} — Scorecard`,
+        title: blueprint.deliverableTitle || `${input.definitionName} — Review Sheet`,
         subtitle: blueprint.templatePath
           ? `Backed by repo template: ${blueprint.templatePath}`
           : 'Structured deliverable grid — edits flow directly into exported files.',
@@ -572,21 +587,23 @@ export async function buildReviewPackageFromPlaybookRun(input: {
     const categoryCounts = Array.isArray(verifyOutput.categoryCounts)
       ? (verifyOutput.categoryCounts as Array<Record<string, unknown>>)
       : [];
+    const categoryIdsBySeverity = severities.map((severity) => ({
+      severity,
+      ids: new Set(categoryCounts.filter((cat) => cat.severity === severity).map((cat) => cat.id)),
+    }));
 
     for (let idx = 0; idx < uncited.length && idx < 40; idx += 1) {
       const hit = uncited[idx];
       const fileName = typeof hit.file === 'string' ? hit.file : ingestData.files[0]?.fileName ?? 'document';
       const pageNum = typeof hit.pageNum === 'number' ? hit.pageNum : 1;
-      const cats = Array.isArray(hit.categories) ? hit.categories.map(String) : ['high_risk'];
+      const cats = Array.isArray(hit.categories) && hit.categories.length ? hit.categories.map(String) : ['Uncategorized'];
       const snippet = typeof hit.snippet === 'string' ? hit.snippet : '';
       findings.push({
         findingId: `verify-page-${idx + 1}`,
         category: cats.join(', '),
         title: `${cats.map((c) => c.replace(/_/g, ' ')).join(' / ')} — Page ${pageNum}`,
-        detail: snippet || `Matched high-risk rule(s) on page ${pageNum} of ${fileName}.`,
-        severity: cats.some((c) => c.includes('disqualif') || c.includes('liquidated') || c.includes('clawback'))
-          ? 'critical'
-          : 'high',
+        detail: snippet || `A rule matched page ${pageNum} of ${fileName}, but no extraction cited it.`,
+        severity: categoryIdsBySeverity.find(({ ids }) => cats.some((id) => ids.has(id)))?.severity ?? 'high',
         status: 'warning',
         origin: 'found',
         confidence: 'high',
@@ -604,15 +621,15 @@ export async function buildReviewPackageFromPlaybookRun(input: {
 
     if (findings.length === 0 && categoryCounts.length > 0) {
       for (const cat of categoryCounts) {
-        const matchedPages = Array.isArray(cat.matchedPages) ? (cat.matchedPages as number[]) : [];
+        const { pages: matchedPages, count } = categoryPageEvidence(cat);
         if (matchedPages.length === 0) continue;
         const firstPageNum = matchedPages[0];
         const pageObj = ingestData.pages.find((p) => p.pageNum === firstPageNum);
         findings.push({
           findingId: `cat-${String(cat.id ?? 'rule')}`,
           category: String(cat.label ?? cat.id ?? 'Check'),
-          title: `${String(cat.label ?? cat.id)} (${String(cat.totalHits ?? 0)} hits across ${matchedPages.length} pages)`,
-          detail: `Matched pages: ${matchedPages.slice(0, 12).join(', ')}${matchedPages.length > 12 ? '…' : ''}`,
+          title: `${String(cat.label ?? cat.id)} (${ruleMatchSummary(cat, count)})`,
+          detail: `Matched pages: ${matchedPages.slice(0, 12).join(', ')}${count > 12 ? '…' : ''}`,
           severity: (cat.severity === 'critical' || cat.severity === 'high' || cat.severity === 'medium' || cat.severity === 'low')
             ? cat.severity
             : 'medium',
@@ -621,7 +638,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
           confidence: 'high',
           citation: {
             sourceType: 'uploaded-document',
-            fileIndex: 0,
+            fileIndex: pageObj ? (fileIndexByName.get(pageObj.file) ?? 0) : 0,
             fileName: pageObj?.file ?? ingestData.files[0]?.fileName,
             pageNum: firstPageNum,
             sectionRef: String(cat.label ?? cat.id),
@@ -636,8 +653,8 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       views.push({
         viewId: 'deterministic-findings',
         kind: 'findings',
-        title: `Source Clause Audit (${findings.length})`,
-        subtitle: 'Every clause matched by your department rule pack — click any row to inspect the exact source page.',
+        title: blueprint?.findingsTitle || `Source Findings (${findings.length})`,
+        subtitle: 'Select a finding to inspect its source page.',
         items: findings,
       });
     }
@@ -649,7 +666,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       ? `**Source coverage:** ${ingestData.files.length} file(s), ${ingestData.totalPages} pages indexed (${ingestData.scannedCandidateCount} OCR-risk).`
       : '**Source coverage:** Direct review session.',
     verifyOutput
-      ? `**Deterministic rule sweep:** ${String(verifyOutput.uncitedHighRiskCount ?? 0)} high-risk page(s) flagged for review.`
+      ? `**Rule checks:** ${String(verifyOutput.uncitedHighRiskCount ?? 0)} uncited page(s) flagged for review.`
       : null,
     agentSummaryMarkdown ? `**AI Extraction Summary:** ${agentSummaryMarkdown}` : null,
   ].filter(Boolean);
@@ -658,6 +675,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
     reviewPackage: {
       schemaVersion: 'review_package@1',
       title: `${input.workflow?.name ?? input.definitionName} — Review`,
+      ...(blueprint?.summaryTitle ? { summaryTitle: blueprint.summaryTitle } : {}),
       summaryMarkdown: summaryLines.join('\n\n'),
       sourceFiles: ingestData.files,
       views,

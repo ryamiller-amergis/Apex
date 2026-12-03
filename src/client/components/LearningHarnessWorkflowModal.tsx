@@ -59,6 +59,44 @@ const ASSERTION_TYPES: Array<{ value: HarnessPromptfooAssertion['type']; label: 
   { value: 'llm-rubric', label: 'Promptfoo rubric criterion' },
 ];
 
+const BLUEPRINT_TEXT_FIELDS = [
+  { key: 'deliverableTitle', label: 'Deliverable title' },
+  { key: 'templatePath', label: 'Template path in repository' },
+  { key: 'findingsTitle', label: 'Findings view title' },
+  { key: 'summaryTitle', label: 'Summary view title' },
+] as const;
+
+const DEFAULT_ASSERTIONS: HarnessPromptfooAssertion[] = [
+  {
+    id: 'rule-citations',
+    description: 'All AI-found items include verifiable source citations',
+    type: 'required-citations',
+  },
+  {
+    id: 'rule-options',
+    description: 'Answers stay inside approved dropdown options',
+    type: 'allowed-options',
+  },
+];
+
+function isSpreadsheetCell(cell: string): boolean {
+  const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/i.exec(cell);
+  if (!match) return false;
+  const column = [...match[1].toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+  return column <= 16384 && Number(match[2]) <= 1048576;
+}
+
+function exportTargetError(target: HarnessReviewBlueprintField['exportTarget']): string | null {
+  if (!target) return null;
+  if ((target.sheet || target.cell) && (!target.sheet?.trim() || !target.cell?.trim())) {
+    return 'Enter both a sheet name and a cell, or leave both blank.';
+  }
+  if (target.cell && !isSpreadsheetCell(target.cell)) {
+    return 'Enter a single spreadsheet cell, such as B4.';
+  }
+  return target.deliverableId?.trim() ? null : 'Enter a deliverable ID for this export target.';
+}
+
 export const LearningHarnessWorkflowModal: React.FC<Props> = ({
   project,
   playbooks,
@@ -88,25 +126,18 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
   const [promptfooSuitePath, setPromptfooSuitePath] = useState<string>(
     initialWorkflow?.promptfooSuitePath ?? '',
   );
+  const [blueprintText, setBlueprintText] = useState(() => ({
+    deliverableTitle: initialWorkflow?.reviewBlueprint?.deliverableTitle,
+    templatePath: initialWorkflow?.reviewBlueprint?.templatePath,
+    findingsTitle: initialWorkflow?.reviewBlueprint?.findingsTitle,
+    summaryTitle: initialWorkflow?.reviewBlueprint?.summaryTitle,
+  }));
   // data-testid-exempt — TypeScript generic type parameter, not JSX
   const [fields, setFields] = useState<HarnessReviewBlueprintField[]>(
     initialWorkflow?.reviewBlueprint?.fields ?? [],
   );
   const [assertions, setAssertions] = useState<HarnessPromptfooAssertion[]>(
-    initialWorkflow?.promptfooAssertions?.length
-      ? initialWorkflow.promptfooAssertions
-      : [
-          {
-            id: 'rule-citations',
-            description: 'All AI-found items include verifiable source citations',
-            type: 'required-citations',
-          },
-          {
-            id: 'rule-options',
-            description: 'Answers stay inside approved dropdown options',
-            type: 'allowed-options',
-          },
-        ],
+    initialWorkflow?.promptfooAssertions ?? DEFAULT_ASSERTIONS,
   );
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -148,6 +179,12 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
     setFields((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const updateTarget = (idx: number, key: 'deliverableId' | 'sheet' | 'cell', value: string) => {
+    const target = { deliverableId: '', ...fields[idx].exportTarget, [key]: value };
+    if (!value && key !== 'deliverableId') delete target[key];
+    updateBlueprintField(idx, { exportTarget: Object.values(target).some(Boolean) ? target : undefined });
+  };
+
   const addAssertion = () => {
     setAssertions((prev) => [
       ...prev,
@@ -175,26 +212,36 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
       setStep(1);
       return;
     }
+    for (const [idx, field] of fields.entries()) {
+      const problem = exportTargetError(field.exportTarget);
+      if (problem) {
+        setLocalError(`${field.label || `Field ${idx + 1}`}: ${problem}`);
+        setStep(3);
+        return;
+      }
+    }
     setLocalError(null);
     const repoContextPaths = repoContextText
       .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+      .filter((line) => line.trim());
+    const keepEmptyBlueprint = initialWorkflow?.reviewBlueprint === null &&
+      fields.length === 0 && defaultViewKind === 'sheet' && !Object.values(blueprintText).some(Boolean);
 
     await onSave(
       {
-        name: name.trim(),
-        description: description.trim() || null,
+        name,
+        description: description || null,
         mode,
         playbookDefinitionId: playbookDefinitionId || null,
-        skillPath: skillPath.trim() || null,
+        skillPath: skillPath || null,
         repoContextPaths,
         mcpServerIds,
-        promptfooSuitePath: promptfooSuitePath.trim() || null,
+        promptfooSuitePath: promptfooSuitePath || null,
         promptfooAssertions: assertions,
-        reviewBlueprint: {
+        reviewBlueprint: keepEmptyBlueprint ? null : {
+          ...initialWorkflow?.reviewBlueprint,
           defaultViewKind,
-          deliverableTitle: `${name.trim()} Review`,
+          ...blueprintText,
           fields,
         },
       },
@@ -259,30 +306,31 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
           <>
             {!initialWorkflow && (
               <div className={styles.fieldGroup}>
-                <span className={styles.fieldGroupLabel}>Quick-start from a department preset</span>
+                <span className={styles.fieldGroupLabel}>Start from a workflow preset</span>
                 <div className={styles.chipRow}>
                   {[
                     {
-                      id: 'doc-scorecard',
-                      label: 'Document Intake & Scorecard',
+                      id: 'document-review',
+                      label: 'Structured document review',
                       apply: () => {
-                        setName('Document Intake & Scorecard');
+                        setName('Structured document review');
                         setDescription(
-                          'Upload PDFs/DOCX, verify extracted facts side-by-side against pages, fill team-only inputs, and export populated templates.',
+                          'Check extracted values against source documents, add team input, and export the result.',
                         );
                         setMode('document-validation');
                         setDefaultViewKind('sheet');
+                        setAssertions(DEFAULT_ASSERTIONS);
                         setFields([
                           {
-                            fieldKey: 'owner_context',
-                            label: 'Internal Account Context',
+                            fieldKey: 'review_status',
+                            label: 'Review status',
                             section: 'Team Input',
                             inputType: 'select',
-                            options: ['Existing Client', 'Warm Lead', 'New Logo'],
+                            options: ['Not reviewed', 'Needs clarification', 'Reviewed'],
                           },
                           {
                             fieldKey: 'due_date',
-                            label: 'Submission Deadline',
+                            label: 'Due date',
                             section: 'Extracted Facts',
                             inputType: 'text',
                           },
@@ -291,31 +339,33 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
                     },
                     {
                       id: 'qa-policy',
-                      label: 'Policy & Knowledge Q&A',
+                      label: 'Reference Q&A',
                       apply: () => {
-                        setName('Policy & Knowledge Q&A');
+                        setName('Reference Q&A');
                         setDescription(
                           'Answer recurring stakeholder questions grounded in repo rules, playbooks, and connected MCP servers.',
                         );
                         setMode('qa-grounding');
                         setDefaultViewKind('qa');
+                        setAssertions(DEFAULT_ASSERTIONS);
                         setFields([]);
                       },
                     },
                     {
                       id: 'rubric-audit',
-                      label: 'Contract / Compliance Rubric',
+                      label: 'Review against criteria',
                       apply: () => {
-                        setName('Compliance & Clause Rubric Audit');
+                        setName('Review against criteria');
                         setDescription(
-                          'Audit contracts or policy docs against mandatory red-flag patterns with verbatim page citations.',
+                          'Check source material against team criteria and cite evidence for each finding.',
                         );
                         setMode('rubric-audit');
                         setDefaultViewKind('findings');
+                        setFields([]);
                         setAssertions([
                           {
                             id: 'no-uncited-crit',
-                            description: 'Every critical red flag cites a verbatim page excerpt',
+                            description: 'Every critical finding cites a source excerpt',
                             type: 'no-uncited-critical',
                           },
                           {
@@ -350,7 +400,7 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
                 className={styles.input}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Proposal Front-End Intake, Vendor Security Q&A, Contract Redline Audit"
+                placeholder="e.g. Source document review"
                 data-testid="workflow-name-input"
               />
             </div>
@@ -410,10 +460,10 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
                 }
                 data-testid="workflow-primary-view-select"
               >
-                <option value="sheet">Scorecard / Spreadsheet Grid</option>
-                <option value="document">Executive Document Summary</option>
-                <option value="findings">Source Clauses &amp; Rubric Findings</option>
-                <option value="qa">Q&amp;A Grounding</option>
+                <option value="sheet">Spreadsheet</option>
+                <option value="document">Document summary</option>
+                <option value="findings">Findings</option>
+                <option value="qa">Questions and answers</option>
               </select>
             </div>
           </>
@@ -453,7 +503,7 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
                 className={styles.input}
                 value={skillPath}
                 onChange={(e) => setSkillPath(e.target.value)}
-                placeholder="e.g. skills/proposal-bid-qualification/SKILL.md"
+                placeholder="e.g. skills/document-review/SKILL.md"
                 list="harness-repo-files-datalist"
                 data-testid="workflow-skill-path-input"
               />
@@ -511,6 +561,24 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
 
         {step === 3 && (
           <>
+            <div className={styles.twoCol}>
+              {BLUEPRINT_TEXT_FIELDS.map(({ key, label }) => (
+                <label key={key} className={styles.fieldGroup}>
+                  <span className={styles.fieldGroupLabel}>{label} (optional)</span>
+                  <input
+                    className={styles.input}
+                    value={blueprintText[key] ?? ''}
+                    onChange={(e) => setBlueprintText({ ...blueprintText, [key]: e.target.value || undefined })}
+                    data-testid={`workflow-blueprint-${key}`}
+                  />
+                  {key === 'templatePath' && (
+                    <span className={styles.fieldGroupHint}>
+                      To export with this template, use <code>{'${input.templatePath}'}</code> in the Playbook export step.
+                    </span>
+                  )}
+                </label>
+              ))}
+            </div>
             <div className={styles.section}>
               <div className={styles.sectionHeader}>
                 <div>
@@ -530,7 +598,7 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
               </div>
 
               {fields.map((field, idx) => (
-                <div key={`${field.fieldKey}-${idx}`} className={styles.fieldCard}>
+                <div key={idx} className={styles.fieldCard}>
                   <div className={styles.twoCol}>
                     <input
                       className={styles.input}
@@ -543,7 +611,7 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
                       className={styles.input}
                       value={field.fieldKey}
                       onChange={(e) => updateBlueprintField(idx, { fieldKey: e.target.value })}
-                      placeholder="Field key (e.g. client_relationship)"
+                      placeholder="Field key (e.g. review_status)"
                       data-testid={`workflow-field-id-${idx}`}
                     />
                   </div>
@@ -573,37 +641,32 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
                     />
                   </div>
                   <div className={styles.twoCol}>
-                    <input
-                      className={styles.input}
-                      value={(field.options ?? []).join(', ')}
-                      onChange={(e) =>
-                        updateBlueprintField(idx, {
-                          options: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                      placeholder="Dropdown options (comma-separated, optional)"
-                      data-testid={`workflow-field-options-${idx}`}
-                    />
-                    <input
-                      className={styles.input}
-                      value={field.exportTarget?.cell ?? ''}
-                      onChange={(e) =>
-                        updateBlueprintField(idx, {
-                          exportTarget: e.target.value.trim()
-                            ? {
-                                deliverableId: field.exportTarget?.deliverableId || 'scorecard',
-                                sheet: field.exportTarget?.sheet || 'Gov Scorecard',
-                                cell: e.target.value.trim(),
-                              }
-                            : undefined,
-                        })
-                      }
-                      placeholder="Export cell (e.g. F5, optional)"
-                      data-testid={`workflow-field-cell-${idx}`}
-                    />
+                    <label className={styles.fieldGroup}>
+                      Dropdown options (one per line)
+                      <textarea
+                        className={styles.textarea}
+                        value={(field.options ?? []).join('\n')}
+                        onChange={(e) => updateBlueprintField(idx, {
+                          options: e.target.value ? e.target.value.split('\n') : [],
+                        })}
+                        data-testid={`workflow-field-options-${idx}`}
+                      />
+                    </label>
+                    {([
+                      ['deliverableId', 'Deliverable ID'],
+                      ['sheet', 'Sheet name'],
+                      ['cell', 'Cell (e.g. B4)'],
+                    ] as const).map(([key, label]) => (
+                      <label key={key} className={styles.fieldGroup}>
+                        {label}
+                        <input
+                          className={styles.input}
+                          value={field.exportTarget?.[key] ?? ''}
+                          onChange={(e) => updateTarget(idx, key, e.target.value)}
+                          data-testid={`workflow-field-${key}-${idx}`}
+                        />
+                      </label>
+                    ))}
                   </div>
                   <div className={styles.cardFooter}>
                     <span className={styles.fieldGroupHint}>Section: {field.section}</span>
@@ -728,6 +791,7 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
             </button>
             {step < 3 ? (
               <button
+                key="next"
                 type="button"
                 className={styles.primaryBtn}
                 onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
@@ -737,6 +801,7 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
               </button>
             ) : (
               <button
+                key="save"
                 type="submit"
                 className={styles.primaryBtn}
                 disabled={saving}

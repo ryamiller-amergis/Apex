@@ -96,6 +96,7 @@ function buildReview(): HarnessReviewRecord {
     reviewPackage: {
       schemaVersion: 'review_package@1',
       title: 'LA County DPH RFP Review',
+      summaryTitle: 'Executive Brief',
       summaryMarkdown: '## Executive Summary\nLA County DPH Staffing RFP.',
       sourceFiles: [
         { fileIndex: 0, fileName: 'RFP.pdf', mimeType: 'application/pdf', totalPages: 213 },
@@ -223,8 +224,9 @@ describe('LearningHarnessReviewView', () => {
     // Editing reveals reason chips -> pick one
     fireEvent.click(screen.getByTestId('review-reason-submission_format-wrong_citation'));
 
-    // Approve & Export
-    fireEvent.click(screen.getByTestId('review-approve-btn'));
+    fireEvent.click(screen.getByRole('button', { name: 'Executive Brief' }));
+    expect(screen.getByTestId('review-summary-markdown')).toHaveTextContent('LA County DPH');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve review' }));
 
     await waitFor(() => {
       expect(mockSubmitMutateAsync).toHaveBeenCalledTimes(1);
@@ -249,5 +251,64 @@ describe('LearningHarnessReviewView', () => {
         }),
       ]),
     );
+  });
+
+  it('approves a standalone findings review with the default summary title', async () => {
+    const review: HarnessReviewRecord = {
+      ...buildReview(),
+      project: 'Engineering',
+      title: 'Release readiness',
+      playbookRunId: null,
+      gateStepRunId: null,
+      reviewPackage: {
+        schemaVersion: 'review_package@1',
+        title: 'Release readiness',
+        summaryMarkdown: 'No outstanding release issues.',
+        sourceFiles: [],
+        views: [{ kind: 'findings', viewId: 'findings', title: 'Release findings', items: [] }],
+      },
+    };
+    mockSubmitMutateAsync.mockResolvedValue({
+      evalRun: { passedChecks: 2, totalChecks: 2 },
+      gateAdvanced: false,
+    });
+    renderWithQuery(
+      <LearningHarnessReviewView
+        project={review.project}
+        review={review}
+        canSubmit
+        onBack={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Summary' }));
+    expect(screen.getByTestId('review-summary-markdown')).toHaveTextContent(
+      'No outstanding release issues.',
+    );
+    expect(screen.queryByTestId('review-awaiting-pregate-banner')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve review' }));
+    expect(await screen.findByText('Approved! Promptfoo scored 2/2.')).toBeInTheDocument();
+    expect(mockSubmitMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ reviewId: review.id, decision: 'approved', corrections: [] }),
+    );
+  });
+
+  it('waits for the playbook approval step without claiming extraction is running', () => {
+    const review = { ...buildReview(), gateStepRunId: null };
+    renderWithQuery(
+      <LearningHarnessReviewView
+        project={review.project}
+        review={review}
+        canSubmit
+        onBack={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId('review-awaiting-pregate-banner')).toHaveTextContent(
+      'You can approve this review when the playbook reaches its approval step.',
+    );
+    const approveButton = screen.getByRole('button', { name: 'Waiting for approval step' });
+    expect(approveButton).toBeDisabled();
+    fireEvent.click(approveButton);
+    expect(mockSubmitMutateAsync).not.toHaveBeenCalled();
   });
 });

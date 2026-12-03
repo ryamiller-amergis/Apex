@@ -203,6 +203,7 @@ export interface HarnessSourceFileMeta {
 export interface HarnessReviewPackageV1 {
   schemaVersion: 'review_package@1';
   title: string;
+  summaryTitle?: string;
   summaryMarkdown: string;
   sourceFiles: HarnessSourceFileMeta[];
   views: HarnessReviewView[];
@@ -245,6 +246,8 @@ export interface HarnessReviewBlueprintField {
 export interface HarnessReviewBlueprint {
   defaultViewKind: 'document' | 'sheet' | 'findings' | 'qa';
   deliverableTitle?: string;
+  findingsTitle?: string;
+  summaryTitle?: string;
   templatePath?: string;
   fields: HarnessReviewBlueprintField[];
 }

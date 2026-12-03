@@ -1,7 +1,115 @@
-import { describe, expect, it } from '@jest/globals';
-import { HARNESS_REASON_CODES, HARNESS_WORKFLOW_MODE_META } from '../../shared/types/learningHarness';
+import { describe, expect, it, jest } from '@jest/globals';
+import {
+  HARNESS_REASON_CODES, HARNESS_WORKFLOW_MODE_META,
+  type HarnessFindingsView, type HarnessSheetView, type HarnessWorkflowRecord,
+} from '../../shared/types/learningHarness';
 import { evaluatePromptfooAssertions } from '../services/learningHarnessPromptfooService';
-import { parseAgentExtractionFromStepOutput } from '../services/learningHarnessReviewBuilder';
+import { buildReviewPackageFromPlaybookRun, parseAgentExtractionFromStepOutput } from '../services/learningHarnessReviewBuilder';
+import { executeDeterministicVerifyStep } from '../services/playbookSteps/deterministicVerifyAdapter';
+
+const mockReadSteps = jest.fn<() => unknown[]>();
+jest.mock('../db/drizzle', () => ({
+  db: { select: () => ({ from: () => ({ where: () => ({ orderBy: mockReadSteps }) }) }) },
+}));
+
+describe('building reviews from verification results', () => {
+  const workflow: HarnessWorkflowRecord = {
+    id: 'ops', project: 'Operations', name: 'Shift handoff', mode: 'document-validation',
+    description: null, playbookDefinitionId: null, skillPath: null, repoContextPaths: [],
+    mcpServerIds: [], promptfooSuitePath: null, promptfooAssertions: [],
+    createdBy: 'operator', createdAt: '', updatedAt: '',
+    reviewBlueprint: {
+      defaultViewKind: 'sheet', summaryTitle: 'Shift overview', findingsTitle: 'Handoff findings',
+      fields: [{ fieldKey: 'handoff', label: 'Handoff', section: 'Operations', inputType: 'text' }],
+    },
+  };
+  const pages = Array.from({ length: 20 }, (_, i) => ({
+    file: 'shift.txt', pageNum: i + 1, text: `Handoff entry ${i + 1}`,
+  }));
+  async function build(steps: [string, Record<string, unknown>][], config = workflow) {
+    mockReadSteps.mockReturnValueOnce(steps.map(([stepType, outputInline]) => ({
+      stepType, status: 'completed', outputInline, outputBlobRef: null,
+    })));
+    return (await buildReviewPackageFromPlaybookRun({
+      runId: 'run', definitionName: 'Handoff review', project: config.project, workflow: config,
+    })).reviewPackage;
+  }
+  async function verify(config: Record<string, unknown>) {
+    const outcome = await executeDeterministicVerifyStep({
+      runId: 'run', stepId: 'verify', stepRunId: 'step', stepType: 'deterministic-verify',
+      project: workflow.project, initiatorUserId: 'operator', config,
+    });
+    if (outcome.kind !== 'completed' || !outcome.output) throw Error('Verifier did not complete');
+    return outcome.output;
+  }
+
+  it('uses sampled pages for citations and the full page count for totals', async () => {
+    const output = await verify({ pages, patterns: [
+      { id: 'handoff', label: 'Handoff', severity: 'low', pattern: 'Handoff' },
+    ] });
+    const review = await build([
+      ['ingest-documents', { files: [{ label: 'shift.txt', pageCount: 20 }], pages }],
+      ['deterministic-verify', output],
+    ]);
+    expect(review.summaryTitle).toBe('Shift overview');
+    expect(review.views).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'Handoff review — Review Sheet', rows: [
+        expect.objectContaining({ field: expect.objectContaining({
+          value: '20 rule matches across 20 pages',
+          citation: expect.objectContaining({ pageNum: 1, verbatimQuote: 'Handoff entry 1' }),
+        }) }),
+      ] }),
+      expect.objectContaining({ title: 'Handoff findings', items: [
+        expect.objectContaining({ title: 'Handoff (20 rule matches across 20 pages)', severity: 'low',
+          citation: expect.objectContaining({ fileName: 'shift.txt', pageNum: 1 }) }),
+      ] }),
+    ]));
+  });
+
+  it('uses the highest configured severity on each uncited page, including low and medium', async () => {
+    const rules = [
+      ['disqualified', 'low'], ['delay', 'medium'], ['spill', 'high'], ['outage', 'critical'],
+    ];
+    const output = await verify({
+      pages: ['disqualified', 'delay disqualified', 'spill delay', 'outage spill'].map((text, i) => ({
+        file: 'shift.txt', pageNum: i + 1, text,
+      })),
+      patterns: rules.map(([id, severity]) => ({ id, label: id, severity, pattern: id, requireCitation: true })),
+    });
+    const review = await build([['deterministic-verify', output]]);
+    const view = review.views.find((v): v is HarnessFindingsView => v.kind === 'findings');
+    expect(view?.items.map((f) => f.severity)).toEqual(['low', 'medium', 'high', 'critical']);
+  });
+
+  it('reads legacy matchedPages and uses neutral defaults without title overrides', async () => {
+    const review = await build([['deterministic-verify', {
+      categoryCounts: [{ id: 'handoff', label: 'Handoff', totalHits: 3, matchedPages: [4, 7] }],
+    }]], { ...workflow, reviewBlueprint: { defaultViewKind: 'sheet', fields: workflow.reviewBlueprint!.fields } });
+    expect(review).not.toHaveProperty('summaryTitle');
+    expect(review.views.find((v) => v.kind === 'findings')).toMatchObject({
+      title: 'Source Findings (1)', items: [{ title: 'Handoff (3 rule matches across 2 pages)', citation: { pageNum: 4 } }],
+    });
+    expect(review.views.find((v): v is HarnessSheetView => v.kind === 'sheet')?.rows[0].field).toMatchObject({
+      value: '3 rule matches across 2 pages', citation: { pageNum: 4 },
+    });
+  });
+
+  it('retains the high warning default for uncited pages without known rule severities', async () => {
+    const review = await build([['deterministic-verify', {
+      uncitedHighRiskPages: [{ categories: ['unlisted'], pageNum: 1 }],
+    }]]);
+    expect(review.views.find((v): v is HarnessFindingsView => v.kind === 'findings')?.items[0].severity).toBe('high');
+  });
+
+  it('keeps explicit package titles instead of applying blueprint overrides', async () => {
+    const explicit = {
+      schemaVersion: 'review_package@1', title: 'Agent report', summaryTitle: 'Agent overview',
+      summaryMarkdown: 'All entries reviewed.', sourceFiles: [],
+      views: [{ kind: 'findings', viewId: 'notes', title: 'Agent findings', items: [] }],
+    };
+    expect(await build([['cursor-agent', { reviewPackage: explicit }]])).toEqual(explicit);
+  });
+});
 
 describe('learningHarness shared contracts & structural invariants', () => {
   it('supports all three department training modes', () => {
