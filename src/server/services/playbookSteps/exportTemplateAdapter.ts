@@ -19,6 +19,7 @@ import type {
   ExportTemplateStepConfig,
 } from '../../../shared/types/playbook';
 import { resolveDataRoot } from '../../utils/dataDir';
+import { readPlaybookProjectFile } from '../playbookRepoFileService';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import type { PlaybookStepExecutionContext, PlaybookStepOutcome } from './stepRuns';
 
@@ -387,9 +388,10 @@ function patchCellInWorksheetXml(
 
 export async function patchXlsxTemplateBuffer(input: {
   templatePath: string;
+  templateBytes?: Buffer;
   cellUpdates: ReadonlyArray<{ sheet: string; cell: string; value: string | number }>;
 }): Promise<Buffer> {
-  const bytes = await fs.readFile(path.resolve(input.templatePath));
+  const bytes = input.templateBytes ?? (await fs.readFile(path.resolve(input.templatePath)));
   const zip = await JSZip.loadAsync(bytes);
 
   const workbookXml = (await zip.file('xl/workbook.xml')?.async('string')) ?? '';
@@ -491,8 +493,19 @@ export async function executeExportTemplateStep(
         'XLSX template patch requires at least one entry in cellUpdates.'
       );
     }
+    let templateBytes: Buffer;
+    try {
+      templateBytes = await readPlaybookProjectFile(context.project, config.templatePath);
+    } catch (error) {
+      throw new PlaybookExportTemplateError(
+        `Could not load template "${config.templatePath}": ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
     buffer = await patchXlsxTemplateBuffer({
       templatePath: config.templatePath,
+      templateBytes,
       cellUpdates: config.cellUpdates,
     });
     sheetCount = new Set(config.cellUpdates.map((u) => u.sheet)).size;

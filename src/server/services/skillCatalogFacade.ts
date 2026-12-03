@@ -31,6 +31,22 @@ function githubRepositoryTarget(repo: string): {
   };
 }
 
+/**
+ * Supports cross-project ADO repos stored as `"AdoProject/repoName"` (for example
+ * `"Department-Harness/harness-proposals"` under an Apex project named `"Proposals"`).
+ */
+export function adoRepositoryTarget(
+  project: string,
+  repo: string,
+): { project: string; repo: string } {
+  const slash = repo.indexOf('/');
+  if (slash <= 0 || slash === repo.length - 1) return { project, repo };
+  return {
+    project: repo.slice(0, slash),
+    repo: repo.slice(slash + 1),
+  };
+}
+
 export async function listRepos(
   project: string,
   provider: SkillProvider = 'ado',
@@ -64,7 +80,8 @@ export async function listBranches(
     const target = githubRepositoryTarget(repo);
     return githubCatalog.listBranches(target.repo, target.org);
   }
-  return adoCatalog.listBranches(project, repo);
+  const target = adoRepositoryTarget(project, repo);
+  return adoCatalog.listBranches(target.project, target.repo);
 }
 
 export async function listSkills(
@@ -77,7 +94,8 @@ export async function listSkills(
     const target = githubRepositoryTarget(repo);
     return githubCatalog.listSkills(target.repo, branch, target.org);
   }
-  return adoCatalog.listSkills(project, repo, branch);
+  const target = adoRepositoryTarget(project, repo);
+  return adoCatalog.listSkills(target.project, target.repo, branch);
 }
 
 export async function getSkill(
@@ -91,7 +109,8 @@ export async function getSkill(
     const target = githubRepositoryTarget(repo);
     return githubCatalog.getSkill(target.repo, path, branch, target.org);
   }
-  return adoCatalog.getSkill(project, repo, path, branch);
+  const target = adoRepositoryTarget(project, repo);
+  return adoCatalog.getSkill(target.project, target.repo, path, branch);
 }
 
 export async function getSkillFile(
@@ -105,7 +124,23 @@ export async function getSkillFile(
     const target = githubRepositoryTarget(repo);
     return githubCatalog.getSkillFile(target.repo, path, branch, target.org);
   }
-  return adoCatalog.getSkillFile(project, repo, path, branch);
+  const target = adoRepositoryTarget(project, repo);
+  return adoCatalog.getSkillFile(target.project, target.repo, path, branch);
+}
+
+export async function getSkillFileBuffer(
+  project: string,
+  repo: string,
+  path: string,
+  branch?: string,
+  provider: SkillProvider = 'ado',
+): Promise<Buffer> {
+  if (provider === 'github') {
+    const target = githubRepositoryTarget(repo);
+    return githubCatalog.getSkillFileBuffer(target.repo, path, branch, target.org);
+  }
+  const target = adoRepositoryTarget(project, repo);
+  return adoCatalog.getSkillFileBuffer(target.project, target.repo, path, branch);
 }
 
 export async function listRepoDir(
@@ -124,7 +159,8 @@ export async function listRepoDir(
       target.org,
     );
   }
-  return adoCatalog.listRepoDir(project, repo, dirPath, branch);
+  const target = adoRepositoryTarget(project, repo);
+  return adoCatalog.listRepoDir(target.project, target.repo, dirPath, branch);
 }
 
 export async function searchRepoCode(
@@ -146,7 +182,8 @@ export async function searchRepoCode(
       boundedLimit,
     );
   }
-  return adoCatalog.searchRepoCode(project, repo, query, branch, boundedLimit);
+  const target = adoRepositoryTarget(project, repo);
+  return adoCatalog.searchRepoCode(target.project, target.repo, query, branch, boundedLimit);
 }
 
 export function invalidateCache(

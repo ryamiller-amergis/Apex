@@ -56,6 +56,7 @@ const branchCache = makeCache<string[]>();
 const skillListCache = makeCache<SkillEntry[]>();
 const skillDetailCache = makeCache<SkillDetail>();
 const fileContentCache = makeCache<string>();
+const fileBufferCache = makeCache<Buffer>();
 const codeSearchCache = makeCache<RepoCodeSearchResult[]>();
 
 function getConnection(): azdev.WebApi {
@@ -395,6 +396,37 @@ export async function getSkillFile(
   return content;
 }
 
+export async function getSkillFileBuffer(
+  project: string,
+  repo: string,
+  path: string,
+  branch?: string
+): Promise<Buffer> {
+  const cacheKey = `filebuf:${project}:${repo}:${path}:${branch ?? 'default'}`;
+  const cached = fileBufferCache.get(cacheKey);
+  if (cached) return Buffer.from(cached);
+
+  const conn = getConnection();
+  const gitApi = await conn.getGitApi();
+
+  let resolvedBranch = branch;
+  if (!resolvedBranch) {
+    const repos = await listRepos(project);
+    const found = repos.find((r) => r.name === repo);
+    resolvedBranch = found?.defaultBranch ?? 'main';
+  }
+
+  const content = await fetchFileBuffer(
+    project,
+    repo,
+    path,
+    resolvedBranch,
+    gitApi
+  );
+  fileBufferCache.set(cacheKey, content);
+  return Buffer.from(content);
+}
+
 export interface RepoFileEntry {
   path: string;
   name: string;
@@ -593,12 +625,14 @@ export function invalidateCache(project?: string, repo?: string) {
     skillListCache.invalidate(`skills:${project}:${repo}`);
     skillDetailCache.invalidate(`detail:${project}:${repo}`);
     fileContentCache.invalidate(`file:${project}:${repo}`);
+    fileBufferCache.invalidate(`filebuf:${project}:${repo}`);
     codeSearchCache.invalidate(`codesearch:${project}:${repo}`);
   } else if (project) {
     repoCache.invalidate(`repos:${project}`);
     skillListCache.invalidate(`skills:${project}`);
     skillDetailCache.invalidate(`detail:${project}`);
     fileContentCache.invalidate(`file:${project}`);
+    fileBufferCache.invalidate(`filebuf:${project}`);
     codeSearchCache.invalidate(`codesearch:${project}`);
   } else {
     projectCache.invalidate('all');
@@ -608,13 +642,13 @@ export function invalidateCache(project?: string, repo?: string) {
 
 // ─── Internal ─────────────────────────────────────────────────────────────────
 
-async function fetchFileContent(
+async function fetchFileBuffer(
   project: string,
   repo: string,
   path: string,
   branch: string,
   gitApi: Awaited<ReturnType<azdev.WebApi['getGitApi']>>
-): Promise<string> {
+): Promise<Buffer> {
   const stream = await gitApi.getItemContent(
     repo,
     path,
@@ -627,12 +661,23 @@ async function fetchFileContent(
     { versionType: 0, version: branch }
   );
 
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
     stream.on('data', (chunk: Buffer) => chunks.push(chunk));
-    stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
     stream.on('error', reject);
   });
+}
+
+async function fetchFileContent(
+  project: string,
+  repo: string,
+  path: string,
+  branch: string,
+  gitApi: Awaited<ReturnType<azdev.WebApi['getGitApi']>>
+): Promise<string> {
+  const buffer = await fetchFileBuffer(project, repo, path, branch, gitApi);
+  return buffer.toString('utf-8');
 }
 
 function extractOrgName(orgUrl: string): string {

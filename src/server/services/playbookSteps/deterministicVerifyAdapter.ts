@@ -5,14 +5,13 @@
  * declarative regex categories, compares high-risk matched pages against extracted item citations,
  * flags uncited pages for a targeted rescue branch, and builds an auditable Coverage Audit table.
  */
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type {
   DeterministicVerifyCategoryCount,
   DeterministicVerifyPatternRule,
   DeterministicVerifyStepConfig,
   DeterministicVerifyUncitedPage,
 } from '../../../shared/types/playbook';
+import { readPlaybookProjectTextFile } from '../playbookRepoFileService';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import type { PlaybookStepExecutionContext, PlaybookStepOutcome } from './stepRuns';
 
@@ -65,14 +64,14 @@ function excerptAround(text: string, index: number, radius = 90): string {
 }
 
 async function resolvePatterns(
+  project: string,
   config: DeterministicVerifyStepConfig,
 ): Promise<readonly DeterministicVerifyPatternRule[]> {
   if (config.patterns && config.patterns.length > 0) return config.patterns;
   if (config.patternsFilePath) {
-    const resolved = path.resolve(config.patternsFilePath);
     let raw: string;
     try {
-      raw = await fs.readFile(resolved, 'utf8');
+      raw = await readPlaybookProjectTextFile(project, config.patternsFilePath);
     } catch (error) {
       throw new PlaybookDeterministicVerifyError(
         `Could not read patterns file "${config.patternsFilePath}": ${
@@ -98,7 +97,7 @@ export async function executeDeterministicVerifyStep(
 ): Promise<PlaybookStepOutcome> {
   const config = parseStepInput<DeterministicVerifyStepConfig>(STEP_TYPE, context.config);
   const ocrMinChars = config.ocrMinCharsPerPage ?? DEFAULT_OCR_MIN_CHARS;
-  const patterns = await resolvePatterns(config);
+  const patterns = await resolvePatterns(context.project, config);
   const citedPages = parseCitedPages(config.extractedItems);
 
   const scannedCandidatePages = config.pages
