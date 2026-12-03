@@ -217,6 +217,7 @@ export async function decideGate(input: {
   userId: string;
   decision: 'approved' | 'rejected';
   comment?: string;
+  payload?: Record<string, unknown>;
 }): Promise<{ outcome: 'recorded' | 'already-decided'; advanced: boolean; stepId?: string }> {
   const gate = await gateContext(input.project, input.runId, input.stepRunId);
   await assertEligible(input.project, gate.stepRunId, gate.gatePoolKey, input.userId);
@@ -258,7 +259,12 @@ export async function decideGate(input: {
   const note = input.comment?.trim();
   const moved = await resumeStepRun({
     stepRunId: gate.stepRunId,
-    output: { decision: input.decision, decidedBy: input.userId, ...(note ? { note } : {}) },
+    output: {
+      decision: input.decision,
+      decidedBy: input.userId,
+      ...(note ? { note } : {}),
+      ...(input.payload ? { payload: input.payload } : {}),
+    },
   });
   return moved
     ? { outcome: 'recorded', advanced: true, stepId: gate.stepId }

@@ -97,6 +97,9 @@ const DesignModuleView = lazy(() => import('./components/DesignModuleView'));
 const PlaybookStatusView = lazy(() => import('./components/PlaybookStatusView'));
 const PlaybookCanvasPage = lazy(() => import('./components/PlaybookCanvasPage'));
 const PlaybookLiveRunPage = lazy(() => import('./components/PlaybookLiveRunPage'));
+const LearningHarnessPage = lazy(() =>
+  import('./components/LearningHarnessPage').then((m) => ({ default: m.LearningHarnessPage })),
+);
 const PlaybooksManagePage = lazy(() => import('./components/PlaybooksManagePage'));
 const ProjectSkillLibraryPage = lazy(() => import('./components/ProjectSkillLibraryPage'));
 const PlaybookDashboardPage = lazy(() => import('./components/PlaybookDashboardPage'));
@@ -198,7 +201,7 @@ function App() {
   }, []);
   const { data: activeThread = null, isFetching: isFetchingActiveThread } = useChatThread(activeThreadId);
 
-  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'not-found';
+  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'learning-harness' | 'skill-library' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'not-found';
   const currentView: CurrentView =
     location.pathname === '/'
       ? 'project-selector'
@@ -244,6 +247,8 @@ function App() {
                     ? 'skill-library'
                     : location.pathname === '/playbooks' || location.pathname.startsWith('/playbooks/')
                     ? 'playbooks'
+                    : location.pathname === '/learning-harness' || location.pathname.startsWith('/learning-harness/')
+                    ? 'learning-harness'
                     : location.pathname.startsWith('/work-board')
                     ? 'work-board'
                     : location.pathname.startsWith('/diagrams')
@@ -425,6 +430,10 @@ function App() {
   const canAccessPlaybooks =
     menuConfigReady &&
     effectiveEnabledViews.includes('playbooks') &&
+    can('playbooks:view');
+  const canAccessLearningHarness =
+    menuConfigReady &&
+    (effectiveEnabledViews.includes('learning-harness') || effectiveEnabledViews.includes('playbooks')) &&
     can('playbooks:view');
   const canAccessSkillLibrary =
     menuConfigReady &&
@@ -1015,7 +1024,7 @@ function App() {
     );
   }
 
-  if ((currentView === 'playbooks' || currentView === 'skill-library') && (homeFlagsLoading || !menuConfigReady)) {
+  if ((currentView === 'playbooks' || currentView === 'learning-harness' || currentView === 'skill-library') && (homeFlagsLoading || !menuConfigReady)) {
     return <ViewSkeleton />;
   }
 
@@ -1031,7 +1040,7 @@ function App() {
     return <ViewSkeleton />;
   }
 
-  if (currentView === 'not-found' || (currentView === 'playbooks' && !canAccessPlaybooks) || (currentView === 'skill-library' && !canAccessSkillLibrary) || (currentView === 'mcp-servers' && !canAccessMcpServers) || (currentView === 'brainstorm' && !canAccessBrainstorm) || (currentView === 'prod-support' && !canAccessReportIssue)) {
+  if (currentView === 'not-found' || (currentView === 'playbooks' && !canAccessPlaybooks) || (currentView === 'learning-harness' && !canAccessLearningHarness) || (currentView === 'skill-library' && !canAccessSkillLibrary) || (currentView === 'mcp-servers' && !canAccessMcpServers) || (currentView === 'brainstorm' && !canAccessBrainstorm) || (currentView === 'prod-support' && !canAccessReportIssue)) {
     return (
       <ErrorBoundary FallbackComponent={ViewErrorFallback}>
         <div role="status" aria-live="polite" {...{ 'data-testid': 'route-not-found' }}>
@@ -1076,6 +1085,7 @@ function App() {
             workBoardEnabled={workBoardEnabled}
             onNavigateDiagrams={() => navigateAwayFromHome('/diagrams')}
             onNavigatePlaybooks={() => navigateAwayFromHome('/playbooks')}
+            onNavigateLearningHarness={() => navigateAwayFromHome('/learning-harness')}
             onNavigateSkillLibrary={() => navigateAwayFromHome('/skill-library')}
             onNavigateBuilds={() => navigateAwayFromHome('/builds')}
             buildsEnabled={buildsEnabled}
@@ -1140,6 +1150,7 @@ function App() {
             onNavigateWorkBoard={() => navigateAwayFromHome('/work-board')}
             workBoardEnabled={workBoardEnabled}
             onNavigatePlaybooks={() => navigateAwayFromHome('/playbooks')}
+            onNavigateLearningHarness={() => navigateAwayFromHome('/learning-harness')}
             onNavigateSkillLibrary={() => navigateAwayFromHome('/skill-library')}
             onNavigateBuilds={() => navigateAwayFromHome('/builds')}
             buildsEnabled={buildsEnabled}
@@ -1615,6 +1626,29 @@ function App() {
                     return <PlaybookStatusView selectedProject={selectedProject} />;
                   }
                   return <PlaybooksManagePage project={selectedProject} />;
+                })()}
+              </Suspense>
+            </ErrorBoundary>
+          ) : currentView === 'learning-harness' ? (
+            <ErrorBoundary FallbackComponent={ViewErrorFallback}>
+              <Suspense fallback={<ViewSkeleton />}>
+                {(() => {
+                  const segments = location.pathname.split('/').filter(Boolean);
+                  const initialRunId =
+                    segments[0] === 'learning-harness' && segments[1] === 'runs' && segments[2]
+                      ? decodeURIComponent(segments[2])
+                      : null;
+                  const initialReviewId =
+                    segments[0] === 'learning-harness' && segments[1] === 'reviews' && segments[2]
+                      ? decodeURIComponent(segments[2])
+                      : null;
+                  return (
+                    <LearningHarnessPage
+                      project={selectedProject}
+                      initialRunId={initialRunId}
+                      initialReviewId={initialReviewId}
+                    />
+                  );
                 })()}
               </Suspense>
             </ErrorBoundary>

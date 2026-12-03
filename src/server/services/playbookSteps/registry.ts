@@ -145,6 +145,8 @@ const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
   decidedBy: z.string(),
   /** What the decider wrote for the steps after the gate, for example which fix option to take. */
   note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
+  /** Optional structured payload passed downstream (e.g. finalized edits from Learning Harness). */
+  payload: z.record(z.string(), z.unknown()).optional(),
 });
 
 const CONNECTOR_INPUT_SCHEMA = z.object({

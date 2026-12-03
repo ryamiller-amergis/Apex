@@ -14,6 +14,7 @@ export type MenuItemKey =
   | 'diagrams'
   | 'work-board'
   | 'playbooks'
+  | 'learning-harness'
   | 'builds'
   | 'mcp-servers'
   | 'brainstorm'
@@ -35,6 +36,7 @@ export const CONFIGURABLE_MENU_ITEMS: { key: MenuItemKey; label: string }[] = [
   { key: 'diagrams', label: 'Diagrams' },
   { key: 'work-board', label: 'Work Board' },
   { key: 'playbooks', label: 'Playbooks' },
+  { key: 'learning-harness', label: 'Learning Harness' },
   { key: 'builds', label: 'Builds' },
   { key: 'mcp-servers', label: 'MCP Servers' },
   { key: 'brainstorm', label: 'Brainstorm' },

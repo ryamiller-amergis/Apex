@@ -168,6 +168,8 @@ export async function submitApprovalDecision(input: {
   runId?: string;
   /** Later steps read it as `${steps.<gate>.note}`. */
   note?: string;
+  /** Optional structured payload passed downstream as `${steps.<gate>.payload}`. */
+  payload?: Record<string, unknown>;
 }): Promise<ApprovalSubmissionResult> {
   const [row] = await db
     .select({
@@ -235,6 +237,7 @@ export async function submitApprovalDecision(input: {
     decision: input.decision,
     decidedBy: input.deciderUserId,
     ...(note ? { note } : {}),
+    ...(input.payload ? { payload: input.payload } : {}),
   });
   const moved = await resumeStepRun({
     stepRunId: input.stepRunId,

@@ -51,6 +51,7 @@ interface AppSidebarProps {
   workBoardEnabled?: boolean;
   onNavigateDiagrams?: () => void;
   onNavigatePlaybooks?: () => void;
+  onNavigateLearningHarness?: () => void;
   /** The Skill Library follows the Playbooks menu setting and needs `skills:view` or `skills:manage`. */
   onNavigateSkillLibrary?: () => void;
   /** Playbooks stays hidden until the production-adapters flag is on for the project. */
@@ -187,6 +188,14 @@ const IconPlaybooks: React.FC = () => (
   </svg>
 );
 
+const IconLearningHarness: React.FC = () => (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="3.5" width="6" height="13" rx="1.2" />
+    <rect x="11" y="3.5" width="6" height="6" rx="1.2" />
+    <path d="M11 13.5l2 2 4-4" />
+  </svg>
+);
+
 const IconSkillLibrary: React.FC = () => (
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
     <path d="M4 4.5A1.5 1.5 0 015.5 3H16v12.5H5.5A1.5 1.5 0 004 17z" />
@@ -276,6 +285,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   workBoardEnabled = true,
   onNavigateDiagrams,
   onNavigatePlaybooks,
+  onNavigateLearningHarness,
   onNavigateSkillLibrary,
   onNavigateBuilds,
   buildsEnabled = false,
@@ -330,6 +340,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         { label: 'UI Lab', view: 'ui-lab', icon: <IconUiLab />, permission: 'ui-lab:view', onNavigate: onNavigateUiLab ?? (() => {}) },
         { label: 'QA Lab', view: 'qa-lab', icon: <IconQaLab />, permission: 'planning:qa', onNavigate: onNavigateQaLab ?? (() => {}), testId: 'nav-qa-lab' },
         { label: 'Playbooks', view: 'playbooks', icon: <IconPlaybooks />, permission: 'playbooks:view', onNavigate: onNavigatePlaybooks ?? (() => {}) },
+        { label: 'Learning Harness', view: 'learning-harness', icon: <IconLearningHarness />, permission: 'playbooks:view', onNavigate: onNavigateLearningHarness ?? (() => {}) },
         { label: 'Skill Library', view: 'skill-library', icon: <IconSkillLibrary />, permission: 'skills:view', onNavigate: onNavigateSkillLibrary ?? (() => {}) },
         { label: 'MCP Servers', view: 'mcp-servers', icon: <IconMcpServers />, permission: 'mcp-servers:view', onNavigate: onNavigateMcpServers ?? (() => {}) },
         { label: 'Apex Backlog', view: 'feature-requests', icon: <IconFeatureRequests />, permission: 'feature-requests:view', onNavigate: onNavigateFeatureRequests ?? (() => {}) },
@@ -370,6 +381,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     }
     if (item.view === 'playbooks') {
       return menuEnabledViews.includes('playbooks') && can('playbooks:view');
+    }
+    if (item.view === 'learning-harness') {
+      return (
+        (menuEnabledViews.includes('learning-harness') || menuEnabledViews.includes('playbooks')) &&
+        can('playbooks:view')
+      );
     }
     if (item.view === 'skill-library') {
       return menuEnabledViews.includes('playbooks') && (can('skills:view') || can('skills:manage'));

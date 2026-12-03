@@ -5110,3 +5110,169 @@ export const brainstormCitationsRelations = relations(brainstormCitations, ({ on
 export const brainstormActionsRelations = relations(brainstormActions, ({ one }) => ({
   session: one(brainstormSessions, { fields: [brainstormActions.sessionId], references: [brainstormSessions.id] }),
 }));
+
+// ============================================================================
+// Learning Harness Module
+// ============================================================================
+
+export const harnessWorkflows = pgTable('harness_workflows', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  project: text('project').notNull(),
+  name: text('name').notNull(),
+  description: text('description'),
+  mode: text('mode').notNull().default('document-validation'),
+  playbookDefinitionId: uuid('playbook_definition_id').references(() => playbookDefinitions.id, { onDelete: 'set null' }),
+  skillPath: text('skill_path'),
+  repoContextPaths: jsonb('repo_context_paths').$type<string[]>().notNull().default([]),
+  mcpServerIds: jsonb('mcp_server_ids').$type<string[]>().notNull().default([]),
+  promptfooSuitePath: text('promptfoo_suite_path'),
+  promptfooAssertions: jsonb('promptfoo_assertions').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  reviewBlueprint: jsonb('review_blueprint').$type<Record<string, unknown> | null>(),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  projectIdx: index('idx_harness_workflows_project').on(t.project, t.updatedAt),
+  modeCheck: check('harness_workflows_mode_check', sql`${t.mode} IN ('document-validation', 'qa-grounding', 'rubric-audit')`),
+}));
+
+export const harnessReviews = pgTable('harness_reviews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  project: text('project').notNull(),
+  workflowId: uuid('workflow_id').references(() => harnessWorkflows.id, { onDelete: 'set null' }),
+  playbookRunId: uuid('playbook_run_id').references(() => playbookRuns.id, { onDelete: 'cascade' }),
+  gateStepRunId: uuid('gate_step_run_id').references(() => playbookStepRuns.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  status: text('status').notNull().default('pending'),
+  reviewPackage: jsonb('review_package').$type<Record<string, unknown>>().notNull(),
+  finalizedPayload: jsonb('finalized_payload').$type<Record<string, unknown> | null>(),
+  promptfooSummary: jsonb('promptfoo_summary').$type<Record<string, unknown> | null>(),
+  reviewedBy: text('reviewed_by'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true, mode: 'string' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  projectStatusIdx: index('idx_harness_reviews_project_status').on(t.project, t.status, t.createdAt),
+  runIdx: index('idx_harness_reviews_run').on(t.playbookRunId),
+  gateStepUq: uniqueIndex('uq_harness_reviews_gate_step').on(t.gateStepRunId),
+  statusCheck: check('harness_reviews_status_check', sql`${t.status} IN ('pending', 'approved', 'rejected')`),
+}));
+
+export const harnessFieldCorrections = pgTable('harness_field_corrections', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  reviewId: uuid('review_id').notNull().references(() => harnessReviews.id, { onDelete: 'cascade' }),
+  viewId: text('view_id').notNull(),
+  fieldKey: text('field_key').notNull(),
+  label: text('label').notNull(),
+  origin: text('origin').notNull().default('found'),
+  aiValue: jsonb('ai_value'),
+  humanValue: jsonb('human_value'),
+  action: text('action').notNull(),
+  reasonCode: text('reason_code'),
+  reasonNote: text('reason_note'),
+  confidence: text('confidence'),
+  citation: jsonb('citation').$type<Record<string, unknown> | null>(),
+  skillPath: text('skill_path'),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  reviewIdx: index('idx_harness_field_corrections_review').on(t.reviewId, t.createdAt),
+  originCheck: check('harness_field_corrections_origin_check', sql`${t.origin} IN ('found', 'missing_from_source')`),
+  actionCheck: check('harness_field_corrections_action_check', sql`${t.action} IN ('confirmed', 'edited', 'filled', 'flagged_wrong', 'missing_context')`),
+}));
+
+export const harnessTrainingExamples = pgTable('harness_training_examples', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  project: text('project').notNull(),
+  workflowId: uuid('workflow_id').references(() => harnessWorkflows.id, { onDelete: 'set null' }),
+  sourceReviewId: uuid('source_review_id').references(() => harnessReviews.id, { onDelete: 'set null' }),
+  mode: text('mode').notNull().default('document-validation'),
+  title: text('title').notNull(),
+  inputSummary: text('input_summary').notNull(),
+  inputPayload: jsonb('input_payload').$type<Record<string, unknown>>().notNull().default({}),
+  expectedOutput: jsonb('expected_output').$type<Record<string, unknown>>().notNull().default({}),
+  referenceCitations: jsonb('reference_citations').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  assertions: jsonb('assertions').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  tags: jsonb('tags').$type<string[]>().notNull().default([]),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  projectIdx: index('idx_harness_training_examples_project').on(t.project, t.createdAt),
+  modeCheck: check('harness_training_examples_mode_check', sql`${t.mode} IN ('document-validation', 'qa-grounding', 'rubric-audit')`),
+}));
+
+export const harnessEvalRuns = pgTable('harness_eval_runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  project: text('project').notNull(),
+  workflowId: uuid('workflow_id').references(() => harnessWorkflows.id, { onDelete: 'set null' }),
+  reviewId: uuid('review_id').references(() => harnessReviews.id, { onDelete: 'set null' }),
+  engine: text('engine').notNull().default('promptfoo'),
+  suiteRef: text('suite_ref').notNull(),
+  status: text('status').notNull(),
+  totalChecks: integer('total_checks').notNull().default(0),
+  passedChecks: integer('passed_checks').notNull().default(0),
+  passRate: numeric('pass_rate', { precision: 5, scale: 2 }).notNull().default('0'),
+  results: jsonb('results').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  triggeredBy: text('triggered_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  projectIdx: index('idx_harness_eval_runs_project').on(t.project, t.createdAt),
+  statusCheck: check('harness_eval_runs_status_check', sql`${t.status} IN ('passed', 'failed')`),
+}));
+
+export const harnessWorkflowsRelations = relations(harnessWorkflows, ({ one, many }) => ({
+  playbookDefinition: one(playbookDefinitions, {
+    fields: [harnessWorkflows.playbookDefinitionId],
+    references: [playbookDefinitions.id],
+  }),
+  reviews: many(harnessReviews),
+  trainingExamples: many(harnessTrainingExamples),
+  evalRuns: many(harnessEvalRuns),
+}));
+
+export const harnessReviewsRelations = relations(harnessReviews, ({ one, many }) => ({
+  workflow: one(harnessWorkflows, {
+    fields: [harnessReviews.workflowId],
+    references: [harnessWorkflows.id],
+  }),
+  playbookRun: one(playbookRuns, {
+    fields: [harnessReviews.playbookRunId],
+    references: [playbookRuns.id],
+  }),
+  gateStepRun: one(playbookStepRuns, {
+    fields: [harnessReviews.gateStepRunId],
+    references: [playbookStepRuns.id],
+  }),
+  corrections: many(harnessFieldCorrections),
+  evalRuns: many(harnessEvalRuns),
+}));
+
+export const harnessFieldCorrectionsRelations = relations(harnessFieldCorrections, ({ one }) => ({
+  review: one(harnessReviews, {
+    fields: [harnessFieldCorrections.reviewId],
+    references: [harnessReviews.id],
+  }),
+}));
+
+export const harnessTrainingExamplesRelations = relations(harnessTrainingExamples, ({ one }) => ({
+  workflow: one(harnessWorkflows, {
+    fields: [harnessTrainingExamples.workflowId],
+    references: [harnessWorkflows.id],
+  }),
+  sourceReview: one(harnessReviews, {
+    fields: [harnessTrainingExamples.sourceReviewId],
+    references: [harnessReviews.id],
+  }),
+}));
+
+export const harnessEvalRunsRelations = relations(harnessEvalRuns, ({ one }) => ({
+  workflow: one(harnessWorkflows, {
+    fields: [harnessEvalRuns.workflowId],
+    references: [harnessWorkflows.id],
+  }),
+  review: one(harnessReviews, {
+    fields: [harnessEvalRuns.reviewId],
+    references: [harnessReviews.id],
+  }),
+}));
