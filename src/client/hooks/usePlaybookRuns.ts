@@ -231,15 +231,55 @@ async function invalidateRunQueries(
   ]);
 }
 
+export interface StagedPlaybookIntakeFileResponse {
+  path: string;
+  label: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export interface UploadPlaybookIntakeFilesResponse {
+  uploadBatchId: string;
+  files: StagedPlaybookIntakeFileResponse[];
+}
+
+/** Uploads solicitation or source files so a manual Playbook run can pass them as `${input.files}`. */
+export function useUploadPlaybookIntakeFiles(project: string) {
+  return useMutation<UploadPlaybookIntakeFilesResponse, PlaybookRunApiError, File[]>({
+    mutationFn: async (files) => {
+      const form = new FormData();
+      for (const file of files) {
+        form.append('files', file);
+      }
+      return apiFetch<UploadPlaybookIntakeFilesResponse>(
+        `/api/playbooks/intake-files?project=${encodeURIComponent(project)}`,
+        {
+          method: 'POST',
+          body: form,
+        },
+      );
+    },
+  });
+}
+
 /** Starts a run on the definition's current published version. */
 export function useStartPlaybookRun(project: string, definitionId: string) {
   const queryClient = useQueryClient();
-  return useMutation<StartRunResult, PlaybookRunApiError, void>({
-    mutationFn: () =>
+  return useMutation<
+    StartRunResult,
+    PlaybookRunApiError,
+    { runInput?: Record<string, unknown> } | void
+  >({
+    mutationFn: (payload) =>
       apiFetch('/api/playbooks/runs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project, definitionId }),
+        body: JSON.stringify({
+          project,
+          definitionId,
+          ...(payload && payload.runInput ? { runInput: payload.runInput } : {}),
+        }),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['playbook-runs', project] }),
   });

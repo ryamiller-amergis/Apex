@@ -9,10 +9,14 @@ import {
   BookOpenText,
   Cpu,
   FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  FileUp,
   GitBranch,
   ListPlus,
   MessageSquarePlus,
   Plus,
+  ScanSearch,
   ShieldCheck,
   SquarePen,
   Ticket,
@@ -1358,6 +1362,628 @@ const ConnectorFields: React.FC<PlaybookStepFieldsProps> = ({
   );
 };
 
+/** Numeric input that stores a positive or nonnegative integer, or clears the key when blank. */
+const OptionalIntField: React.FC<{
+  id: string;
+  value: unknown;
+  placeholder: string;
+  min?: number;
+  disabled: boolean;
+  onChange: (value: number | undefined) => void;
+  'data-testid': string;
+}> = ({ id, value, placeholder, min = 1, disabled, onChange, 'data-testid': testId }) => {
+  const [text, setText] = useState(typeof value === 'number' ? String(value) : '');
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <>
+      <input
+        id={id}
+        className={styles.fieldInput}
+        inputMode="numeric"
+        placeholder={placeholder}
+        value={text}
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+        onChange={(event) => {
+          const next = event.target.value;
+          setText(next);
+          if (!next.trim()) {
+            setInvalid(false);
+            onChange(undefined);
+            return;
+          }
+          const parsed = Number(next);
+          const ok = Number.isInteger(parsed) && parsed >= min;
+          setInvalid(!ok);
+          if (ok) onChange(parsed);
+        }}
+        {...{ 'data-testid': testId }}
+      />
+      {invalid ? <span className={styles.fieldError}>Enter a whole number{min > 0 ? ` (${min} or more)` : ' (0 or more)'}.</span> : null}
+    </>
+  );
+};
+
+/** Accepts either a `${steps.x.y}` / `${input.x}` binding or a JSON array/object. */
+const BindingOrJsonField: React.FC<{
+  id: string;
+  value: unknown;
+  placeholder: string;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+  'data-testid': string;
+}> = ({ id, value, placeholder, disabled, onChange, 'data-testid': testId }) => {
+  const format = (v: unknown): string => {
+    if (v === undefined) return '';
+    if (typeof v === 'string') return v;
+    return JSON.stringify(v, null, 2);
+  };
+  const [text, setText] = useState(() => format(value));
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <>
+      <textarea
+        id={id}
+        className={`${styles.fieldInput} ${styles.fieldCode}`}
+        rows={4}
+        placeholder={placeholder}
+        value={text}
+        disabled={disabled}
+        spellCheck={false}
+        aria-invalid={invalid || undefined}
+        onChange={(event) => {
+          const next = event.target.value;
+          setText(next);
+          const trimmed = next.trim();
+          if (!trimmed) {
+            setInvalid(false);
+            onChange(undefined);
+            return;
+          }
+          if (/^\$\{(?:input\.[A-Za-z][A-Za-z0-9_]*|steps\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_]*)\}$/.test(trimmed)) {
+            setInvalid(false);
+            onChange(trimmed);
+            return;
+          }
+          try {
+            onChange(JSON.parse(trimmed));
+            setInvalid(false);
+          } catch {
+            setInvalid(true);
+          }
+        }}
+        {...{ 'data-testid': testId }}
+      />
+      {invalid ? (
+        <span className={styles.fieldError}>
+          Enter a binding like <code>{'${steps.verify.auditRows}'}</code> or valid JSON.
+        </span>
+      ) : null}
+    </>
+  );
+};
+
+const IngestDocumentsFields: React.FC<PlaybookStepFieldsProps> = ({
+  node,
+  config,
+  disabled,
+  setField,
+}) => {
+  const isBinding = typeof config.files === 'string';
+  const [sourceMode, setSourceMode] = useState<'upload' | 'fixed'>(
+    Array.isArray(config.files) ? 'fixed' : 'upload',
+  );
+  const fixedLines = Array.isArray(config.files)
+    ? config.files
+        .map((entry) => (entry && typeof entry === 'object' && typeof (entry as { path?: unknown }).path === 'string'
+          ? (entry as { path: string }).path
+          : ''))
+        .filter(Boolean)
+        .join('\n')
+    : '';
+  const [pathsText, setPathsText] = useState(fixedLines);
+
+  useEffect(() => {
+    if (config.files === undefined && !disabled) {
+      setField('files', '${input.files}');
+    }
+  }, [config.files, disabled, setField]);
+
+  const chooseMode = (next: 'upload' | 'fixed') => {
+    setSourceMode(next);
+    if (next === 'upload') {
+      setField('files', '${input.files}');
+    } else {
+      const parsed = pathsText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((filePath) => ({ path: filePath }));
+      setField('files', parsed.length > 0 ? parsed : undefined);
+    }
+  };
+
+  return (
+    <>
+      <div className={styles.infoCard}>
+        <FileUp size={15} aria-hidden />
+        <span>
+          Parses PDF, Word, Excel, and text files into page-indexed text and overlapping windows.
+          Later steps read <code>{`\${steps.${node.id}.pages}`}</code> and <code>{`\${steps.${node.id}.windows}`}</code>.
+        </span>
+      </div>
+      <div className={styles.field} role="radiogroup" aria-label="Document source">
+        <span className={styles.fieldLabel}>
+          Files to ingest <span className={styles.fieldRequired} aria-label="required">*</span>
+        </span>
+        <div className={styles.choiceCards}>
+          {([
+            ['upload', FileUp, 'From run upload', 'Users drop files when starting the run (${input.files}).'],
+            ['fixed', FileText, 'Fixed file paths', 'Always read specific file paths on disk.'],
+          ] as const).map(([value, Icon, title, description]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={sourceMode === value}
+              disabled={disabled}
+              className={`${styles.choiceCard} ${sourceMode === value ? styles.choiceCardActive : ''}`}
+              onClick={() => chooseMode(value)}
+              {...{ 'data-testid': `playbook-ingest-source-${value}` }}
+            >
+              <Icon size={15} aria-hidden />
+              <span className={styles.choiceText}>
+                <span className={styles.choiceTitle}>{title}</span>
+                <span className={styles.choiceDescription}>{description}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {sourceMode === 'fixed' ? (
+        <Field
+          label="File paths (one per line)"
+          htmlFor={`${node.id}-files`}
+          required
+          hint="Supported formats: .pdf, .docx, .xlsx, .txt, .md, .csv, .json."
+          {...{ 'data-testid': `playbook-field-${node.id}-files` }}
+        >
+          <textarea
+            id={`${node.id}-files`}
+            className={`${styles.fieldInput} ${styles.fieldCode}`}
+            rows={3}
+            placeholder="/path/to/solicitation.pdf"
+            value={pathsText}
+            disabled={disabled}
+            spellCheck={false}
+            onChange={(event) => {
+              const next = event.target.value;
+              setPathsText(next);
+              const parsed = next
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((filePath) => ({ path: filePath }));
+              setField('files', parsed.length > 0 ? parsed : undefined);
+            }}
+            {...{ 'data-testid': 'playbook-inspector-field-files' }}
+          />
+        </Field>
+      ) : (
+        <Field
+          label="Files binding"
+          htmlFor={`${node.id}-files-binding`}
+          required
+          hint="Populated automatically when someone uploads files in the Run launch dialog."
+          {...{ 'data-testid': `playbook-field-${node.id}-files` }}
+        >
+          <input
+            id={`${node.id}-files-binding`}
+            className={`${styles.fieldInput} ${styles.fieldCode}`}
+            value={isBinding ? (config.files as string) : '${input.files}'}
+            disabled={disabled}
+            onChange={(event) => setField('files', event.target.value.trim() || undefined)}
+            {...{ 'data-testid': 'playbook-inspector-field-files' }}
+          />
+        </Field>
+      )}
+      <Field
+        label="Window size (pages)"
+        htmlFor={`${node.id}-windowSizePages`}
+        hint="Pages per chunk for downstream foreach extraction. Default: 25."
+        {...{ 'data-testid': `playbook-field-${node.id}-windowSizePages` }}
+      >
+        <OptionalIntField
+          id={`${node.id}-windowSizePages`}
+          value={config.windowSizePages}
+          placeholder="25"
+          min={1}
+          disabled={disabled}
+          onChange={(value) => setField('windowSizePages', value)}
+          {...{ 'data-testid': 'playbook-inspector-field-windowSizePages' }}
+        />
+      </Field>
+      <Field
+        label="Window overlap (pages)"
+        htmlFor={`${node.id}-windowOverlapPages`}
+        hint="Overlap between adjacent windows so cross-page clauses are never split. Default: 2."
+        {...{ 'data-testid': `playbook-field-${node.id}-windowOverlapPages` }}
+      >
+        <OptionalIntField
+          id={`${node.id}-windowOverlapPages`}
+          value={config.windowOverlapPages}
+          placeholder="2"
+          min={0}
+          disabled={disabled}
+          onChange={(value) => setField('windowOverlapPages', value)}
+          {...{ 'data-testid': 'playbook-inspector-field-windowOverlapPages' }}
+        />
+      </Field>
+      <Field
+        label="OCR-risk threshold (chars/page)"
+        htmlFor={`${node.id}-ocrMinCharsPerPage`}
+        hint="Pages with fewer characters than this are flagged as possible scans. Default: 100."
+        {...{ 'data-testid': `playbook-field-${node.id}-ocrMinCharsPerPage` }}
+      >
+        <OptionalIntField
+          id={`${node.id}-ocrMinCharsPerPage`}
+          value={config.ocrMinCharsPerPage}
+          placeholder="100"
+          min={1}
+          disabled={disabled}
+          onChange={(value) => setField('ocrMinCharsPerPage', value)}
+          {...{ 'data-testid': 'playbook-inspector-field-ocrMinCharsPerPage' }}
+        />
+      </Field>
+    </>
+  );
+};
+
+const DeterministicVerifyFields: React.FC<PlaybookStepFieldsProps> = ({
+  node,
+  config,
+  disabled,
+  priorNodeIds,
+  allNodes,
+  bindings,
+  referencesFor,
+  setField,
+}) => {
+  const ingestProducers = priorNodeIds
+    .map((id) => allNodes.find((candidate) => candidate.id === id))
+    .filter((candidate): candidate is PlaybookGraphNode => Boolean(candidate && candidate.stepType === 'ingest-documents'));
+
+  const pageOptions: PlaybookPickerOption[] = ingestProducers.map((producer) => ({
+    value: `\${steps.${producer.id}.pages}`,
+    label: `Pages from ${stepDisplayName(producer)}`,
+    description: `\${steps.${producer.id}.pages}`,
+  }));
+
+  const pagesValue = typeof config.pages === 'string' ? config.pages : undefined;
+  const patternsFilePath = typeof config.patternsFilePath === 'string' ? config.patternsFilePath : '';
+
+  useEffect(() => {
+    if (config.pages === undefined && ingestProducers[0] && !disabled) {
+      setField('pages', `\${steps.${ingestProducers[0].id}.pages}`);
+    }
+  }, [config.pages, disabled, ingestProducers, setField]);
+
+  return (
+    <>
+      <div className={styles.infoCard}>
+        <ScanSearch size={15} aria-hidden />
+        <span>
+          Sweeps 100% of pages with deterministic regex rules. Connect a Branch step on{' '}
+          <code>{`\${steps.${node.id}.needsRescuePass}`}</code> to run a targeted rescue pass on missed high-risk pages.
+        </span>
+      </div>
+      <Field
+        label="Pages to verify"
+        htmlFor={`${node.id}-pages`}
+        required
+        hint="Select an earlier Ingest Documents step, or edit the binding on the JSON tab."
+        {...{ 'data-testid': `playbook-field-${node.id}-pages` }}
+      >
+        <PlaybookOptionPicker
+          id={`${node.id}-pages`}
+          value={pagesValue}
+          options={pageOptions}
+          placeholder={pageOptions.length ? 'Choose an Ingest Documents step' : 'Connect an Ingest Documents step first'}
+          icon={<FileText size={14} />}
+          disabled={disabled || pageOptions.length === 0}
+          onChange={(value) => setField('pages', value)}
+          {...{ 'data-testid': 'playbook-inspector-field-pages' }}
+        />
+      </Field>
+      <Field
+        label="Extracted items (optional)"
+        htmlFor={`${node.id}-extractedItems`}
+        hint="Optional binding (for example ${steps.shred.extractedItems}) or JSON array of cited items. Leave blank to audit every high-risk page."
+        {...{ 'data-testid': `playbook-field-${node.id}-extractedItems` }}
+      >
+        <BindingOrJsonField
+          id={`${node.id}-extractedItems`}
+          value={config.extractedItems}
+          placeholder="${steps.shred.extractedItems}"
+          disabled={disabled}
+          onChange={(value) => setField('extractedItems', value)}
+          {...{ 'data-testid': 'playbook-inspector-field-extractedItems' }}
+        />
+      </Field>
+      <Field
+        label="Pattern rule pack file (optional)"
+        htmlFor={`${node.id}-patternsFilePath`}
+        hint="Path to a JSON rule pack (for example checks/high-risk-patterns.json). Leave blank to use the built-in high-risk rules."
+        {...{ 'data-testid': `playbook-field-${node.id}-patternsFilePath` }}
+      >
+        <PlaybookBindingText
+          id={`${node.id}-patternsFilePath`}
+          value={patternsFilePath}
+          placeholder="checks/high-risk-patterns.json"
+          disabled={disabled}
+          bindings={bindings}
+          references={referencesFor(patternsFilePath)}
+          onChange={(value) => setField('patternsFilePath', value || undefined)}
+          {...{ 'data-testid': 'playbook-inspector-field-patternsFilePath' }}
+        />
+      </Field>
+      <Field
+        label="OCR-risk threshold (chars/page)"
+        htmlFor={`${node.id}-ocrMinCharsPerPage`}
+        hint="Default: 100."
+        {...{ 'data-testid': `playbook-field-${node.id}-ocrMinCharsPerPage` }}
+      >
+        <OptionalIntField
+          id={`${node.id}-ocrMinCharsPerPage`}
+          value={config.ocrMinCharsPerPage}
+          placeholder="100"
+          min={1}
+          disabled={disabled}
+          onChange={(value) => setField('ocrMinCharsPerPage', value)}
+          {...{ 'data-testid': 'playbook-inspector-field-ocrMinCharsPerPage' }}
+        />
+      </Field>
+    </>
+  );
+};
+
+const ExportTemplateFields: React.FC<PlaybookStepFieldsProps> = ({
+  node,
+  config,
+  disabled,
+  bindings,
+  referencesFor,
+  setField,
+  setConfig,
+}) => {
+  const format: 'xlsx' | 'docx' = config.format === 'docx' ? 'docx' : 'xlsx';
+  const [xlsxMode, setXlsxMode] = useState<'template' | 'sheets'>(
+    config.templatePath || config.cellUpdates ? 'template' : 'sheets',
+  );
+  const fileName = typeof config.fileName === 'string' ? config.fileName : '';
+  const templatePath = typeof config.templatePath === 'string' ? config.templatePath : '';
+  const title = typeof config.title === 'string' ? config.title : '';
+  const subtitle = typeof config.subtitle === 'string' ? config.subtitle : '';
+
+  useEffect(() => {
+    if (config.format !== 'docx' && config.format !== 'xlsx' && !disabled) {
+      setField('format', 'xlsx');
+    }
+  }, [config.format, disabled, setField]);
+
+  const chooseFormat = (next: 'xlsx' | 'docx') => {
+    if (next === 'docx') {
+      const { templatePath: _t, cellUpdates: _c, sheets: _s, ...rest } = config;
+      setConfig({ ...rest, format: 'docx' });
+    } else {
+      const { title: _ti, subtitle: _su, sections: _se, ...rest } = config;
+      setConfig({ ...rest, format: 'xlsx' });
+    }
+  };
+
+  const chooseXlsxMode = (next: 'template' | 'sheets') => {
+    setXlsxMode(next);
+    if (next === 'template') {
+      const { sheets: _s, ...rest } = config;
+      setConfig({ ...rest, format: 'xlsx' });
+    } else {
+      const { templatePath: _t, cellUpdates: _c, ...rest } = config;
+      setConfig({ ...rest, format: 'xlsx' });
+    }
+  };
+
+  return (
+    <>
+      <div className={styles.field} role="radiogroup" aria-label="Export format">
+        <span className={styles.fieldLabel}>
+          Format <span className={styles.fieldRequired} aria-label="required">*</span>
+        </span>
+        <div className={styles.choiceCards}>
+          {([
+            ['xlsx', FileSpreadsheet, 'Excel (.xlsx)', 'Patch a formula template or build a multi-tab workbook.'],
+            ['docx', FileText, 'Word (.docx)', 'Generate a styled OOXML Word deliverable with sections and tables.'],
+          ] as const).map(([value, Icon, labelText, description]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={format === value}
+              disabled={disabled}
+              className={`${styles.choiceCard} ${format === value ? styles.choiceCardActive : ''}`}
+              onClick={() => chooseFormat(value)}
+              {...{ 'data-testid': `playbook-export-format-${value}` }}
+            >
+              <Icon size={15} aria-hidden />
+              <span className={styles.choiceText}>
+                <span className={styles.choiceTitle}>{labelText}</span>
+                <span className={styles.choiceDescription}>{description}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <Field
+        label="Output file name"
+        htmlFor={`${node.id}-fileName`}
+        required
+        hint="Supports bindings, for example ${input.solicitationId}_Bid_Scorecard.xlsx."
+        {...{ 'data-testid': `playbook-field-${node.id}-fileName` }}
+      >
+        <PlaybookBindingText
+          id={`${node.id}-fileName`}
+          value={fileName}
+          placeholder={format === 'docx' ? 'Qual_Sheet.docx' : 'Compliance_Matrix.xlsx'}
+          disabled={disabled}
+          bindings={bindings}
+          references={referencesFor(fileName)}
+          onChange={(value) => setField('fileName', value || undefined)}
+          {...{ 'data-testid': 'playbook-inspector-field-fileName' }}
+        />
+      </Field>
+
+      {format === 'xlsx' ? (
+        <>
+          <div className={styles.field} role="radiogroup" aria-label="Workbook mode">
+            <span className={styles.fieldLabel}>Workbook mode</span>
+            <div className={styles.choiceCards}>
+              {([
+                ['template', FileSpreadsheet, 'Patch template', 'Updates cells inside an existing .xlsx while preserving VLOOKUP/SUM formulas.'],
+                ['sheets', ListPlus, 'Multi-tab workbook', 'Creates a fresh workbook from tab headers and rows.'],
+              ] as const).map(([value, Icon, labelText, description]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={xlsxMode === value}
+                  disabled={disabled}
+                  className={`${styles.choiceCard} ${xlsxMode === value ? styles.choiceCardActive : ''}`}
+                  onClick={() => chooseXlsxMode(value)}
+                  {...{ 'data-testid': `playbook-export-xlsx-mode-${value}` }}
+                >
+                  <Icon size={15} aria-hidden />
+                  <span className={styles.choiceText}>
+                    <span className={styles.choiceTitle}>{labelText}</span>
+                    <span className={styles.choiceDescription}>{description}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {xlsxMode === 'template' ? (
+            <>
+              <Field
+                label="Template path (.xlsx)"
+                htmlFor={`${node.id}-templatePath`}
+                required
+                hint="Path to the .xlsx template whose formulas and hidden lookup tabs should be preserved."
+                {...{ 'data-testid': `playbook-field-${node.id}-templatePath` }}
+              >
+                <PlaybookBindingText
+                  id={`${node.id}-templatePath`}
+                  value={templatePath}
+                  placeholder="templates/amergis-bid-scorecard-slg.xlsx"
+                  disabled={disabled}
+                  bindings={bindings}
+                  references={referencesFor(templatePath)}
+                  onChange={(value) => setField('templatePath', value || undefined)}
+                  {...{ 'data-testid': 'playbook-inspector-field-templatePath' }}
+                />
+              </Field>
+              <Field
+                label="Cell updates"
+                htmlFor={`${node.id}-cellUpdates`}
+                required
+                hint="Binding or JSON array of { sheet, cell, value } patches."
+                {...{ 'data-testid': `playbook-field-${node.id}-cellUpdates` }}
+              >
+                <BindingOrJsonField
+                  id={`${node.id}-cellUpdates`}
+                  value={config.cellUpdates}
+                  placeholder='[{"sheet":"Gov Scorecard","cell":"D10","value":"No requirement"}]'
+                  disabled={disabled}
+                  onChange={(value) => setField('cellUpdates', value)}
+                  {...{ 'data-testid': 'playbook-inspector-field-cellUpdates' }}
+                />
+              </Field>
+            </>
+          ) : (
+            <Field
+              label="Sheets"
+              htmlFor={`${node.id}-sheets`}
+              required
+              hint="Binding or JSON array of { name, headers, rows }. Row arrays can also bind to ${steps.verify.auditRows}."
+              {...{ 'data-testid': `playbook-field-${node.id}-sheets` }}
+            >
+              <BindingOrJsonField
+                id={`${node.id}-sheets`}
+                value={config.sheets}
+                placeholder='[{"name":"Coverage Audit","headers":["Category","Hits"],"rows":"${steps.verify.auditRows}"}]'
+                disabled={disabled}
+                onChange={(value) => setField('sheets', value)}
+                {...{ 'data-testid': 'playbook-inspector-field-sheets' }}
+              />
+            </Field>
+          )}
+        </>
+      ) : (
+        <>
+          <Field
+            label="Document title"
+            htmlFor={`${node.id}-title`}
+            required
+            {...{ 'data-testid': `playbook-field-${node.id}-title` }}
+          >
+            <PlaybookBindingText
+              id={`${node.id}-title`}
+              value={title}
+              placeholder="SLG Qualification Sheet"
+              disabled={disabled}
+              bindings={bindings}
+              references={referencesFor(title)}
+              onChange={(value) => setField('title', value || undefined)}
+              {...{ 'data-testid': 'playbook-inspector-field-title' }}
+            />
+          </Field>
+          <Field
+            label="Subtitle (optional)"
+            htmlFor={`${node.id}-subtitle`}
+            {...{ 'data-testid': `playbook-field-${node.id}-subtitle` }}
+          >
+            <PlaybookBindingText
+              id={`${node.id}-subtitle`}
+              value={subtitle}
+              placeholder="Generated by Apex Proposal Intake Playbook"
+              disabled={disabled}
+              bindings={bindings}
+              references={referencesFor(subtitle)}
+              onChange={(value) => setField('subtitle', value || undefined)}
+              {...{ 'data-testid': 'playbook-inspector-field-subtitle' }}
+            />
+          </Field>
+          <Field
+            label="Sections"
+            htmlFor={`${node.id}-sections`}
+            required
+            hint="Binding or JSON array of { heading, intro?, paragraphs?, table? }."
+            {...{ 'data-testid': `playbook-field-${node.id}-sections` }}
+          >
+            <BindingOrJsonField
+              id={`${node.id}-sections`}
+              value={config.sections}
+              placeholder='[{"heading":"Summary","paragraphs":["Key findings..."]}]'
+              disabled={disabled}
+              onChange={(value) => setField('sections', value)}
+              {...{ 'data-testid': 'playbook-inspector-field-sections' }}
+            />
+          </Field>
+        </>
+      )}
+    </>
+  );
+};
+
 export const STEP_FIELD_RENDERERS: Record<string, {
   handledKeys: readonly string[];
   Component: React.FC<PlaybookStepFieldsProps>;
@@ -1385,5 +2011,17 @@ export const STEP_FIELD_RENDERERS: Record<string, {
   connector: {
     handledKeys: ['integration', 'operation', 'parameters'],
     Component: ConnectorFields,
+  },
+  'ingest-documents': {
+    handledKeys: ['files', 'windowSizePages', 'windowOverlapPages', 'ocrMinCharsPerPage'],
+    Component: IngestDocumentsFields,
+  },
+  'deterministic-verify': {
+    handledKeys: ['pages', 'extractedItems', 'patternsFilePath', 'ocrMinCharsPerPage'],
+    Component: DeterministicVerifyFields,
+  },
+  'export-template': {
+    handledKeys: ['format', 'fileName', 'templatePath', 'cellUpdates', 'sheets', 'title', 'subtitle', 'sections'],
+    Component: ExportTemplateFields,
   },
 };
