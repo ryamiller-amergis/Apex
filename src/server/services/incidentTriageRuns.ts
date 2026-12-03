@@ -69,6 +69,11 @@ const PROMPT = [
   'Never write names, emails, phone numbers or ids, including those in the incident text.',
   'Give suggestedFix only for a bug.',
   'teamsSummary is at most 2 sentences and holds no personal data.',
+  'Write for a support person who is not an engineer: short plain sentences, everyday words, no jargon.',
+  'summary is 2 or 3 sentences, under 400 characters: what was reported, what the code or telemetry shows, and the verdict. No headings, file paths, or query text.',
+  'nextAction is one sentence: the single next step for a person.',
+  'suggestedFix, only for a bug, is one or two sentences.',
+  'codeEvidence and telemetryEvidence hold at most 3 items each. Each item is one fact under 160 characters, with its file or query name.',
   `Write exactly one file: \`.ai-pilot/output/${INCIDENT_TRIAGE_RESULT_FILE}\`, a JSON object that matches the schema.`,
 ].join('\n');
 

@@ -141,6 +141,7 @@ Output schema `incident-triage.json`:
 - `area`, `severity` (`low|medium|high|critical`), `confidence` (`low|medium|high`)
 - `verification.codeEvidence[]`, `verification.telemetryEvidence[]`
 - `suggestedFix` (required when `verdict = bug`), `nextAction`
+- Length: the prompt asks for a `summary` of 2 or 3 sentences under 400 characters, at most 3 evidence items each, and one-sentence `nextAction`. The schema sets no length limit, so a long answer still passes; the limits are guidance.
 
 API (`/api/incident-triage`, every route requires `requireProjectAccess`):
 - `GET /incidents` (`incident-triage:view`)
