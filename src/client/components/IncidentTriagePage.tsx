@@ -90,7 +90,7 @@ const IncidentTriageContent: React.FC<IncidentTriageContentProps> = ({ project, 
   });
   useEffect(() => {
     const linked = searchParams.get('incident');
-    if (linked && INCIDENT_ID_PATTERN.test(linked)) setSelectedId(linked);
+    setSelectedId(linked && INCIDENT_ID_PATTERN.test(linked) ? linked : null);
   }, [searchParams]);
   const query = useDebouncedValue(search.trim());
   const filters = useMemo<IncidentTriageFilters>(

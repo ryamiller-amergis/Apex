@@ -274,6 +274,36 @@ describe('IncidentTriagePage', () => {
     expect(callsTo(fetchMock, '/api/incident-triage/incidents/inc-1', 'GET')).toHaveLength(0);
   });
 
+  it('closes the drawer when navigation to the page drops the incident param', async () => {
+    const deepLinkId = '3f2c1e1a-4b5d-4c6e-8f70-1a2b3c4d5e6f';
+    installFetch({
+      list: { incidents: [incident(), { ...analyzedIncident, id: deepLinkId }] },
+      sweepResult: { fetched: 0, upserted: 0, newAnalyses: 0 },
+    });
+    const GoToList: React.FC = () => {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate('/incident-triage?project=MaxView')}>
+          go to list
+        </button>
+      );
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={[`/incident-triage?project=MaxView&incident=${deepLinkId}`]}>
+        <QueryClientProvider client={client}>
+          <GoToList />
+          <IncidentTriagePage project="MaxView" can={(key) => ADMIN_PERMISSIONS.has(key)} isSuperAdmin={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('incident-triage-detail');
+
+    fireEvent.click(screen.getByText('go to list'));
+
+    await waitFor(() => expect(screen.queryByTestId('incident-triage-detail')).not.toBeInTheDocument());
+  });
+
   it('opens the linked incident when the incident param changes without a remount', async () => {
     const deepLinkId = '3f2c1e1a-4b5d-4c6e-8f70-1a2b3c4d5e6f';
     installFetch({
