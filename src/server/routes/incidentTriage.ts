@@ -21,13 +21,22 @@ import { requestIncidentAnalysis } from '../services/incidentTriageRuns';
 import { IncidentTriageSweepUnavailableError, sweepProject } from '../services/incidentTriageSweep';
 import { sendIncidentTriageTestCard } from '../services/incidentTriageTeams';
 import { isTeamsWorkflowsWebhookUrl } from '../services/incidentTriageWebhookCrypto';
-import { ServiceNowRequestError } from '../services/serviceNowClient';
+import {
+  type AssignmentGroup,
+  lookupAssignmentGroupNames,
+  lookupAssignmentGroupsByName,
+  ServiceNowRequestError,
+  UnknownAssignmentGroupError,
+} from '../services/serviceNowClient';
 import { INCIDENT_TRIAGE_FLAG } from '../../shared/types/featureFlags';
 import {
   INCIDENT_TRIAGE_PERMISSIONS,
   INCIDENT_TRIAGE_VERDICTS,
   type IncidentTriageListResponse,
+  type IncidentTriageSettings,
+  type IncidentTriageSettingsRequest,
   type IncidentTriageSettingsUpdate,
+  type IncidentTriageSettingsView,
   type IncidentTriageVerdict,
 } from '../../shared/types/incidentTriage';
 
@@ -37,10 +46,11 @@ const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 200;
 const MAX_QUERY_LENGTH = 200;
 const MAX_ASSIGNMENT_GROUPS = 20;
+const MAX_GROUP_NAME_LENGTH = 100;
+const GROUP_NAME_FORBIDDEN = /[,^]/;
 const MIN_BACKFILL_DAYS = 1;
 const MAX_BACKFILL_DAYS = 30;
 const INVALID_WEBHOOK_MESSAGE = 'Webhook must be a Teams Workflows URL';
-const SYS_ID = /^[0-9a-f]{32}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const { view, run, manage } = INCIDENT_TRIAGE_PERMISSIONS;
@@ -66,25 +76,28 @@ function isVerdict(value: string): value is IncidentTriageVerdict {
   return (INCIDENT_TRIAGE_VERDICTS as readonly string[]).includes(value);
 }
 
-type SettingsParse = { update: IncidentTriageSettingsUpdate } | { error: string };
+type SettingsParse = { update: IncidentTriageSettingsRequest } | { error: string };
 
 function parseSettingsUpdate(body: Record<string, unknown>): SettingsParse {
-  const update: IncidentTriageSettingsUpdate = {};
+  const update: IncidentTriageSettingsRequest = {};
 
   if (body.enabled !== undefined) {
     if (typeof body.enabled !== 'boolean') return { error: 'enabled must be a boolean' };
     update.enabled = body.enabled;
   }
 
-  if (body.assignmentGroupIds !== undefined) {
-    const ids = body.assignmentGroupIds;
-    if (!Array.isArray(ids) || ids.length > MAX_ASSIGNMENT_GROUPS) {
-      return { error: `assignmentGroupIds must be an array of at most ${MAX_ASSIGNMENT_GROUPS} sys_ids` };
+  if (body.assignmentGroupNames !== undefined) {
+    const names = body.assignmentGroupNames;
+    if (!Array.isArray(names) || names.length > MAX_ASSIGNMENT_GROUPS) {
+      return { error: `assignmentGroupNames must be an array of at most ${MAX_ASSIGNMENT_GROUPS} group names` };
     }
-    if (!ids.every((id) => typeof id === 'string' && SYS_ID.test(id))) {
-      return { error: 'assignmentGroupIds must be 32-character hex sys_ids' };
+    const trimmed = names.map((name) => (typeof name === 'string' ? name.trim() : ''));
+    if (trimmed.some((name) => name === '' || name.length > MAX_GROUP_NAME_LENGTH || GROUP_NAME_FORBIDDEN.test(name))) {
+      return {
+        error: `Each assignment group name must be 1 to ${MAX_GROUP_NAME_LENGTH} characters and cannot contain commas or carets`,
+      };
     }
-    update.assignmentGroupIds = [...new Set((ids as string[]).map((id) => id.toLowerCase()))];
+    update.assignmentGroupNames = [...new Set(trimmed)];
   }
 
   if (body.backfillDays !== undefined) {
@@ -212,11 +225,23 @@ router.post('/sweep', access, requirePermission(run), async (req, res, next) => 
   }
 });
 
+async function settingsView(
+  settings: IncidentTriageSettings,
+  groups?: AssignmentGroup[],
+): Promise<IncidentTriageSettingsView> {
+  const assignmentGroups = groups ?? (await lookupAssignmentGroupNames(settings.assignmentGroupIds));
+  return { ...settings, assignmentGroups };
+}
+
 router.get('/settings', access, requirePermission(manage), async (req, res, next) => {
   try {
     const project = projectOf(req);
-    res.json((await getSettings(project)) ?? defaultSettings(project));
+    res.json(await settingsView((await getSettings(project)) ?? defaultSettings(project)));
   } catch (err) {
+    if (err instanceof ServiceNowRequestError) {
+      res.status(502).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 });
@@ -228,8 +253,22 @@ router.put('/settings', access, requirePermission(manage), async (req, res, next
       res.status(400).json({ error: parsed.error });
       return;
     }
-    res.json(await upsertSettings(projectOf(req), parsed.update, getUserId(req)));
+    const { assignmentGroupNames, ...rest } = parsed.update;
+    const groups = assignmentGroupNames === undefined ? undefined : await lookupAssignmentGroupsByName(assignmentGroupNames);
+    const update: IncidentTriageSettingsUpdate = groups
+      ? { ...rest, assignmentGroupIds: groups.map((group) => group.sysId) }
+      : rest;
+    const settings = await upsertSettings(projectOf(req), update, getUserId(req));
+    res.json(await settingsView(settings, groups));
   } catch (err) {
+    if (err instanceof UnknownAssignmentGroupError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    if (err instanceof ServiceNowRequestError) {
+      res.status(502).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 });

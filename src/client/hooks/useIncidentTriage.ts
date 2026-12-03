@@ -4,8 +4,8 @@ import type {
   IncidentTriageAnalysis,
   IncidentTriageDetailResponse,
   IncidentTriageListResponse,
-  IncidentTriageSettings,
-  IncidentTriageSettingsUpdate,
+  IncidentTriageSettingsView,
+  IncidentTriageSettingsRequest,
 } from '../../shared/types/incidentTriage';
 import {
   IncidentTriageApiError,
@@ -78,7 +78,7 @@ export function useIncidentTriageIncident(project: string, id: string | null) {
 }
 
 export function useIncidentTriageSettings(project: string, enabled = true) {
-  return useQuery<IncidentTriageSettings, Error>({
+  return useQuery<IncidentTriageSettingsView, Error>({
     queryKey: incidentTriageKeys.settings(project),
     enabled: enabled && Boolean(project),
     queryFn: () => getSettings(project),
@@ -109,9 +109,9 @@ export function useAnalyzeIncident() {
 export function useUpdateIncidentTriageSettings() {
   const client = useQueryClient();
   return useMutation<
-    IncidentTriageSettings,
+    IncidentTriageSettingsView,
     Error,
-    { project: string; update: IncidentTriageSettingsUpdate }
+    { project: string; update: IncidentTriageSettingsRequest }
   >({
     mutationFn: ({ project, update }) => updateSettings(project, update),
     onSuccess: (settings, { project }) => {
@@ -127,7 +127,7 @@ export function useUpdateIncidentTriageSettings() {
 export function useUpdateIncidentTriageWebhook() {
   const client = useQueryClient();
   return useMutation<
-    IncidentTriageSettings,
+    IncidentTriageSettingsView,
     Error,
     { project: string; teamsWebhookUrl: string | null }
   >({

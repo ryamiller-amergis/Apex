@@ -47,7 +47,7 @@ Apex gains an Incident Triage module that:
 - [ ] [Policy] Confirm that sending redacted incident text to the model provider is acceptable under Amergis data policy. When: before enabling the flag for MaxView.
 - [ ] [Teams] A channel owner creates a Workflows flow, "Post to a channel when a webhook request is received", owned by a shared account. Paste its URL into Incident Triage settings. Why: Apex posts to it. When: before Teams live testing.
 - [ ] [Deploy] Confirm the V2 document worker image is rebuilt and deployed, because a new workflow class changes worker code. When: during deploy.
-- [ ] [Flag] In Platform Admin, add a `project = MaxView` rule to `servicenow-incident-triage`, then enable it. Enable the `incident-triage` menu for MaxView. Enable the project in settings and confirm the group sys_ids. When: after deploy.
+- [ ] [Flag] In Platform Admin, add a `project = MaxView` rule to `servicenow-incident-triage`, then enable it. Enable the `incident-triage` menu for MaxView. Enable the project in settings and confirm the assignment group names save (each name must match one ServiceNow group). When: after deploy.
 - [ ] [Access] Check ServiceNow now, re-analyze and Settings need `incident-triage:run` and `incident-triage:manage`, which only the `admin` role holds, or a platform admin. Platform admins are the hard-coded emails per environment in `src/server/utils/superAdmin.ts`. This PR adds the developer testing this feature to the dev list only. Remove that entry after testing. When: before live testing.
 - [ ] [Storage] The MaxView mirror is about 6.8 GiB and a cold clone is refused below 10 GiB free (`REPO_CACHE_MIN_FREE_BYTES`, in bytes, overrides it). The dev `/home` volume is 10 GB, so dev sets `REPO_CACHE_MIN_FREE_BYTES=8589934592`. Prefer more storage over a lower guard. When: before enabling the project on a host with a small volume.
 - [ ] [Security] Confirm that the `AZURE_INSIGHTS_CLIENT_ID` identity has Reader-only roles on MaxView resources. Review the document worker's outbound access, because the AI reads incident text that external reporters wrote. When: before enabling the flag for MaxView (added during implementation).
@@ -158,7 +158,7 @@ Flag: `servicenow-incident-triage`. Permissions: `incident-triage:view` (admin, 
 `/incident-triage` is an opt-in menu item. It has three parts:
 - **List:** number, opened, state, priority, verdict, area, severity, analyzed time and Teams status, with a verdict filter.
 - **Detail drawer:** the redacted incident text, a ServiceNow link, the summary, badges, evidence, the suggested fix, the next action, and running/failed states. It has a "Re-analyze" button.
-- **Settings panel:** enable, group sys_ids, backfill days, a write-only webhook field whose placeholder shows only the host, and "Send test card".
+- **Settings panel:** enable, assignment group names (one per line; the save looks each name up in ServiceNow `sys_user_group` (read-only) and stores its sys_id; GET returns the names), backfill days, a write-only webhook field whose placeholder shows only the host, and "Send test card".
 
 A "Check ServiceNow now" button appears only with the run permission. The page follows `.cursor/rules/ui-design-standards.mdc` and uses CSS modules.
 

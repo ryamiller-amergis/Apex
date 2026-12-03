@@ -54,12 +54,27 @@ export interface IncidentTriageSettings {
   teamsWebhookMasked: string | null;
 }
 
+export interface IncidentTriageAssignmentGroup {
+  sysId: string;
+  name: string;
+}
+
+/** Settings as the API returns them: the stored group ids resolved to ServiceNow group names. */
+export interface IncidentTriageSettingsView extends IncidentTriageSettings {
+  assignmentGroups: IncidentTriageAssignmentGroup[];
+}
+
 export interface IncidentTriageSettingsUpdate {
   enabled?: boolean;
   assignmentGroupIds?: string[];
   backfillDays?: number;
   /** A new URL replaces the stored one; `null` clears it; omitted leaves it unchanged. */
   teamsWebhookUrl?: string | null;
+}
+
+/** The PUT body: the server resolves group names to sys_ids before it stores them. */
+export interface IncidentTriageSettingsRequest extends Omit<IncidentTriageSettingsUpdate, 'assignmentGroupIds'> {
+  assignmentGroupNames?: string[];
 }
 
 export interface IncidentTriageAnalysis {

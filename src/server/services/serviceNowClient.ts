@@ -33,6 +33,7 @@ const INCIDENT_FIELDS = [
 ].join(',');
 
 const DEFAULT_PAGE_LIMIT = 100;
+const MAX_LOOKUP_ROWS = 100;
 const MAX_PAGES = 50;
 const MAX_ATTEMPTS_ON_RATE_LIMIT = 3;
 const MAX_RETRY_AFTER_SECONDS = 60;
@@ -298,6 +299,66 @@ export async function listIncidentsUpdatedSince(
   const payload = asRecord(await getTable(`${config.instanceUrl}/api/now/table/incident?${params}`, config, deps));
   const result = payload?.result;
   return Array.isArray(result) ? result.map(parseRow) : [];
+}
+
+export interface AssignmentGroup {
+  sysId: string;
+  name: string;
+}
+
+export class UnknownAssignmentGroupError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnknownAssignmentGroupError';
+  }
+}
+
+function assignmentGroups(payload: unknown): AssignmentGroup[] {
+  const result = payload && typeof payload === 'object' ? (payload as { result?: unknown }).result : undefined;
+  if (!Array.isArray(result)) return [];
+  return result.map((raw) => {
+    const row = asRecord(raw) ?? {};
+    return { sysId: cell(row, 'sys_id').value.toLowerCase(), name: cell(row, 'name').value };
+  });
+}
+
+/** Resolves each exact group name to its sys_id. A name must match exactly one group. */
+export async function lookupAssignmentGroupsByName(
+  names: string[],
+  deps: ServiceNowClientDeps = {},
+): Promise<AssignmentGroup[]> {
+  if (names.length === 0) return [];
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: `nameIN${names.join(',')}`,
+    sysparm_fields: 'sys_id,name',
+    sysparm_limit: String(MAX_LOOKUP_ROWS),
+    sysparm_no_count: 'true',
+  });
+  const found = assignmentGroups(await getTable(`${config.instanceUrl}/api/now/table/sys_user_group?${params}`, config, deps));
+  return names.map((name) => {
+    const matches = found.filter((group) => group.name === name);
+    if (matches.length === 0) throw new UnknownAssignmentGroupError(`No ServiceNow assignment group is named "${name}"`);
+    if (matches.length > 1) throw new UnknownAssignmentGroupError(`More than one ServiceNow assignment group is named "${name}"`);
+    return matches[0];
+  });
+}
+
+/** Reads the names of stored group sys_ids. A group ServiceNow no longer returns is left out. */
+export async function lookupAssignmentGroupNames(
+  sysIds: string[],
+  deps: ServiceNowClientDeps = {},
+): Promise<AssignmentGroup[]> {
+  if (sysIds.length === 0) return [];
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: `sys_idIN${sysIds.join(',')}`,
+    sysparm_fields: 'sys_id,name',
+    sysparm_limit: String(MAX_LOOKUP_ROWS),
+    sysparm_no_count: 'true',
+  });
+  const found = assignmentGroups(await getTable(`${config.instanceUrl}/api/now/table/sys_user_group?${params}`, config, deps));
+  return sysIds.flatMap((id) => found.filter((group) => group.sysId === id));
 }
 
 export async function* listAllIncidentsUpdatedSince(

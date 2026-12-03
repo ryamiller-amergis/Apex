@@ -1,8 +1,8 @@
 import type {
   IncidentTriageDetailResponse,
   IncidentTriageListResponse,
-  IncidentTriageSettings,
-  IncidentTriageSettingsUpdate,
+  IncidentTriageSettingsView,
+  IncidentTriageSettingsRequest,
   IncidentTriageVerdict,
 } from '../../shared/types/incidentTriage';
 
@@ -85,15 +85,15 @@ export function sendIncidentTriageTestPost(project: string): Promise<{ ok: true 
   });
 }
 
-export function getSettings(project: string): Promise<IncidentTriageSettings> {
-  return apiFetch<IncidentTriageSettings>(`${BASE_PATH}/settings?${projectQuery(project)}`);
+export function getSettings(project: string): Promise<IncidentTriageSettingsView> {
+  return apiFetch<IncidentTriageSettingsView>(`${BASE_PATH}/settings?${projectQuery(project)}`);
 }
 
 export function updateSettings(
   project: string,
-  update: IncidentTriageSettingsUpdate,
-): Promise<IncidentTriageSettings> {
-  return apiFetch<IncidentTriageSettings>(`${BASE_PATH}/settings`, {
+  update: IncidentTriageSettingsRequest,
+): Promise<IncidentTriageSettingsView> {
+  return apiFetch<IncidentTriageSettingsView>(`${BASE_PATH}/settings`, {
     method: 'PUT',
     body: JSON.stringify({ project, ...update }),
   });

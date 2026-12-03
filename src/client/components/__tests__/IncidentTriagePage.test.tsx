@@ -11,7 +11,7 @@ import type {
   IncidentTriageIncident,
   IncidentTriageListResponse,
   IncidentTriageResult,
-  IncidentTriageSettings,
+  IncidentTriageSettingsView,
 } from '../../../shared/types/incidentTriage';
 
 jest.mock('../../hooks/useFeatureFlags', () => ({ useFeatureFlag: jest.fn() }));
@@ -19,7 +19,6 @@ jest.mock('../../hooks/useFeatureFlags', () => ({ useFeatureFlag: jest.fn() }));
 const flag = useFeatureFlag as jest.Mock;
 
 const SYS_ID_A = 'a'.repeat(32);
-const SYS_ID_B = 'b'.repeat(32);
 
 function incident(overrides: Partial<IncidentTriageIncident> = {}): IncidentTriageIncident {
   return {
@@ -69,10 +68,11 @@ const analyzedIncident = incident({
   },
 });
 
-const settings: IncidentTriageSettings = {
+const settings: IncidentTriageSettingsView = {
   project: 'MaxView',
   enabled: true,
   assignmentGroupIds: [SYS_ID_A],
+  assignmentGroups: [{ sysId: SYS_ID_A, name: 'MaxView Support' }],
   backfillDays: 14,
   watermark: null,
   lastSweepAt: null,
@@ -432,14 +432,14 @@ describe('IncidentTriagePage', () => {
     renderPage();
 
     const groups = await screen.findByTestId('incident-triage-settings-groups');
-    await waitFor(() => expect(groups).toHaveValue(SYS_ID_A));
+    await waitFor(() => expect(groups).toHaveValue('MaxView Support'));
     const webhook = screen.getByTestId('incident-triage-settings-webhook');
     expect(webhook).toHaveAttribute('type', 'password');
     expect(webhook).not.toHaveAttribute('readonly');
     expect(webhook).toHaveValue('');
     expect(webhook).toHaveAttribute('placeholder', 'prod-12.westus.logic.azure.com…');
 
-    fireEvent.change(groups, { target: { value: `${SYS_ID_A}\n${SYS_ID_B}` } });
+    fireEvent.change(groups, { target: { value: 'MaxView Support\nOther Group' } });
     fireEvent.change(screen.getByTestId('incident-triage-settings-backfill'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('incident-triage-settings-enabled'));
     fireEvent.click(screen.getByTestId('incident-triage-settings-save'));
@@ -451,12 +451,12 @@ describe('IncidentTriagePage', () => {
     expect(JSON.parse(String((init as RequestInit).body))).toEqual({
       project: 'MaxView',
       enabled: false,
-      assignmentGroupIds: [SYS_ID_A, SYS_ID_B],
+      assignmentGroupNames: ['MaxView Support', 'Other Group'],
       backfillDays: 30,
     });
   });
 
-  it('rejects a group id that is not a sys_id without calling the server', async () => {
+  it('rejects a group name with a comma without calling the server', async () => {
     const fetchMock = installFetch({
       list: { incidents: [] },
       sweepResult: { fetched: 0, upserted: 0, newAnalyses: 0 },
@@ -464,11 +464,11 @@ describe('IncidentTriagePage', () => {
     renderPage();
 
     const groups = await screen.findByTestId('incident-triage-settings-groups');
-    await waitFor(() => expect(groups).toHaveValue(SYS_ID_A));
-    fireEvent.change(groups, { target: { value: 'not-a-sys-id' } });
+    await waitFor(() => expect(groups).toHaveValue('MaxView Support'));
+    fireEvent.change(groups, { target: { value: 'Support, Tier 2' } });
     fireEvent.click(screen.getByTestId('incident-triage-settings-save'));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/32-character/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/commas or carets/);
     expect(callsTo(fetchMock, '/api/incident-triage/settings', 'PUT')).toHaveLength(0);
   });
 

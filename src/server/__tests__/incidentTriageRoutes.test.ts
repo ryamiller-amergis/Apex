@@ -14,6 +14,8 @@ const mockSweepProject = jest.fn();
 const mockRequestIncidentAnalysis = jest.fn();
 const mockSendTestCard = jest.fn();
 const mockIsServiceNowConfigured = jest.fn();
+const mockLookupGroupsByName = jest.fn();
+const mockLookupGroupNames = jest.fn();
 const mockGrantedPermissions = new Set<string>();
 let mockAssignedProjects: string[] = [];
 
@@ -72,10 +74,12 @@ jest.mock('../services/incidentTriageTeams', () => ({
 jest.mock('../services/serviceNowClient', () => ({
   ...jest.requireActual('../services/serviceNowClient'),
   isServiceNowConfigured: () => mockIsServiceNowConfigured(),
+  lookupAssignmentGroupsByName: (...args: unknown[]) => mockLookupGroupsByName(...args),
+  lookupAssignmentGroupNames: (...args: unknown[]) => mockLookupGroupNames(...args),
 }));
 
 import incidentTriageRouter from '../routes/incidentTriage';
-import { ServiceNowRequestError } from '../services/serviceNowClient';
+import { ServiceNowRequestError, UnknownAssignmentGroupError } from '../services/serviceNowClient';
 
 const PROJECT = 'Apex';
 const q = `project=${encodeURIComponent(PROJECT)}`;
@@ -124,6 +128,9 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   mockIsFeatureEnabled.mockResolvedValue(true);
   mockIsServiceNowConfigured.mockReturnValue(true);
+  mockLookupGroupNames.mockImplementation((sysIds: string[]) =>
+    Promise.resolve(sysIds.map((sysId) => ({ sysId, name: 'MaxView Support' }))),
+  );
   mockGrantedPermissions.clear();
   ['incident-triage:view', 'incident-triage:run', 'incident-triage:manage'].forEach((key) =>
     mockGrantedPermissions.add(key),
@@ -383,16 +390,32 @@ describe('settings', () => {
     });
   });
 
-  it('returns the stored settings', async () => {
+  it('returns the stored settings with their assignment group names', async () => {
     mockGetSettings.mockResolvedValue(settingsFixture({ backfillDays: 14 }));
 
     const res = await request(buildApp()).get(`/api/incident-triage/settings?${q}`);
 
     expect(res.status).toBe(200);
     expect(res.body.backfillDays).toBe(14);
+    expect(mockLookupGroupNames).toHaveBeenCalledWith([GROUP_ID]);
+    expect(res.body.assignmentGroups).toEqual([{ sysId: GROUP_ID, name: 'MaxView Support' }]);
   });
 
-  it('PUT stores valid settings with the acting user', async () => {
+  it('returns 502 when ServiceNow cannot resolve the group names', async () => {
+    mockGetSettings.mockResolvedValue(settingsFixture());
+    mockLookupGroupNames.mockRejectedValue(new ServiceNowRequestError('ServiceNow request failed (HTTP 500)', 500));
+
+    const res = await request(buildApp()).get(`/api/incident-triage/settings?${q}`);
+
+    expect(res.status).toBe(502);
+  });
+
+  it('PUT resolves assignment group names to sys_ids and stores them with the acting user', async () => {
+    const OTHER_GROUP_ID = 'b'.repeat(32);
+    mockLookupGroupsByName.mockResolvedValue([
+      { sysId: GROUP_ID, name: 'MaxView Support' },
+      { sysId: OTHER_GROUP_ID, name: 'Other Group' },
+    ]);
     mockUpsertSettings.mockResolvedValue(settingsFixture({ enabled: true, backfillDays: 14 }));
 
     const res = await request(buildApp())
@@ -400,23 +423,54 @@ describe('settings', () => {
       .send({
         project: PROJECT,
         enabled: true,
-        assignmentGroupIds: [GROUP_ID.toUpperCase(), GROUP_ID],
+        assignmentGroupNames: ['MaxView Support', 'Other Group'],
         backfillDays: 14,
       });
 
     expect(res.status).toBe(200);
+    expect(mockLookupGroupsByName).toHaveBeenCalledWith(['MaxView Support', 'Other Group']);
     expect(mockUpsertSettings).toHaveBeenCalledWith(
       PROJECT,
-      { enabled: true, assignmentGroupIds: [GROUP_ID], backfillDays: 14 },
+      { enabled: true, assignmentGroupIds: [GROUP_ID, OTHER_GROUP_ID], backfillDays: 14 },
       'user-1',
     );
-    expect(res.body.backfillDays).toBe(14);
+    expect(res.body.assignmentGroups).toEqual([
+      { sysId: GROUP_ID, name: 'MaxView Support' },
+      { sysId: OTHER_GROUP_ID, name: 'Other Group' },
+    ]);
+  });
+
+  it('PUT returns 400 and stores nothing when a group name is not in ServiceNow', async () => {
+    mockLookupGroupsByName.mockRejectedValue(
+      new UnknownAssignmentGroupError('No ServiceNow assignment group is named "Nope"'),
+    );
+
+    const res = await request(buildApp())
+      .put('/api/incident-triage/settings')
+      .send({ project: PROJECT, assignmentGroupNames: ['Nope'] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('Nope');
+    expect(mockUpsertSettings).not.toHaveBeenCalled();
+  });
+
+  it('PUT returns 502 and stores nothing when ServiceNow fails the name lookup', async () => {
+    mockLookupGroupsByName.mockRejectedValue(new ServiceNowRequestError('ServiceNow request failed (HTTP 500)', 500));
+
+    const res = await request(buildApp())
+      .put('/api/incident-triage/settings')
+      .send({ project: PROJECT, assignmentGroupNames: ['MaxView Support'] });
+
+    expect(res.status).toBe(502);
+    expect(mockUpsertSettings).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['a bad sys_id', { assignmentGroupIds: ['not-a-sys-id'] }],
-    ['a non-array group list', { assignmentGroupIds: GROUP_ID }],
-    ['too many groups', { assignmentGroupIds: Array.from({ length: 21 }, (_v, i) => i.toString(16).padStart(32, '0')) }],
+    ['a non-array group list', { assignmentGroupNames: 'MaxView Support' }],
+    ['a name with a comma', { assignmentGroupNames: ['Team, A'] }],
+    ['a name with a caret', { assignmentGroupNames: ['Team^A'] }],
+    ['a blank name', { assignmentGroupNames: ['   '] }],
+    ['too many groups', { assignmentGroupNames: Array.from({ length: 21 }, (_v, i) => `Group ${i}`) }],
     ['backfillDays below range', { backfillDays: 0 }],
     ['backfillDays above range', { backfillDays: 31 }],
     ['a fractional backfillDays', { backfillDays: 2.5 }],

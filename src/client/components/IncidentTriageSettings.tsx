@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import type { IncidentTriageSettings as IncidentTriageSettingsView } from '../../shared/types/incidentTriage';
+import type { IncidentTriageSettingsView } from '../../shared/types/incidentTriage';
 import {
   useIncidentTriageSettings,
   useSendIncidentTriageTestPost,
@@ -14,7 +14,8 @@ import { formatIncidentTime } from '../utils/incidentTriageDisplay';
 import gridStyles from './DataGrid.module.css';
 import styles from './IncidentTriagePage.module.css';
 
-const GROUP_SYS_ID = /^[0-9a-f]{32}$/i;
+const GROUP_NAME_FORBIDDEN = /[,^]/;
+const GROUP_NAME_MAX_LENGTH = 100;
 const BACKFILL_DAYS_MESSAGE = 'Enter a whole number of days from 1 to 30.';
 const WEBHOOK_URL_MESSAGE = 'Enter the webhook URL. It must start with https://.';
 const NO_WEBHOOK_MESSAGE = 'No webhook set';
@@ -38,17 +39,19 @@ interface WebhookNotice {
   text: string;
 }
 
-function parseGroupIds(text: string): string[] {
-  const ids = text.split(/[\s,]+/).map((id) => id.trim()).filter(Boolean);
-  return Array.from(new Set(ids));
+function parseGroupNames(text: string): string[] {
+  const names = text.split('\n').map((name) => name.trim()).filter(Boolean);
+  return Array.from(new Set(names));
 }
 
 const settingsSchema = z
   .object({
     enabled: z.boolean(),
     assignmentGroups: z.string().refine(
-      (text) => parseGroupIds(text).every((id) => GROUP_SYS_ID.test(id)),
-      'Enter each assignment group as a 32-character sys_id, one per line.',
+      (text) => parseGroupNames(text).every(
+        (name) => name.length <= GROUP_NAME_MAX_LENGTH && !GROUP_NAME_FORBIDDEN.test(name),
+      ),
+      `Enter each assignment group name on its own line, up to ${GROUP_NAME_MAX_LENGTH} characters, without commas or carets.`,
     ),
     backfillDays: z
       .number({ error: BACKFILL_DAYS_MESSAGE })
@@ -56,9 +59,9 @@ const settingsSchema = z
       .min(1, BACKFILL_DAYS_MESSAGE)
       .max(30, BACKFILL_DAYS_MESSAGE),
   })
-  .refine((values) => !values.enabled || parseGroupIds(values.assignmentGroups).length > 0, {
+  .refine((values) => !values.enabled || parseGroupNames(values.assignmentGroups).length > 0, {
     path: ['assignmentGroups'],
-    message: 'Add at least one assignment group sys_id before you turn this on.',
+    message: 'Add at least one assignment group before you turn this on.',
   });
 
 type SettingsFormValues = z.infer<typeof settingsSchema>;
@@ -66,7 +69,7 @@ type SettingsFormValues = z.infer<typeof settingsSchema>;
 function toFormValues(settings: IncidentTriageSettingsView): SettingsFormValues {
   return {
     enabled: settings.enabled,
-    assignmentGroups: settings.assignmentGroupIds.join('\n'),
+    assignmentGroups: settings.assignmentGroups.map((group) => group.name).join('\n'),
     backfillDays: settings.backfillDays,
   };
 }
@@ -218,7 +221,7 @@ export const IncidentTriageSettings: React.FC<IncidentTriageSettingsProps> = ({ 
       project,
       update: {
         enabled: values.enabled,
-        assignmentGroupIds: parseGroupIds(values.assignmentGroups),
+        assignmentGroupNames: parseGroupNames(values.assignmentGroups),
         backfillDays: values.backfillDays,
       },
     });
@@ -262,7 +265,7 @@ export const IncidentTriageSettings: React.FC<IncidentTriageSettingsProps> = ({ 
             <span>Check ServiceNow for this project</span>
           </label>
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>Assignment group sys_ids</span>
+            <span className={styles.fieldLabel}>Assignment groups</span>
             <textarea
               className={styles.input}
               rows={3}

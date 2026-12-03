@@ -4,9 +4,12 @@
 
 import {
   ServiceNowRequestError,
+  UnknownAssignmentGroupError,
   isServiceNowConfigured,
   listAllIncidentsUpdatedSince,
   listIncidentsUpdatedSince,
+  lookupAssignmentGroupNames,
+  lookupAssignmentGroupsByName,
   resetServiceNowTokenCache,
   type ServiceNowClientDeps,
 } from '../services/serviceNowClient';
@@ -382,6 +385,79 @@ describe('serviceNowClient', () => {
     for (const spy of spies) {
       expect(JSON.stringify(spy.mock.calls)).not.toMatch(/SENTINEL|sysparm_query|client_secret/);
     }
+  });
+
+  describe('assignment group lookups', () => {
+    const GROUP_C = 'c'.repeat(32);
+    const groupRow = (sysId: string, name: string) => ({ sys_id: field(sysId), name: field(name) });
+
+    it('resolves exact group names to sys_ids in the requested order', async () => {
+      const { deps, calls } = makeDeps([
+        tokenResponse(),
+        jsonResponse(200, { result: [groupRow(GROUP_B, 'Other Group'), groupRow(GROUP_A, 'MaxView Support')] }),
+      ]);
+
+      const groups = await lookupAssignmentGroupsByName(['MaxView Support', 'Other Group'], deps);
+
+      expect(groups).toEqual([
+        { sysId: GROUP_A, name: 'MaxView Support' },
+        { sysId: GROUP_B, name: 'Other Group' },
+      ]);
+      const call = tableCalls(calls)[0];
+      const url = new URL(call.url);
+      expect(url.origin + url.pathname).toBe(`${INSTANCE}/api/now/table/sys_user_group`);
+      expect(url.searchParams.get('sysparm_query')).toBe('nameINMaxView Support,Other Group');
+      expect(url.searchParams.get('sysparm_fields')).toBe('sys_id,name');
+    });
+
+    it('rejects a name that ServiceNow does not have', async () => {
+      const { deps } = makeDeps([tokenResponse(), jsonResponse(200, { result: [] })]);
+
+      const error = await lookupAssignmentGroupsByName(['Nope'], deps).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnknownAssignmentGroupError);
+      expect(error.message).toContain('"Nope"');
+    });
+
+    it('rejects a name that matches more than one group', async () => {
+      const { deps } = makeDeps([
+        tokenResponse(),
+        jsonResponse(200, { result: [groupRow(GROUP_A, 'MaxView Support'), groupRow(GROUP_B, 'MaxView Support')] }),
+      ]);
+
+      await expect(lookupAssignmentGroupsByName(['MaxView Support'], deps)).rejects.toThrow(/More than one/);
+    });
+
+    it('makes no request for an empty name list', async () => {
+      const { deps, calls } = makeDeps([]);
+
+      await expect(lookupAssignmentGroupsByName([], deps)).resolves.toEqual([]);
+      expect(calls).toHaveLength(0);
+    });
+
+    it('reads stored sys_ids back as names and leaves out groups ServiceNow no longer returns', async () => {
+      const { deps, calls } = makeDeps([
+        tokenResponse(),
+        jsonResponse(200, { result: [groupRow(GROUP_B, 'Other Group'), groupRow(GROUP_A, 'MaxView Support')] }),
+      ]);
+
+      const groups = await lookupAssignmentGroupNames([GROUP_A, GROUP_C, GROUP_B], deps);
+
+      expect(groups).toEqual([
+        { sysId: GROUP_A, name: 'MaxView Support' },
+        { sysId: GROUP_B, name: 'Other Group' },
+      ]);
+      expect(new URL(tableCalls(calls)[0].url).searchParams.get('sysparm_query')).toBe(
+        `sys_idIN${GROUP_A},${GROUP_C},${GROUP_B}`,
+      );
+    });
+
+    it('makes no request when there are no stored sys_ids', async () => {
+      const { deps, calls } = makeDeps([]);
+
+      await expect(lookupAssignmentGroupNames([], deps)).resolves.toEqual([]);
+      expect(calls).toHaveLength(0);
+    });
   });
 
   describe('isServiceNowConfigured', () => {
