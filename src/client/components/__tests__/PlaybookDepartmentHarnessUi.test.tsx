@@ -229,7 +229,7 @@ describe('Department Harness Playbook UI (Slice 2)', () => {
 
     expect(screen.getByTestId('playbook-launch-submit')).toBeDisabled();
 
-    fireEvent.change(screen.getByTestId('playbook-launch-solicitation-id'), {
+    fireEvent.change(screen.getByTestId('playbook-launch-run-label'), {
       target: { value: 'DPH-RFP-2026-005' },
     });
     const pdfFile = new File(['%PDF-1.4'], 'DPH.pdf', { type: 'application/pdf' });
@@ -253,7 +253,7 @@ describe('Department Harness Playbook UI (Slice 2)', () => {
           },
         ],
         uploadBatchId: 'batch-123',
-        solicitationId: 'DPH-RFP-2026-005',
+        runLabel: 'DPH-RFP-2026-005',
       });
     });
   });

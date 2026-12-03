@@ -19,73 +19,6 @@ import type { PlaybookStepExecutionContext, PlaybookStepOutcome } from './stepRu
 const STEP_TYPE = 'deterministic-verify';
 const DEFAULT_OCR_MIN_CHARS = 100;
 
-export const DEFAULT_VERIFY_PATTERNS: readonly DeterministicVerifyPatternRule[] = [
-  {
-    id: 'mandatory',
-    label: 'Mandatory Clauses',
-    severity: 'medium',
-    requireCitation: false,
-    pattern: '\\b(shall|must|mandatory|required to|is required)\\b',
-    flags: 'gi',
-  },
-  {
-    id: 'disqualifier',
-    label: 'Disqualifiers & Pass/Fail MMRs',
-    severity: 'critical',
-    requireCitation: true,
-    pattern: '\\b(disqualif\\w*|non-responsive|reject(?:ed|ion)?|pass\\/fail|minimum mandatory|grounds for rejection|will not be considered|do not separate)\\b',
-    flags: 'gi',
-  },
-  {
-    id: 'liquidated_damages',
-    label: 'Liquidated Damages & Penalties',
-    severity: 'critical',
-    requireCitation: true,
-    pattern: '\\b(liquidated damages|penalt(?:y|ies)|withhold(?:ing)? payment|chargeback|infraction|cure period)\\b',
-    flags: 'gi',
-  },
-  {
-    id: 'insurance',
-    label: 'Insurance & Endorsements',
-    severity: 'high',
-    requireCitation: true,
-    pattern: '\\b(commercial general liability|additional insured|waiver of subrogation|alternate employer|workers.? compensation|a\\.m\\. best|professional liability|cyber liability)\\b',
-    flags: 'gi',
-  },
-  {
-    id: 'pricing_margin_clawback',
-    label: 'Pricing, Indirect Caps & Clawbacks',
-    severity: 'critical',
-    requireCitation: true,
-    pattern: '\\b(indirect cost|cost[- ]reimbursement|actual allowable|clawback|fixed (?:maximum )?rate|not to exceed|100%|employer[- ]paid|no overtime|per diem)\\b',
-    flags: 'gi',
-  },
-  {
-    id: 'payment_invoicing',
-    label: 'Payment, Invoicing & Waiver Traps',
-    severity: 'high',
-    requireCitation: true,
-    pattern: '\\b(net\\s*(?:15|30|45|60)|invoic\\w+|payment waived|waived if|60[- ]day|working capital|eft|direct deposit)\\b',
-    flags: 'gi',
-  },
-  {
-    id: 'wage_labor',
-    label: 'Wage Laws & Overtime Mandates',
-    severity: 'high',
-    requireCitation: true,
-    pattern: '\\b(sb\\s*525|prevailing wage|minimum wage|covered facility|living wage|double[- ]time|daily overtime|paid sick)\\b',
-    flags: 'gi',
-  },
-  {
-    id: 'forms_exhibits',
-    label: 'Required Forms, Exhibits & Attachments',
-    severity: 'medium',
-    requireCitation: false,
-    pattern: '\\b(exhibit\\s+[0-9a-z]+|attachment\\s+[0-9a-z]+|appendix\\s+[a-z]|required form|affidavit|certificate of good standing|debarment)\\b',
-    flags: 'gi',
-  },
-];
-
 export class PlaybookDeterministicVerifyError extends Error {
   constructor(message: string) {
     super(message);
@@ -155,7 +88,9 @@ async function resolvePatterns(
     }
     return parsed.categories;
   }
-  return DEFAULT_VERIFY_PATTERNS;
+  throw new PlaybookDeterministicVerifyError(
+    'deterministic-verify requires either inline patterns or a patternsFilePath JSON rule pack.'
+  );
 }
 
 export async function executeDeterministicVerifyStep(

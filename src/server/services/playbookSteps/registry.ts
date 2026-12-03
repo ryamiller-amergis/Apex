@@ -514,7 +514,10 @@ const DETERMINISTIC_VERIFY_INPUT_SCHEMA = z.object({
     .optional(),
   patternsFilePath: z.string().min(1).optional(),
   ocrMinCharsPerPage: z.number().int().positive().max(10_000).optional(),
-});
+}).refine(
+  (value) => (Array.isArray(value.patterns) && value.patterns.length > 0) || Boolean(value.patternsFilePath),
+  { message: 'Provide either inline patterns or a patternsFilePath JSON rule pack.' },
+);
 
 const DETERMINISTIC_VERIFY_OUTPUT_SCHEMA = z.object({
   totalPages: z.number().int().nonnegative(),

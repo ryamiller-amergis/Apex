@@ -41,7 +41,7 @@ export const PlaybookRunLaunchModal: React.FC<PlaybookRunLaunchModalProps> = ({
   const upload = useUploadPlaybookIntakeFiles(project);
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [solicitationId, setSolicitationId] = useState('');
+  const [runLabel, setRunLabel] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,13 +89,13 @@ export const PlaybookRunLaunchModal: React.FC<PlaybookRunLaunchModalProps> = ({
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (selectedFiles.length === 0) {
-      setError('Add at least one solicitation or source document to start this run.');
+      setError('Add at least one source document to start this run.');
       return;
     }
     setError(null);
     try {
       const staged = await upload.mutateAsync(selectedFiles);
-      const trimmedId = solicitationId.trim();
+      const trimmedLabel = runLabel.trim();
       await onStartRun({
         files: staged.files.map((file) => ({
           path: file.path,
@@ -103,7 +103,7 @@ export const PlaybookRunLaunchModal: React.FC<PlaybookRunLaunchModalProps> = ({
           mimeType: file.mimeType,
         })),
         uploadBatchId: staged.uploadBatchId,
-        ...(trimmedId ? { solicitationId: trimmedId } : {}),
+        ...(trimmedLabel ? { runLabel: trimmedLabel } : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not upload files or start the run.');
@@ -152,20 +152,20 @@ export const PlaybookRunLaunchModal: React.FC<PlaybookRunLaunchModalProps> = ({
           {...{ 'data-testid': 'playbook-launch-form' }}
         >
           <div className={styles.field}>
-            <label htmlFor="playbook-launch-solicitation-id" className={styles.label}>
-              Solicitation or run label (optional)
+            <label htmlFor="playbook-launch-run-label" className={styles.label}>
+              Run label (optional)
             </label>
             <input
-              id="playbook-launch-solicitation-id"
+              id="playbook-launch-run-label"
               className={styles.input}
-              placeholder="For example: DPH-RFP-2026-005"
-              value={solicitationId}
+              placeholder="For example: Q4-Review-2026"
+              value={runLabel}
               disabled={busy}
-              onChange={(event) => setSolicitationId(event.target.value)}
-              {...{ 'data-testid': 'playbook-launch-solicitation-id' }}
+              onChange={(event) => setRunLabel(event.target.value)}
+              {...{ 'data-testid': 'playbook-launch-run-label' }}
             />
             <span className={styles.hint}>
-              Available to later steps and exported file names as <code>{'${input.solicitationId}'}</code>.
+              Available to later steps and exported file names as <code>{'${input.runLabel}'}</code>.
             </span>
           </div>
 

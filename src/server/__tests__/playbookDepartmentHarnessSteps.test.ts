@@ -167,10 +167,64 @@ describe('Gap 2 & 3 — ingest-documents, deterministic-verify, and export-templ
     expect(ingestOut.scannedCandidateCount).toBe(1); // short "Spacer Tab"
     expect(ingestOut.windows.length).toBeGreaterThanOrEqual(2);
 
-    // 3. Execute `deterministic-verify` with partial citations (only citing page 2, missing page 1 traps!)
+    // 3. Verify `deterministic-verify` rejects configs that omit both patterns and patternsFilePath
+    await expect(
+      executeStep(
+        stepContext('deterministic-verify', {
+          pages: ingestOut.pages,
+          ocrMinCharsPerPage: 50,
+        }),
+      ),
+    ).rejects.toThrow(/patterns|patternsFilePath/i);
+
+    // Write a department-owned JSON rule pack to disk (simulating checks/high-risk-patterns.json)
+    const patternsFilePath = path.join(tempDir, 'high-risk-patterns.json');
+    await fs.writeFile(
+      patternsFilePath,
+      JSON.stringify({
+        categories: [
+          {
+            id: 'disqualifier',
+            label: 'Disqualifiers & Pass/Fail MMRs',
+            severity: 'critical',
+            requireCitation: true,
+            pattern: '\\b(disqualif\\w*|non-responsive|minimum mandatory)\\b',
+            flags: 'gi',
+          },
+          {
+            id: 'liquidated_damages',
+            label: 'Liquidated Damages & Penalties',
+            severity: 'critical',
+            requireCitation: true,
+            pattern: '\\b(liquidated damages|penalt(?:y|ies))\\b',
+            flags: 'gi',
+          },
+          {
+            id: 'insurance',
+            label: 'Insurance & Endorsements',
+            severity: 'high',
+            requireCitation: true,
+            pattern: '\\b(commercial general liability|additional insured|waiver of subrogation)\\b',
+            flags: 'gi',
+          },
+          {
+            id: 'pricing_margin_clawback',
+            label: 'Pricing, Indirect Caps & Clawbacks',
+            severity: 'critical',
+            requireCitation: true,
+            pattern: '\\b(indirect cost|actual allowable|clawback|fixed maximum rate)\\b',
+            flags: 'gi',
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    // 4. Execute `deterministic-verify` with partial citations (only citing page 2, missing page 1 traps!)
     const verifyMissingOutcome = await executeStep(
       stepContext('deterministic-verify', {
         pages: ingestOut.pages,
+        patternsFilePath,
         extractedItems: [{ id: 'CM-01', page: 2, summary: 'SB 525 rate schedule' }],
         ocrMinCharsPerPage: 50,
       }),
@@ -185,7 +239,6 @@ describe('Gap 2 & 3 — ingest-documents, deterministic-verify, and export-templ
     };
 
     // Page 1 of sample-rfp.docx has disqualifier, liquidated_damages, insurance -> must trigger rescue!
-    // Page 1 of rate-schedule.xlsx ALSO has pageNum=1 with pricing_margin_clawback & payment_invoicing!
     expect(verifyMissing.needsRescuePass).toBe(true);
     expect(verifyMissing.uncitedHighRiskCount).toBeGreaterThanOrEqual(1);
     const rfpUncited = verifyMissing.uncitedHighRiskPages.find((p) => p.file === 'sample-rfp.docx');
@@ -193,10 +246,11 @@ describe('Gap 2 & 3 — ingest-documents, deterministic-verify, and export-templ
       expect.arrayContaining(['disqualifier', 'insurance', 'liquidated_damages']),
     );
 
-    // 4. Re-run `deterministic-verify` after rescue pass cites page 1 -> needsRescuePass clears!
+    // 5. Re-run `deterministic-verify` after rescue pass cites page 1 -> needsRescuePass clears!
     const verifyCleanOutcome = await executeStep(
       stepContext('deterministic-verify', {
         pages: ingestOut.pages,
+        patternsFilePath,
         extractedItems: [
           { id: 'CM-01', page: 1, summary: 'MMR, LDs, Insurance, and Pricing Clawback' },
           { id: 'CM-02', page: 2, summary: 'SB 525 covered facility' },
