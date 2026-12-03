@@ -24,8 +24,6 @@ const OUTPUT_FIELD_LABELS: Record<string, string> = {
   decision: 'Decision',
   decidedBy: 'Decided by',
   note: 'Reviewer note',
-  reviewedItems: 'Reviewed items',
-  reviewSummary: 'Review summary',
   workItemId: 'Work item id',
   workItemType: 'Work item type',
   summary: 'Summary',

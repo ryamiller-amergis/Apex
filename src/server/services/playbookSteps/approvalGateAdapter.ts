@@ -26,15 +26,8 @@ import {
   PlaybookStepOutcome,
   prepareStepRun,
 } from './stepRuns';
-import type {
-  ApprovalGateStepConfig,
-  PlaybookGateItemDecisionInput,
-} from '../../../shared/types/playbook';
+import type { ApprovalGateStepConfig } from '../../../shared/types/playbook';
 import { snapshotGateAtSuspend } from '../playbookGateService';
-import {
-  applyGateItemReviews,
-  seedGateReviewItems,
-} from '../playbookGateItemReviewService';
 import { createNotification } from '../notificationService';
 import { resolveRunStepConfig } from '../playbookStepBindings';
 
@@ -123,10 +116,6 @@ export async function executeApprovalGateStep(
     }));
   }
 
-  if (Array.isArray(config.reviewItems) && config.reviewItems.length > 0) {
-    await seedGateReviewItems(context.stepRunId, config.reviewItems);
-  }
-
   await suspendStepRun({ stepRunId: context.stepRunId, expiresAt });
   if (config.notifyApprovers) await notifyApprovers(context, config, approverUserIds);
 
@@ -179,8 +168,6 @@ export async function submitApprovalDecision(input: {
   runId?: string;
   /** Later steps read it as `${steps.<gate>.note}`. */
   note?: string;
-  /** Optional per-item dispositions for structured review gates. */
-  itemReviews?: readonly PlaybookGateItemDecisionInput[];
 }): Promise<ApprovalSubmissionResult> {
   const [row] = await db
     .select({
@@ -190,8 +177,6 @@ export async function submitApprovalDecision(input: {
       stepType: playbookStepRuns.stepType,
       status: playbookStepRuns.status,
       expiresAt: playbookStepRuns.expiresAt,
-      inputInline: playbookStepRuns.inputInline,
-      project: playbookRuns.project,
       initiatorUserId: playbookRuns.initiatorUserId,
     })
     .from(playbookStepRuns)
@@ -245,30 +230,11 @@ export async function submitApprovalDecision(input: {
    * the two, the gate may have been decided or swept. `resumeStepRun` only moves a row still marked
    * suspended, so the second of two concurrent submissions moves nothing and is told so.
    */
-  const inlineReviewItems = (row.inputInline as { reviewItems?: unknown } | null)?.reviewItems;
-  const itemReviewResult = input.itemReviews && input.itemReviews.length > 0
-    ? await applyGateItemReviews({
-        project: row.project,
-        runId: row.runId,
-        stepRunId: input.stepRunId,
-        stepId: row.stepId,
-        actorId: input.deciderUserId,
-        reviews: input.itemReviews,
-        fallbackInlineReviewItems: inlineReviewItems,
-      })
-    : null;
-
   const note = input.note?.trim();
   const output = parseStepOutput(STEP_TYPE, {
     decision: input.decision,
     decidedBy: input.deciderUserId,
     ...(note ? { note } : {}),
-    ...(itemReviewResult
-      ? {
-          reviewedItems: itemReviewResult.reviewedItems,
-          reviewSummary: itemReviewResult.reviewSummary,
-        }
-      : {}),
   });
   const moved = await resumeStepRun({
     stepRunId: input.stepRunId,

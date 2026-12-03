@@ -16,15 +16,10 @@ import { getStepTypeDescriptor } from './playbookSteps/registry';
 import { resumeStepRun } from './playbookSteps/stepRuns';
 import { getAssignmentsForProject } from './userProjectAssignmentService';
 import { emitSkillSignal } from './skillSignalService';
-import {
-  applyGateItemReviews,
-  listGateReviewItemsByStepRunId,
-} from './playbookGateItemReviewService';
 import type { ApprovalMode, ReviewerDocumentType } from '../../shared/types/approvals';
 import type {
   ApprovalGateStepConfig,
   PlaybookGateDetail,
-  PlaybookGateItemDecisionInput,
   PlaybookSchemaDisplayField,
 } from '../../shared/types/playbook';
 
@@ -201,7 +196,6 @@ export async function getGateDetail(input: {
   }).from(playbookGateApprovers).where(eq(playbookGateApprovers.stepRunId, gate.stepRunId));
   const mine = approvers.find((approver) => approver.userId === input.userId);
   const fields = displayFields(parsed.data);
-  const reviewItems = await listGateReviewItemsByStepRunId(gate.stepRunId, gateConfig.reviewItems);
   return {
     runId: gate.runId,
     stepRunId: gate.stepRunId,
@@ -213,7 +207,6 @@ export async function getGateDetail(input: {
     fields,
     hasInputFields: fields.length > 0,
     canDecide: gate.status === 'suspended' && !mine?.decision,
-    ...(reviewItems.length > 0 ? { reviewItems } : {}),
   };
 }
 
@@ -224,7 +217,6 @@ export async function decideGate(input: {
   userId: string;
   decision: 'approved' | 'rejected';
   comment?: string;
-  itemReviews?: readonly PlaybookGateItemDecisionInput[];
 }): Promise<{ outcome: 'recorded' | 'already-decided'; advanced: boolean; stepId?: string }> {
   const gate = await gateContext(input.project, input.runId, input.stepRunId);
   await assertEligible(input.project, gate.stepRunId, gate.gatePoolKey, input.userId);
@@ -251,19 +243,6 @@ export async function decideGate(input: {
     metadata: { runId: input.runId, stepId: gate.stepId, gatePoolKey: gate.gatePoolKey },
   });
 
-  const inlineReviewItems = (gate.gateInput as { reviewItems?: unknown } | null)?.reviewItems;
-  const itemReviewResult = input.itemReviews && input.itemReviews.length > 0
-    ? await applyGateItemReviews({
-        project: input.project,
-        runId: input.runId,
-        stepRunId: gate.stepRunId,
-        stepId: gate.stepId,
-        actorId: input.userId,
-        reviews: input.itemReviews,
-        fallbackInlineReviewItems: inlineReviewItems,
-      })
-    : null;
-
   const current = await currentPoolUserIds(input.project, gate.gatePoolKey);
   if (current.size === 0) throw new PlaybookGateEmptyPoolError(gate.gatePoolKey);
   const decisions = await db.select({
@@ -279,17 +258,7 @@ export async function decideGate(input: {
   const note = input.comment?.trim();
   const moved = await resumeStepRun({
     stepRunId: gate.stepRunId,
-    output: {
-      decision: input.decision,
-      decidedBy: input.userId,
-      ...(note ? { note } : {}),
-      ...(itemReviewResult
-        ? {
-            reviewedItems: itemReviewResult.reviewedItems,
-            reviewSummary: itemReviewResult.reviewSummary,
-          }
-        : {}),
-    },
+    output: { decision: input.decision, decidedBy: input.userId, ...(note ? { note } : {}) },
   });
   return moved
     ? { outcome: 'recorded', advanced: true, stepId: gate.stepId }

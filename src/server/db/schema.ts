@@ -3925,38 +3925,6 @@ export const playbookGateApprovers = pgTable('playbook_gate_approvers', {
   stepIdx: index('idx_playbook_gate_approvers_step').on(t.stepRunId),
 }));
 
-export const playbookGateItemReviews = pgTable('playbook_gate_item_reviews', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  stepRunId: uuid('step_run_id').notNull()
-    .references(() => playbookStepRuns.id, { onDelete: 'cascade' }),
-  itemKey: text('item_key').notNull(),
-  category: text('category').notNull().default('general'),
-  label: text('label').notNull(),
-  originalValue: jsonb('original_value').notNull(),
-  editedValue: jsonb('edited_value'),
-  confidence: text('confidence')
-    .$type<'high' | 'medium' | 'low' | 'needs_input'>()
-    .notNull()
-    .default('medium'),
-  sourceCitation: text('source_citation'),
-  skillPath: text('skill_path'),
-  disposition: text('disposition')
-    .$type<'pending' | 'accepted' | 'edited' | 'rejected' | 'missing_context'>()
-    .notNull()
-    .default('pending'),
-  reasonCode: text('reason_code'),
-  reasonNote: text('reason_note'),
-  reviewedBy: text('reviewed_by'),
-  reviewedAt: timestamp('reviewed_at', { withTimezone: true, mode: 'string' }),
-  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
-}, (t) => ({
-  stepKeyUq: unique('uq_playbook_gate_item_reviews_step_key').on(t.stepRunId, t.itemKey),
-  stepIdx: index('idx_playbook_gate_item_reviews_step').on(t.stepRunId),
-  stepDispositionIdx: index('idx_playbook_gate_item_reviews_step_disposition')
-    .on(t.stepRunId, t.disposition),
-}));
-
 export const projectPlaybookSkills = pgTable('project_playbook_skills', {
   id: uuid('id').primaryKey().defaultRandom(),
   project: text('project').notNull(),
@@ -4083,20 +4051,12 @@ export const playbookStepRunsRelations = relations(playbookStepRuns, ({ one, man
     references: [playbookRuns.id],
   }),
   gateApprovers: many(playbookGateApprovers),
-  gateItemReviews: many(playbookGateItemReviews),
   interviews: many(interviews),
 }));
 
 export const playbookGateApproversRelations = relations(playbookGateApprovers, ({ one }) => ({
   stepRun: one(playbookStepRuns, {
     fields: [playbookGateApprovers.stepRunId],
-    references: [playbookStepRuns.id],
-  }),
-}));
-
-export const playbookGateItemReviewsRelations = relations(playbookGateItemReviews, ({ one }) => ({
-  stepRun: one(playbookStepRuns, {
-    fields: [playbookGateItemReviews.stepRunId],
     references: [playbookStepRuns.id],
   }),
 }));
