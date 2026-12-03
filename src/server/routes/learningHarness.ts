@@ -5,6 +5,7 @@
  * and `requireProjectAccess` so departments stay isolated by project automatically.
  */
 import express, { type Request, type Response } from 'express';
+import * as mammoth from 'mammoth';
 import { requirePermission, requireProjectAccess, resolveRequestProject } from '../middleware/rbac';
 import { forwardAsyncErrors } from '../utils/forwardAsyncErrors';
 import { getUserId } from '../utils/requestUser';
@@ -291,7 +292,48 @@ router.get(
       res.setHeader('Content-Type', file.mimeType);
       res.setHeader('Content-Disposition', `inline; filename="${file.fileName.replace(/"/g, '')}"`);
       res.setHeader('Content-Length', String(file.bytes.byteLength));
+      res.setHeader('Accept-Ranges', 'bytes');
       res.send(file.bytes);
+    } catch (error) {
+      if (!handleError(res, error)) throw error;
+    }
+  },
+);
+
+router.get(
+  '/runs/:runId/source-files/:fileIndex/html',
+  requirePermission('playbooks:view'),
+  async (req, res) => {
+    const project = requireProjectParam(req, res);
+    if (!project) return;
+    const fileIndex = Number.parseInt(req.params.fileIndex, 10);
+    if (!Number.isInteger(fileIndex) || fileIndex < 0) {
+      res.status(400).json({ error: 'Invalid fileIndex.' });
+      return;
+    }
+    try {
+      const file = await resolveRunSourceFile({ project, runId: req.params.runId, fileIndex });
+      if (/\.docx$/i.test(file.fileName)) {
+        const result = await mammoth.convertToHtml({ buffer: file.bytes });
+        // Strip any embedded script/iframe/object tags defensively
+        const safeHtml = result.value
+          .replace(/<script[\s\S]*?<\/script>/gi, '')
+          .replace(/<(iframe|object|embed)[\s\S]*?>[\s\S]*?<\/\1>/gi, '')
+          .replace(/\son\w+="[^"]*"/gi, '');
+        res.json({
+          fileName: file.fileName,
+          format: 'html',
+          html: safeHtml,
+          warnings: result.messages.map((m) => m.message),
+        });
+        return;
+      }
+      res.json({
+        fileName: file.fileName,
+        format: 'text',
+        text: file.bytes.toString('utf8'),
+        warnings: [],
+      });
     } catch (error) {
       if (!handleError(res, error)) throw error;
     }

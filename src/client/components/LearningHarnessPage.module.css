@@ -795,3 +795,431 @@
   background: var(--bg-tertiary);
   border-color: var(--accent-color);
 }
+
+/* ── Resizable Split Workbench & Full-Picture Visual Evidence Viewer ──────── */
+.triageStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 1rem;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.triageProgressBlock {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.progressTrack {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-color);
+  transition: width 0.2s ease;
+}
+
+.splitWorkbench {
+  display: grid;
+  gap: 0.35rem;
+  align-items: start;
+}
+
+@media (max-width: 1120px) {
+  .splitWorkbench {
+    grid-template-columns: 1fr !important;
+  }
+
+  .splitHandle {
+    display: none;
+  }
+}
+
+.splitHandle {
+  width: 8px;
+  min-height: 420px;
+  cursor: col-resize;
+  border-radius: 999px;
+  background: transparent;
+  align-self: stretch;
+  transition: background 0.15s ease;
+}
+
+.splitHandle:hover {
+  background: var(--border-color);
+}
+
+.evidencePaneFull {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  position: sticky;
+  top: 0.75rem;
+  max-height: calc(100vh - 4rem);
+  overflow-y: auto;
+}
+
+.referenceSwitcherBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border-color-light);
+}
+
+.sourceTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.6rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sourceTabActive {
+  border-color: var(--accent-color);
+  color: var(--text-primary);
+  box-shadow: var(--glow-accent);
+}
+
+.minimapBar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 9px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color-light);
+}
+
+.minimapHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.minimapRail {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  max-height: 76px;
+  overflow-y: auto;
+}
+
+.minimapPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.48rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.minimapPillActive {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  color: var(--on-accent);
+}
+
+.statusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.dotCritical {
+  background: var(--error-color);
+}
+
+.dotAttention {
+  background: var(--warning-color, var(--accent-color));
+}
+
+.dotConfirmed {
+  background: var(--success-color);
+}
+
+.docControlsBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.pageJumpForm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.pageJumpInput {
+  width: 52px;
+  text-align: center;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  padding: 0.25rem 0.35rem;
+  font-size: 0.78rem;
+}
+
+.searchBoxGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1 1 180px;
+  max-width: 280px;
+}
+
+.selectionCaptureBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--accent-color);
+  background: var(--bg-tertiary);
+}
+
+.selectionPreview {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--text-primary);
+}
+
+/* Visual PDF Canvas & pdf-cite-locate Highlight Overlays */
+.pdfStageWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.pdfZoomBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.pdfScrollViewport {
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  max-height: 62vh;
+  overflow: auto;
+  padding: 0.75rem;
+  display: flex;
+  justify-content: center;
+}
+
+.pdfPageFrame {
+  position: relative;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-md);
+}
+
+.pdfCanvas {
+  display: block;
+}
+
+.pdfHighlightLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pdfHighlightBox {
+  position: absolute;
+  border-radius: 3px;
+  opacity: 0.38;
+  transition: opacity 0.15s ease;
+}
+
+.pdfHighlightBox:hover {
+  opacity: 0.55;
+}
+
+.pdfBoxActive {
+  background: var(--accent-color);
+  outline: 2px solid var(--accent-color);
+  opacity: 0.42;
+}
+
+.pdfBoxCritical {
+  background: var(--error-color);
+  outline: 1.5px solid var(--error-color);
+  cursor: pointer;
+}
+
+.pdfBoxAttention {
+  background: var(--warning-color, var(--accent-color));
+  outline: 1.5px solid var(--warning-color, var(--accent-color));
+  cursor: pointer;
+}
+
+.pdfBoxConfirmed {
+  background: var(--success-color);
+  outline: 1.5px solid var(--success-color);
+  cursor: pointer;
+}
+
+.pdfTextLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  user-select: text;
+}
+
+.pdfTextRun {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  line-height: 1;
+  cursor: text;
+}
+
+.pdfRenderingOverlay {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+/* Rendered Markdown & DOCX Surfaces */
+.markdownDocSurface {
+  padding: 0.9rem 1.05rem;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  max-height: 62vh;
+  overflow-y: auto;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.markdownDocSurface table,
+.docxHtmlContent table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65rem 0;
+  font-size: 0.8rem;
+}
+
+.markdownDocSurface th,
+.markdownDocSurface td,
+.docxHtmlContent th,
+.docxHtmlContent td {
+  border: 1px solid var(--border-color);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+
+/* Mode-Native Scorecard Grid */
+.fieldLabelRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
+.whyBadge {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+  margin-top: 0.15rem;
+}
+
+.scorecardTableWrap {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow-x: auto;
+  background: var(--bg-primary);
+}
+
+.scorecardTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.scorecardTable th {
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.scorecardTable td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--border-color-light);
+  vertical-align: top;
+}
+
+.scorecardRow {
+  cursor: pointer;
+}
+
+.scorecardRow:hover {
+  background: var(--bg-secondary);
+}
+
+.scorecardRowActive {
+  background: var(--bg-tertiary);
+  cursor: pointer;
+}
+
+.scorecardInputCell {
+  min-width: 170px;
+}
+
+.scorecardReasonTr td {
+  background: var(--bg-secondary);
+  padding-top: 0.35rem;
+}

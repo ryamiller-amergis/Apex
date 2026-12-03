@@ -257,6 +257,90 @@ export const LearningHarnessWorkflowModal: React.FC<Props> = ({
 
         {step === 1 && (
           <>
+            {!initialWorkflow && (
+              <div className={styles.fieldGroup}>
+                <span className={styles.fieldGroupLabel}>Quick-start from a department preset</span>
+                <div className={styles.chipRow}>
+                  {[
+                    {
+                      id: 'doc-scorecard',
+                      label: 'Document Intake & Scorecard',
+                      apply: () => {
+                        setName('Document Intake & Scorecard');
+                        setDescription(
+                          'Upload PDFs/DOCX, verify extracted facts side-by-side against pages, fill team-only inputs, and export populated templates.',
+                        );
+                        setMode('document-validation');
+                        setDefaultViewKind('sheet');
+                        setFields([
+                          {
+                            fieldKey: 'owner_context',
+                            label: 'Internal Account Context',
+                            section: 'Team Input',
+                            inputType: 'select',
+                            options: ['Existing Client', 'Warm Lead', 'New Logo'],
+                          },
+                          {
+                            fieldKey: 'due_date',
+                            label: 'Submission Deadline',
+                            section: 'Extracted Facts',
+                            inputType: 'text',
+                          },
+                        ]);
+                      },
+                    },
+                    {
+                      id: 'qa-policy',
+                      label: 'Policy & Knowledge Q&A',
+                      apply: () => {
+                        setName('Policy & Knowledge Q&A');
+                        setDescription(
+                          'Answer recurring stakeholder questions grounded in repo rules, playbooks, and connected MCP servers.',
+                        );
+                        setMode('qa-grounding');
+                        setDefaultViewKind('qa');
+                        setFields([]);
+                      },
+                    },
+                    {
+                      id: 'rubric-audit',
+                      label: 'Contract / Compliance Rubric',
+                      apply: () => {
+                        setName('Compliance & Clause Rubric Audit');
+                        setDescription(
+                          'Audit contracts or policy docs against mandatory red-flag patterns with verbatim page citations.',
+                        );
+                        setMode('rubric-audit');
+                        setDefaultViewKind('findings');
+                        setAssertions([
+                          {
+                            id: 'no-uncited-crit',
+                            description: 'Every critical red flag cites a verbatim page excerpt',
+                            type: 'no-uncited-critical',
+                          },
+                          {
+                            id: 'req-cit',
+                            description: 'All findings include verifiable citations',
+                            type: 'required-citations',
+                          },
+                        ]);
+                      },
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={styles.reasonChip}
+                      onClick={preset.apply}
+                      data-testid={`workflow-preset-${preset.id}`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className={styles.fieldGroup}>
               <label className={styles.fieldGroupLabel} htmlFor="harness-wf-name">
                 Workflow name

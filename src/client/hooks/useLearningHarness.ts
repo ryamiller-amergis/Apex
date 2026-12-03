@@ -25,6 +25,8 @@ export const learningHarnessKeys = {
   knowledge: (project: string) => ['learning-harness', 'knowledge', project] as const,
   knowledgeFile: (project: string, filePath: string) =>
     ['learning-harness', 'knowledge-file', project, filePath] as const,
+  sourceFileHtml: (project: string, runId: string, fileIndex: number) =>
+    ['learning-harness', 'source-file-html', project, runId, fileIndex] as const,
 };
 
 export function harnessSourceFileUrl(project: string, runId: string, fileIndex: number): string {
@@ -269,6 +271,28 @@ export function useHarnessKnowledgeFile(project: string, filePath: string | null
     queryFn: () =>
       apiFetch<{ path: string; content: string; binary: boolean }>(
         `/api/learning-harness/knowledge/file?project=${encodeURIComponent(project)}&path=${encodeURIComponent(filePath!)}`,
+      ),
+  });
+}
+
+export function useHarnessSourceFileHtml(
+  project: string,
+  runId: string | null,
+  fileIndex: number | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: learningHarnessKeys.sourceFileHtml(project, runId ?? '', fileIndex ?? -1),
+    enabled: Boolean(project && runId && fileIndex !== null && fileIndex >= 0 && enabled),
+    queryFn: () =>
+      apiFetch<{
+        fileName: string;
+        format: 'html' | 'text';
+        html?: string;
+        text?: string;
+        warnings: string[];
+      }>(
+        `/api/learning-harness/runs/${encodeURIComponent(runId!)}/source-files/${fileIndex}/html?project=${encodeURIComponent(project)}`,
       ),
   });
 }

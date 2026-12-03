@@ -1,16 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
   Check,
   CheckCheck,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
+  Columns2,
   FileText,
   Flag,
-  Search,
+  HelpCircle,
+  Keyboard,
   Server,
   Sparkles,
   XCircle,
@@ -26,12 +27,15 @@ import type {
 } from '../../shared/types/learningHarness';
 import { HARNESS_REASON_CODES } from '../../shared/types/learningHarness';
 import {
-  harnessSourceFileUrl,
   useCreateTrainingExample,
-  useHarnessKnowledgeFile,
-  useHarnessSourcePages,
   useSubmitHarnessReview,
 } from '../hooks/useLearningHarness';
+import {
+  LearningHarnessEvidenceViewer,
+  type DocumentHotspot,
+  type ReferencedMcpEntry,
+  type ReferencedRepoEntry,
+} from './LearningHarnessEvidenceViewer';
 import styles from './LearningHarnessPage.module.css';
 
 interface Props {
@@ -52,7 +56,11 @@ interface FieldDraft {
   value: string;
   reasonCode?: HarnessReasonCode;
   note: string;
+  touchedByUser: boolean;
+  overrideCitation?: HarnessCitation;
 }
+
+type TriageFilter = 'needs_action' | 'flagged' | 'verified' | 'all';
 
 function formatCitationLabel(citation: HarnessCitation): string {
   if (citation.sourceType === 'repo-file') {
@@ -100,18 +108,60 @@ function collectAllFields(views: HarnessReviewView[]): FlattenedFieldItem[] {
   return out;
 }
 
-function renderHighlightedText(text: string, quote?: string | null) {
-  if (!quote || quote.trim().length < 6) return text;
-  const needle = quote.trim().slice(0, 120);
-  const idx = text.toLowerCase().indexOf(needle.toLowerCase());
-  if (idx === -1) return text;
-  return (
-    <>
-      {text.slice(0, idx)}
-      <mark className={styles.highlightMark}>{text.slice(idx, idx + needle.length)}</mark>
-      {text.slice(idx + needle.length)}
-    </>
-  );
+function explainWhyNeedsReview(
+  field: HarnessReviewField,
+  draft: FieldDraft | undefined,
+  failedRuleLabels: string[],
+): { needsAction: boolean; severity: 'critical' | 'attention' | 'confirmed'; reason: string } {
+  if (draft?.action === 'flagged_wrong') {
+    return { needsAction: true, severity: 'critical', reason: 'Flagged wrong by reviewer' };
+  }
+  if (draft?.action === 'missing_context') {
+    return {
+      needsAction: true,
+      severity: 'attention',
+      reason: 'Marked unresolved — needs clarification / external info',
+    };
+  }
+  if (failedRuleLabels.length > 0) {
+    return {
+      needsAction: true,
+      severity: 'critical',
+      reason: `Fails Promptfoo check: ${failedRuleLabels[0]}`,
+    };
+  }
+  if (field.origin === 'missing_from_source') {
+    if (draft?.value.trim()) {
+      return { needsAction: false, severity: 'confirmed', reason: 'Filled by reviewer' };
+    }
+    return {
+      needsAction: true,
+      severity: 'attention',
+      reason: 'Not in source files — human input required',
+    };
+  }
+  if (draft?.touchedByUser) {
+    return {
+      needsAction: false,
+      severity: 'confirmed',
+      reason: draft.action === 'edited' ? 'Edited by reviewer' : 'Confirmed by reviewer',
+    };
+  }
+  if (field.confidence === 'low' || field.confidence === 'medium') {
+    return {
+      needsAction: true,
+      severity: 'attention',
+      reason: `${field.confidence === 'low' ? 'Low' : 'Medium'} confidence extraction — verify against source`,
+    };
+  }
+  if (!field.citation) {
+    return {
+      needsAction: true,
+      severity: 'attention',
+      reason: 'Missing source citation — verify before export',
+    };
+  }
+  return { needsAction: false, severity: 'confirmed', reason: 'High-confidence with source citation' };
 }
 
 export const LearningHarnessReviewView: React.FC<Props> = ({
@@ -124,11 +174,16 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
   const views = pkg.views;
   const allFields = useMemo(() => collectAllFields(views), [views]);
 
-  const [activeViewId, setActiveViewId] = useState<string>(views[0]?.viewId ?? 'summary');
+  const [activeViewId, setActiveViewId] = useState<string>(views[0]?.viewId ?? '__summary');
+  // data-testid-exempt — TypeScript generic type parameter, not JSX
+  const [triageFilter, setTriageFilter] = useState<TriageFilter>('all');
   const [drafts, setDrafts] = useState<Record<string, FieldDraft>>({});
   const [selectedFieldKey, setSelectedFieldKey] = useState<string | null>(
     allFields[0]?.field.fieldKey ?? null,
   );
+  const [splitPercent, setSplitPercent] = useState<number>(54);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingSplitRef = useRef<boolean>(false);
 
   const initialCitation = useMemo<HarnessCitation | null>(() => {
     const fromField = allFields.find((item) => item.field.citation)?.field.citation;
@@ -143,12 +198,6 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
   }, [allFields, views]);
 
   const [activeCitation, setActiveCitation] = useState<HarnessCitation | null>(initialCitation);
-  const [selectedFile, setSelectedFile] = useState<string | undefined>(
-    initialCitation?.sourceType === 'uploaded-document' ? initialCitation.fileName : undefined,
-  );
-  const [pageNumber, setPageNumber] = useState<number>(initialCitation?.pageNum ?? 1);
-  const [searchInput, setSearchInput] = useState('');
-  const [submittedSearch, setSubmittedSearch] = useState('');
   const [reviewerComment, setReviewerComment] = useState('');
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -156,7 +205,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
   const submitMutation = useSubmitHarnessReview(project);
   const saveExampleMutation = useCreateTrainingExample(project);
 
-  // Initialize field drafts from package + any previously saved corrections
+  // Initialize field drafts from review package + existing corrections
   useEffect(() => {
     const existingByKey = new Map(review.corrections.map((c) => [c.fieldKey, c]));
     const next: Record<string, FieldDraft> = {};
@@ -165,9 +214,13 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
       if (saved) {
         next[field.fieldKey] = {
           action: saved.action,
-          value: saved.humanValue === null || saved.humanValue === undefined ? '' : String(saved.humanValue),
+          value:
+            saved.humanValue === null || saved.humanValue === undefined
+              ? ''
+              : String(saved.humanValue),
           reasonCode: (saved.reasonCode as HarnessReasonCode) || undefined,
           note: saved.reasonNote ?? '',
+          touchedByUser: true,
         };
       } else {
         const initialVal =
@@ -178,61 +231,248 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
           action: field.origin === 'missing_from_source' ? 'filled' : 'confirmed',
           value: initialVal,
           note: '',
+          touchedByUser: false,
         };
       }
     }
     setDrafts(next);
   }, [allFields, review.corrections]);
 
-  const sourcePagesQuery = useHarnessSourcePages(project, review.playbookRunId, {
-    file: selectedFile,
-    page: pageNumber,
-    search: submittedSearch || undefined,
-  });
+  // Drag handler for resizable split divider
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!draggingSplitRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      setSplitPercent(Math.max(32, Math.min(72, Math.round(pct))));
+    };
+    const onUp = () => {
+      draggingSplitRef.current = false;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
 
-  const repoFilePath =
-    activeCitation?.sourceType === 'repo-file' ? activeCitation.repoPath ?? null : null;
-  const repoFileQuery = useHarnessKnowledgeFile(project, repoFilePath);
-
-  const jumpToCitation = (citation: HarnessCitation, fieldKey?: string) => {
-    if (fieldKey) setSelectedFieldKey(fieldKey);
-    setActiveCitation(citation);
-    if (citation.sourceType === 'uploaded-document') {
-      if (citation.fileName) setSelectedFile(citation.fileName);
-      if (citation.pageNum) setPageNumber(citation.pageNum);
-      setSubmittedSearch('');
+  // Map Promptfoo failed checks to affected fields by label match
+  const failedChecksByFieldKey = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const failedChecks = (review.promptfooSummary?.checks ?? []).filter((c) => !c.passed);
+    for (const { field } of allFields) {
+      const hits: string[] = [];
+      for (const check of failedChecks) {
+        const reason = (check.reason ?? '').toLowerCase();
+        if (
+          reason.includes(field.label.toLowerCase()) ||
+          reason.includes(field.fieldKey.toLowerCase())
+        ) {
+          hits.push(check.description);
+        }
+      }
+      if (hits.length > 0) map.set(field.fieldKey, hits);
     }
-  };
+    return map;
+  }, [allFields, review.promptfooSummary]);
 
-  const updateDraft = (field: HarnessReviewField, patch: Partial<FieldDraft>) => {
+  // Build full-document citation hotspots + repo & MCP reference lists for the left pane
+  const { hotspots, repoReferences, mcpReferences } = useMemo(() => {
+    const hs: DocumentHotspot[] = [];
+    const repoMap = new Map<string, ReferencedRepoEntry>();
+    const mcps: ReferencedMcpEntry[] = [];
+
+    const registerCitation = (
+      citation: HarnessCitation | undefined,
+      meta: { id: string; label: string; fieldKey?: string; severity: DocumentHotspot['severity'] },
+    ) => {
+      if (!citation) return;
+      if (citation.sourceType === 'uploaded-document' && citation.pageNum) {
+        hs.push({
+          id: meta.id,
+          fileName: citation.fileName || pkg.sourceFiles[0]?.fileName || '',
+          pageNum: citation.pageNum,
+          label: meta.label,
+          fieldKey: meta.fieldKey,
+          quote: citation.verbatimQuote,
+          severity: meta.severity,
+        });
+      } else if (citation.sourceType === 'repo-file' && citation.repoPath) {
+        const cur = repoMap.get(citation.repoPath);
+        if (cur) cur.citationCount += 1;
+        else
+          repoMap.set(citation.repoPath, {
+            repoPath: citation.repoPath,
+            label: citation.sectionRef || citation.repoPath,
+            citationCount: 1,
+          });
+      } else if (citation.sourceType === 'mcp-reference') {
+        mcps.push({
+          key: meta.id,
+          serverName: citation.mcpServerName || 'MCP Server',
+          toolName: citation.toolName,
+          recordLabel: citation.recordLabel || meta.label,
+          quote: citation.verbatimQuote,
+          fieldKey: meta.fieldKey,
+        });
+      }
+    };
+
+    for (const { field } of allFields) {
+      const draft = drafts[field.fieldKey];
+      const diag = explainWhyNeedsReview(
+        field,
+        draft,
+        failedChecksByFieldKey.get(field.fieldKey) ?? [],
+      );
+      registerCitation(draft?.overrideCitation ?? field.citation, {
+        id: `field-${field.fieldKey}`,
+        label: field.label,
+        fieldKey: field.fieldKey,
+        severity: diag.severity,
+      });
+    }
+
+    for (const v of views) {
+      if (v.kind === 'findings') {
+        for (const item of v.items) {
+          registerCitation(item.citation, {
+            id: `finding-${item.findingId}`,
+            label: item.title,
+            severity:
+              item.severity === 'critical' || item.severity === 'high'
+                ? 'critical'
+                : item.status === 'pass'
+                ? 'confirmed'
+                : 'attention',
+          });
+        }
+      }
+    }
+
+    return { hotspots: hs, repoReferences: [...repoMap.values()], mcpReferences: mcps };
+  }, [allFields, drafts, failedChecksByFieldKey, pkg.sourceFiles, views]);
+
+  // Triage counts across all fields
+  const triageStats = useMemo(() => {
+    let needsAction = 0;
+    let flagged = 0;
+    let verified = 0;
+    let highConfidenceUnconfirmed = 0;
+
+    for (const { field } of allFields) {
+      const draft = drafts[field.fieldKey];
+      const diag = explainWhyNeedsReview(
+        field,
+        draft,
+        failedChecksByFieldKey.get(field.fieldKey) ?? [],
+      );
+      if (diag.severity === 'critical') flagged += 1;
+      if (diag.needsAction) needsAction += 1;
+      else verified += 1;
+      if (field.origin === 'found' && field.confidence === 'high' && !draft?.touchedByUser) {
+        highConfidenceUnconfirmed += 1;
+      }
+    }
+    return {
+      total: allFields.length,
+      needsAction,
+      flagged,
+      verified,
+      highConfidenceUnconfirmed,
+    };
+  }, [allFields, drafts, failedChecksByFieldKey]);
+
+  const jumpToField = useCallback(
+    (fieldKey: string) => {
+      setSelectedFieldKey(fieldKey);
+      const match = allFields.find((f) => f.field.fieldKey === fieldKey);
+      if (!match) return;
+      setActiveViewId(match.viewId);
+      const cit = drafts[fieldKey]?.overrideCitation ?? match.field.citation;
+      if (cit) setActiveCitation(cit);
+    },
+    [allFields, drafts],
+  );
+
+  const updateDraft = useCallback((field: HarnessReviewField, patch: Partial<FieldDraft>) => {
     setDrafts((prev) => {
       const current = prev[field.fieldKey] ?? {
         action: field.origin === 'missing_from_source' ? 'filled' : 'confirmed',
-        value: field.origin === 'missing_from_source' || field.value == null ? '' : String(field.value),
+        value:
+          field.origin === 'missing_from_source' || field.value == null ? '' : String(field.value),
         note: '',
+        touchedByUser: false,
       };
-      const merged = { ...current, ...patch };
+      const merged: FieldDraft = { ...current, ...patch, touchedByUser: true };
       if (
         patch.value !== undefined &&
         field.origin === 'found' &&
-        merged.action !== 'flagged_wrong'
+        merged.action !== 'flagged_wrong' &&
+        merged.action !== 'missing_context'
       ) {
         const aiStr = field.value == null ? '' : String(field.value);
         merged.action = patch.value.trim() !== aiStr.trim() ? 'edited' : 'confirmed';
       }
       return { ...prev, [field.fieldKey]: merged };
     });
-  };
+  }, []);
 
-  const confirmAllHighConfidence = (items: FlattenedFieldItem[]) => {
+  // Keyboard-first triage shortcuts (J/K navigate, C confirm, F flag)
+  useEffect(() => {
+    if (review.status !== 'pending' || !canSubmit) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!allFields.length) return;
+
+      const currentIdx = allFields.findIndex((f) => f.field.fieldKey === selectedFieldKey);
+      if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        const nextIdx = (currentIdx + 1) % allFields.length;
+        jumpToField(allFields[nextIdx].field.fieldKey);
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        const prevIdx = (currentIdx - 1 + allFields.length) % allFields.length;
+        jumpToField(allFields[prevIdx].field.fieldKey);
+      } else if ((e.key === 'c' || e.key === 'C') && currentIdx >= 0) {
+        const f = allFields[currentIdx].field;
+        if (f.origin === 'found') {
+          e.preventDefault();
+          updateDraft(f, {
+            action: 'confirmed',
+            value: f.value == null ? '' : String(f.value),
+          });
+        }
+      } else if ((e.key === 'f' || e.key === 'F') && currentIdx >= 0) {
+        const f = allFields[currentIdx].field;
+        if (f.origin === 'found') {
+          e.preventDefault();
+          updateDraft(f, { action: 'flagged_wrong' });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [allFields, canSubmit, jumpToField, review.status, selectedFieldKey, updateDraft]);
+
+  const confirmAllHighConfidence = () => {
     setDrafts((prev) => {
       const next = { ...prev };
-      for (const { field } of items) {
+      for (const { field } of allFields) {
         if (field.origin === 'found' && field.confidence === 'high') {
           next[field.fieldKey] = {
-            ...(next[field.fieldKey] ?? { value: String(field.value ?? ''), note: '' }),
+            ...(next[field.fieldKey] ?? {
+              value: String(field.value ?? ''),
+              note: '',
+              touchedByUser: true,
+            }),
             action: 'confirmed',
             value: field.value == null ? '' : String(field.value),
+            touchedByUser: true,
           };
         }
       }
@@ -241,14 +481,29 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
     setBannerMsg('Confirmed all high-confidence AI findings.');
   };
 
+  const handleApplySelectedTextToField = (selectedText: string, citation: HarnessCitation) => {
+    const targetItem =
+      allFields.find((f) => f.field.fieldKey === selectedFieldKey) ?? allFields[0];
+    if (!targetItem) return;
+    updateDraft(targetItem.field, {
+      value: selectedText,
+      action: targetItem.field.origin === 'missing_from_source' ? 'filled' : 'edited',
+      overrideCitation: citation,
+    });
+    setActiveCitation(citation);
+    setBannerMsg(`Filled “${targetItem.field.label}” directly from source selection.`);
+  };
+
   const handleDecision = async (decision: 'approved' | 'rejected') => {
     setErrorMsg(null);
     setBannerMsg(null);
     const corrections: HarnessFieldCorrectionInput[] = allFields.map(({ viewId, field }) => {
       const draft = drafts[field.fieldKey] ?? {
         action: field.origin === 'missing_from_source' ? 'filled' : 'confirmed',
-        value: field.origin === 'missing_from_source' || field.value == null ? '' : String(field.value),
+        value:
+          field.origin === 'missing_from_source' || field.value == null ? '' : String(field.value),
         note: '',
+        touchedByUser: false,
       };
       return {
         viewId,
@@ -261,7 +516,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
         reasonCode: draft.reasonCode ?? null,
         reasonNote: draft.note.trim() || null,
         confidence: field.confidence ?? null,
-        citation: field.citation ?? null,
+        citation: draft.overrideCitation ?? field.citation ?? null,
         skillPath: field.skillPath ?? null,
       };
     });
@@ -292,7 +547,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
       expectedOutput[field.fieldKey] = drafts[field.fieldKey]?.value ?? field.value ?? '';
     }
     const citations = allFields
-      .map((item) => item.field.citation)
+      .map((item) => drafts[item.field.fieldKey]?.overrideCitation ?? item.field.citation)
       .filter((c): c is HarnessCitation => Boolean(c))
       .slice(0, 6);
     try {
@@ -313,14 +568,111 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
 
   const isDecided = review.status !== 'pending';
   const activeView = views.find((v) => v.viewId === activeViewId) ?? views[0] ?? null;
-  const activePage = sourcePagesQuery.data?.pages[0] ?? null;
+  const selectedFieldItem = allFields.find((f) => f.field.fieldKey === selectedFieldKey) ?? null;
 
-  const activeSourceFileIndex = useMemo(() => {
-    const files = sourcePagesQuery.data?.files ?? [];
-    if (!selectedFile) return 0;
-    const found = files.find((f) => f.fileName === selectedFile);
-    return found ? found.fileIndex : 0;
-  }, [sourcePagesQuery.data?.files, selectedFile]);
+  const filterItems = (items: FlattenedFieldItem[]) =>
+    items.filter(({ field }) => {
+      const diag = explainWhyNeedsReview(
+        field,
+        drafts[field.fieldKey],
+        failedChecksByFieldKey.get(field.fieldKey) ?? [],
+      );
+      if (triageFilter === 'needs_action') return diag.needsAction;
+      if (triageFilter === 'flagged') return diag.severity === 'critical';
+      if (triageFilter === 'verified') return !diag.needsAction;
+      return true;
+    });
+
+  const renderFieldInput = (field: HarnessReviewField, draft: FieldDraft) => {
+    if (field.inputType === 'select' && field.options && field.options.length > 0) {
+      return (
+        <select
+          className={styles.select}
+          value={draft.value}
+          disabled={isDecided || !canSubmit}
+          onChange={(e) => updateDraft(field, { value: e.target.value })}
+          data-testid={`review-input-${field.fieldKey}`}
+        >
+          <option value="">Select value...</option>
+          {field.options.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    if (field.inputType === 'textarea') {
+      return (
+        <textarea
+          className={styles.textarea}
+          rows={2}
+          value={draft.value}
+          disabled={isDecided || !canSubmit}
+          placeholder={
+            field.origin === 'missing_from_source'
+              ? 'Not in source files — enter your team answer...'
+              : 'Edit answer...'
+          }
+          onChange={(e) => updateDraft(field, { value: e.target.value })}
+          data-testid={`review-input-${field.fieldKey}`}
+        />
+      );
+    }
+    return (
+      <input
+        className={styles.input}
+        value={draft.value}
+        disabled={isDecided || !canSubmit}
+        placeholder={
+          field.origin === 'missing_from_source'
+            ? 'Not in source files — enter your answer...'
+            : 'Edit answer...'
+        }
+        onChange={(e) => updateDraft(field, { value: e.target.value })}
+        data-testid={`review-input-${field.fieldKey}`}
+      />
+    );
+  };
+
+  const renderReasonBlock = (field: HarnessReviewField, draft: FieldDraft) => {
+    const needsReason =
+      (field.origin === 'found' &&
+        (draft.action === 'edited' || draft.action === 'flagged_wrong')) ||
+      draft.action === 'missing_context';
+    if (!needsReason) return null;
+    return (
+      <div
+        className={styles.reasonRow}
+        onClick={(e) => e.stopPropagation()}
+        data-testid={`review-reason-row-${field.fieldKey}`}
+      >
+        <span className={styles.fieldGroupHint}>
+          Why did this change? (feeds Skill Learning &amp; Promptfoo)
+        </span>
+        <div className={styles.chipRow}>
+          {HARNESS_REASON_CODES.map((opt) => (
+            <button
+              key={opt.code}
+              type="button"
+              className={`${styles.reasonChip} ${draft.reasonCode === opt.code ? styles.reasonChipActive : ''}`}
+              onClick={() => updateDraft(field, { reasonCode: opt.code })}
+              data-testid={`review-reason-${field.fieldKey}-${opt.code}`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <input
+          className={styles.input}
+          value={draft.note}
+          onChange={(e) => updateDraft(field, { note: e.target.value })}
+          placeholder="Optional reviewer note to train the harness..."
+          data-testid={`review-note-${field.fieldKey}`}
+        />
+      </div>
+    );
+  };
 
   const renderFieldCard = (item: FlattenedFieldItem) => {
     const { field } = item;
@@ -328,10 +680,21 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
       action: field.origin === 'missing_from_source' ? 'filled' : 'confirmed',
       value: field.origin === 'missing_from_source' || field.value == null ? '' : String(field.value),
       note: '',
+      touchedByUser: false,
     };
     const isSelected = selectedFieldKey === field.fieldKey;
-    const needsReason =
-      field.origin === 'found' && (draft.action === 'edited' || draft.action === 'flagged_wrong');
+    const diag = explainWhyNeedsReview(
+      field,
+      draft,
+      failedChecksByFieldKey.get(field.fieldKey) ?? [],
+    );
+    const activeCit = draft.overrideCitation ?? field.citation;
+    const dotClass =
+      diag.severity === 'critical'
+        ? styles.dotCritical
+        : diag.severity === 'confirmed'
+        ? styles.dotConfirmed
+        : styles.dotAttention;
 
     return (
       <div
@@ -339,14 +702,19 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
         className={`${styles.fieldCard} ${isSelected ? styles.fieldCardActive : ''}`}
         onClick={() => {
           setSelectedFieldKey(field.fieldKey);
-          if (field.citation) jumpToCitation(field.citation, field.fieldKey);
+          if (activeCit) setActiveCitation(activeCit);
         }}
         data-testid={`review-field-${field.fieldKey}`}
       >
         <div className={styles.fieldTop}>
-          <div>
-            <div className={styles.fieldLabel}>{field.label}</div>
-            {field.description && <div className={styles.fieldDesc}>{field.description}</div>}
+          <div className={styles.fieldLabelRow}>
+            <span className={`${styles.statusDot} ${dotClass}`} />
+            <div>
+              <div className={styles.fieldLabel}>{field.label}</div>
+              <div className={styles.whyBadge} data-testid={`review-why-${field.fieldKey}`}>
+                {diag.reason}
+              </div>
+            </div>
           </div>
           <div className={styles.pillRow}>
             {field.exportTarget?.cell && (
@@ -361,164 +729,109 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
               <span
                 className={`${styles.pill} ${field.confidence === 'high' ? styles.pillSuccess : ''}`}
               >
-                {field.confidence ? `${field.confidence} confidence` : 'Found in source'}
+                {field.confidence ? `${field.confidence} confidence` : 'Found'}
               </span>
             )}
           </div>
         </div>
 
-        {field.inputType === 'select' && field.options && field.options.length > 0 ? (
-          <select
-            className={styles.select}
-            value={draft.value}
-            disabled={isDecided || !canSubmit}
-            onChange={(e) => updateDraft(field, { value: e.target.value })}
-            data-testid={`review-input-${field.fieldKey}`}
-          >
-            <option value="">Select value...</option>
-            {field.options.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
-        ) : field.inputType === 'textarea' ? (
-          <textarea
-            className={styles.textarea}
-            rows={2}
-            value={draft.value}
-            disabled={isDecided || !canSubmit}
-            placeholder={
-              field.origin === 'missing_from_source'
-                ? 'Not in source files — enter your team answer...'
-                : 'Edit answer...'
-            }
-            onChange={(e) => updateDraft(field, { value: e.target.value })}
-            data-testid={`review-input-${field.fieldKey}`}
-          />
-        ) : (
-          <input
-            className={styles.input}
-            value={draft.value}
-            disabled={isDecided || !canSubmit}
-            placeholder={
-              field.origin === 'missing_from_source'
-                ? 'Not in source files — enter your answer...'
-                : 'Edit answer...'
-            }
-            onChange={(e) => updateDraft(field, { value: e.target.value })}
-            data-testid={`review-input-${field.fieldKey}`}
-          />
-        )}
+        {renderFieldInput(field, draft)}
 
         <div className={styles.cardFooter}>
           <div className={styles.pillRow}>
-            {field.citation ? (
+            {activeCit ? (
               <button
                 type="button"
                 className={styles.citationBtn}
                 onClick={(e) => {
                   e.stopPropagation();
-                  jumpToCitation(field.citation!, field.fieldKey);
+                  setSelectedFieldKey(field.fieldKey);
+                  setActiveCitation(activeCit);
                 }}
                 data-testid={`review-citation-${field.fieldKey}`}
               >
-                {field.citation.sourceType === 'mcp-reference' ? (
+                {activeCit.sourceType === 'mcp-reference' ? (
                   <Server size={12} />
-                ) : field.citation.sourceType === 'repo-file' ? (
+                ) : activeCit.sourceType === 'repo-file' ? (
                   <BookOpen size={12} />
                 ) : (
                   <FileText size={12} />
                 )}
-                {formatCitationLabel(field.citation)}
+                {formatCitationLabel(activeCit)}
               </button>
-            ) : field.origin === 'missing_from_source' ? (
+            ) : (
               <span className={styles.fieldGroupHint}>
-                No source excerpt — requires reviewer knowledge
+                Highlight text on the left to fill &amp; cite automatically
               </span>
-            ) : null}
+            )}
           </div>
 
-          {field.origin === 'found' && !isDecided && canSubmit && (
+          {!isDecided && canSubmit && (
             <div className={styles.actionGroup}>
+              {field.origin === 'found' && (
+                <>
+                  <button
+                    type="button"
+                    className={`${styles.actionChip} ${draft.action === 'confirmed' && draft.touchedByUser ? styles.actionChipActive : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateDraft(field, {
+                        action: 'confirmed',
+                        value: field.value == null ? '' : String(field.value),
+                      });
+                    }}
+                    data-testid={`review-confirm-${field.fieldKey}`}
+                  >
+                    <Check size={12} /> Confirm
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.actionChip} ${draft.action === 'flagged_wrong' ? styles.actionChipActive : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateDraft(field, { action: 'flagged_wrong' });
+                    }}
+                    data-testid={`review-flag-${field.fieldKey}`}
+                  >
+                    <Flag size={12} /> Flag
+                  </button>
+                </>
+              )}
               <button
                 type="button"
-                className={`${styles.actionChip} ${draft.action === 'confirmed' ? styles.actionChipActive : ''}`}
+                className={`${styles.actionChip} ${draft.action === 'missing_context' ? styles.actionChipActive : ''}`}
+                title="Leave unresolved rather than guessing"
                 onClick={(e) => {
                   e.stopPropagation();
-                  updateDraft(field, {
-                    action: 'confirmed',
-                    value: field.value == null ? '' : String(field.value),
-                  });
+                  updateDraft(field, { action: 'missing_context' });
                 }}
-                data-testid={`review-confirm-${field.fieldKey}`}
+                data-testid={`review-unresolved-${field.fieldKey}`}
               >
-                <Check size={12} /> Confirm
-              </button>
-              <button
-                type="button"
-                className={`${styles.actionChip} ${draft.action === 'flagged_wrong' ? styles.actionChipActive : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  updateDraft(field, { action: 'flagged_wrong' });
-                }}
-                data-testid={`review-flag-${field.fieldKey}`}
-              >
-                <Flag size={12} /> Flag
+                <HelpCircle size={12} /> Needs Info
               </button>
             </div>
           )}
         </div>
 
-        {needsReason && (
-          <div
-            className={styles.reasonRow}
-            onClick={(e) => e.stopPropagation()}
-            data-testid={`review-reason-row-${field.fieldKey}`}
-          >
-            <span className={styles.fieldGroupHint}>
-              Why did this change? (feeds Skill Learning &amp; Promptfoo)
-            </span>
-            <div className={styles.chipRow}>
-              {HARNESS_REASON_CODES.map((opt) => (
-                <button
-                  key={opt.code}
-                  type="button"
-                  className={`${styles.reasonChip} ${draft.reasonCode === opt.code ? styles.reasonChipActive : ''}`}
-                  onClick={() => updateDraft(field, { reasonCode: opt.code })}
-                  data-testid={`review-reason-${field.fieldKey}-${opt.code}`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <input
-              className={styles.input}
-              value={draft.note}
-              onChange={(e) => updateDraft(field, { note: e.target.value })}
-              placeholder="Optional reviewer note to train the harness..."
-              data-testid={`review-note-${field.fieldKey}`}
-            />
-          </div>
-        )}
+        {renderReasonBlock(field, draft)}
       </div>
     );
   };
 
-  const renderFieldGroups = (items: FlattenedFieldItem[]) => {
-    const missing = items.filter((i) => i.field.origin === 'missing_from_source');
-    const found = items.filter((i) => i.field.origin === 'found');
+  const renderSheetTable = (items: FlattenedFieldItem[]) => {
+    const filtered = filterItems(items);
+    const missing = filtered.filter((i) => i.field.origin === 'missing_from_source');
+    const found = filtered.filter((i) => i.field.origin === 'found');
+
     return (
-      <>
+      <div className={styles.section}>
         {missing.length > 0 && (
           <div className={styles.section}>
             <div className={styles.groupBannerMissing}>
               <span>
                 <AlertTriangle size={14} /> Needs your input ({missing.length} not in source files)
               </span>
-              <span className={styles.fieldGroupHint}>
-                Fill directly — never accept blank values
-              </span>
+              <span className={styles.fieldGroupHint}>Fill directly or mark Needs Info</span>
             </div>
             {missing.map(renderFieldCard)}
           </div>
@@ -528,23 +841,170 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
           <div className={styles.section}>
             <div className={styles.groupBannerFound}>
               <span>Found in source — verify ({found.length})</span>
-              {!isDecided && canSubmit && (
+              {!isDecided && canSubmit && triageStats.highConfidenceUnconfirmed > 0 && (
                 <button
                   type="button"
                   className={styles.secondaryBtn}
-                  onClick={() => confirmAllHighConfidence(found)}
+                  onClick={confirmAllHighConfidence}
                   data-testid="review-confirm-high-confidence-btn"
                 >
-                  <CheckCheck size={14} /> Confirm high-confidence
+                  <CheckCheck size={14} /> Confirm high-confidence (
+                  {triageStats.highConfidenceUnconfirmed})
                 </button>
               )}
             </div>
-            {found.map(renderFieldCard)}
+
+            <div className={styles.scorecardTableWrap}>
+              <table className={styles.scorecardTable} data-testid="review-scorecard-table">
+                <thead>
+                  <tr>
+                    <th>Criterion &amp; Why</th>
+                    <th>Answer</th>
+                    <th>Evidence</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {found.map(({ field, sectionLabel }) => {
+                    const draft = drafts[field.fieldKey] ?? {
+                      action: 'confirmed',
+                      value: field.value == null ? '' : String(field.value),
+                      note: '',
+                      touchedByUser: false,
+                    };
+                    const isSelected = selectedFieldKey === field.fieldKey;
+                    const diag = explainWhyNeedsReview(
+                      field,
+                      draft,
+                      failedChecksByFieldKey.get(field.fieldKey) ?? [],
+                    );
+                    const activeCit = draft.overrideCitation ?? field.citation;
+                    const dotClass =
+                      diag.severity === 'critical'
+                        ? styles.dotCritical
+                        : diag.severity === 'confirmed'
+                        ? styles.dotConfirmed
+                        : styles.dotAttention;
+                    const showReason =
+                      draft.action === 'edited' ||
+                      draft.action === 'flagged_wrong' ||
+                      draft.action === 'missing_context';
+
+                    return (
+                      <React.Fragment key={field.fieldKey}>
+                        <tr
+                          className={isSelected ? styles.scorecardRowActive : styles.scorecardRow}
+                          onClick={() => {
+                            setSelectedFieldKey(field.fieldKey);
+                            if (activeCit) setActiveCitation(activeCit);
+                          }}
+                          data-testid={`review-field-${field.fieldKey}`}
+                        >
+                          <td>
+                            <div className={styles.fieldLabelRow}>
+                              <span className={`${styles.statusDot} ${dotClass}`} />
+                              <div>
+                                <div className={styles.fieldLabel}>{field.label}</div>
+                                <div className={styles.fieldGroupHint}>
+                                  {sectionLabel}
+                                  {field.exportTarget?.cell
+                                    ? ` · ${field.exportTarget.cell}`
+                                    : ''}
+                                </div>
+                                <div
+                                  className={styles.whyBadge}
+                                  data-testid={`review-why-${field.fieldKey}`}
+                                >
+                                  {diag.reason}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className={styles.scorecardInputCell}>
+                            {renderFieldInput(field, draft)}
+                          </td>
+                          <td>
+                            {activeCit ? (
+                              <button
+                                type="button"
+                                className={styles.citationBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedFieldKey(field.fieldKey);
+                                  setActiveCitation(activeCit);
+                                }}
+                                data-testid={`review-citation-${field.fieldKey}`}
+                              >
+                                {activeCit.sourceType === 'mcp-reference' ? (
+                                  <Server size={11} />
+                                ) : activeCit.sourceType === 'repo-file' ? (
+                                  <BookOpen size={11} />
+                                ) : (
+                                  <FileText size={11} />
+                                )}
+                                {formatCitationLabel(activeCit)}
+                              </button>
+                            ) : (
+                              <span className={styles.fieldGroupHint}>Uncited</span>
+                            )}
+                          </td>
+                          <td>
+                            {!isDecided && canSubmit && (
+                              <div className={styles.actionGroup}>
+                                <button
+                                  type="button"
+                                  className={`${styles.actionChip} ${draft.action === 'confirmed' && draft.touchedByUser ? styles.actionChipActive : ''}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateDraft(field, {
+                                      action: 'confirmed',
+                                      value: field.value == null ? '' : String(field.value),
+                                    });
+                                  }}
+                                  data-testid={`review-confirm-${field.fieldKey}`}
+                                >
+                                  <Check size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`${styles.actionChip} ${draft.action === 'flagged_wrong' ? styles.actionChipActive : ''}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateDraft(field, { action: 'flagged_wrong' });
+                                  }}
+                                  data-testid={`review-flag-${field.fieldKey}`}
+                                >
+                                  <Flag size={12} />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                        {showReason && (
+                          <tr className={styles.scorecardReasonTr}>
+                            <td colSpan={4}>{renderReasonBlock(field, draft)}</td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
-      </>
+
+        {filtered.length === 0 && (
+          <div className={styles.emptyState}>
+            No items match this filter — switch to “All Items” above to inspect everything.
+          </div>
+        )}
+      </div>
     );
   };
+
+  const progressPct =
+    triageStats.total > 0 ? Math.round((triageStats.verified / triageStats.total) * 100) : 100;
 
   return (
     <div className={styles.workbenchShell} data-testid="learning-harness-review-view">
@@ -557,16 +1017,29 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
             onClick={onBack}
             data-testid="review-back-btn"
           >
-            <ArrowLeft size={14} /> Back to Queue
+            <ArrowLeft size={14} /> Back
           </button>
           <div>
             <div className={styles.eyebrow}>
-              Side-by-Side Deliverable &amp; Evidence Review · {review.status.toUpperCase()}
+              Side-by-Side Grounded Review · {review.status.toUpperCase()}
             </div>
             <h2 className={styles.sectionTitle}>{review.title}</h2>
           </div>
         </div>
+
         <div className={styles.actionGroup}>
+          <span className={styles.pill} title="Use keyboard shortcuts when not typing">
+            <Keyboard size={12} /> J/K next · C confirm · F flag
+          </span>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            onClick={() => setSplitPercent((p) => (p === 54 ? 65 : p === 65 ? 42 : 54))}
+            title="Cycle split layout width"
+            data-testid="review-cycle-split-btn"
+          >
+            <Columns2 size={14} /> {splitPercent}/{100 - splitPercent}
+          </button>
           <button
             type="button"
             className={styles.secondaryBtn}
@@ -574,17 +1047,91 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
             disabled={saveExampleMutation.isPending}
             data-testid="review-save-golden-btn"
           >
-            <Sparkles size={14} /> Save as Golden Training Example
+            <Sparkles size={14} /> Save Golden Example
           </button>
+        </div>
+      </div>
+
+      {/* Review Progress & Triage Filter Bar */}
+      <div className={styles.triageStrip} data-testid="review-triage-strip">
+        <div className={styles.triageProgressBlock}>
+          <div className={styles.sectionHeader}>
+            <span className={styles.fieldGroupLabel}>
+              Review Progress: {triageStats.verified} of {triageStats.total} ready ({progressPct}%)
+            </span>
+            {triageStats.needsAction > 0 && (
+              <span className={`${styles.pill} ${styles.pillWarn}`}>
+                {triageStats.needsAction} need attention
+              </span>
+            )}
+          </div>
+          <div className={styles.progressTrack}>
+            <div className={styles.progressFill} style={{ width: `${progressPct}%` }} />
+          </div>
+        </div>
+
+        <div className={styles.chipRow}>
+          {(
+            [
+              { key: 'needs_action' as const, label: `Needs Action (${triageStats.needsAction})` },
+              { key: 'flagged' as const, label: `Issues (${triageStats.flagged})` },
+              { key: 'verified' as const, label: `Ready (${triageStats.verified})` },
+              { key: 'all' as const, label: `All (${triageStats.total})` },
+            ] as const
+          ).map((pill) => (
+            <button
+              key={pill.key}
+              type="button"
+              className={`${styles.reasonChip} ${triageFilter === pill.key ? styles.reasonChipActive : ''}`}
+              onClick={() => setTriageFilter(pill.key)}
+              data-testid={`triage-filter-${pill.key}`}
+            >
+              {pill.label}
+            </button>
+          ))}
         </div>
       </div>
 
       {bannerMsg && <div className={styles.quoteBox}>{bannerMsg}</div>}
       {errorMsg && <div className={styles.errorBox}>{errorMsg}</div>}
 
-      {/* Main Split Grid */}
-      <div className={styles.workbenchGrid}>
-        {/* LEFT PANE: Deliverable Representation */}
+      {/* Industry-Standard Split Workbench: LEFT = Full Source & Reference Evidence, RIGHT = Deliverable & Triage */}
+      <div
+        ref={splitContainerRef}
+        className={styles.splitWorkbench}
+        style={{
+          gridTemplateColumns: `minmax(360px, ${splitPercent}%) 8px minmax(340px, ${100 - splitPercent}%)`,
+        }}
+      >
+        {/* LEFT PANE: Full-Picture Document & Multi-Source Reference Viewer */}
+        <LearningHarnessEvidenceViewer
+          project={project}
+          playbookRunId={review.playbookRunId}
+          sourceFiles={pkg.sourceFiles}
+          hotspots={hotspots}
+          repoReferences={repoReferences}
+          mcpReferences={mcpReferences}
+          activeCitation={activeCitation}
+          selectedFieldLabel={selectedFieldItem?.field.label ?? null}
+          onSelectField={jumpToField}
+          onApplySelectedTextToField={
+            !isDecided && canSubmit ? handleApplySelectedTextToField : undefined
+          }
+        />
+
+        {/* DRAGGABLE RESIZE DIVIDER */}
+        {/* data-testid-exempt — layout resize separator */}
+        <div
+          className={styles.splitHandle}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize source and review panes"
+          onMouseDown={() => {
+            draggingSplitRef.current = true;
+          }}
+        />
+
+        {/* RIGHT PANE: Mode-Native Deliverable & Triage Workbench */}
         <div className={styles.reviewPane}>
           <div className={styles.viewSubTabs}>
             {views.map((v) => (
@@ -605,17 +1152,17 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 onClick={() => setActiveViewId('__summary')}
                 data-testid="review-view-tab-summary"
               >
-                Executive Summary
+                Executive Brief
               </button>
             )}
           </div>
 
           {activeViewId === '__summary' ? (
-            <div className={styles.sourcePageText} data-testid="review-summary-markdown">
-              {pkg.summaryMarkdown}
+            <div className={styles.markdownDocSurface} data-testid="review-summary-markdown">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{pkg.summaryMarkdown}</ReactMarkdown>
             </div>
           ) : activeView?.kind === 'sheet' ? (
-            renderFieldGroups(
+            renderSheetTable(
               activeView.rows.map((r) => ({
                 viewId: activeView.viewId,
                 sectionLabel: r.category,
@@ -623,43 +1170,58 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
               })),
             )
           ) : activeView?.kind === 'document' ? (
-            renderFieldGroups(
-              activeView.sections.flatMap((sec) =>
-                sec.fields.map((f) => ({
-                  viewId: activeView.viewId,
-                  sectionLabel: sec.heading,
-                  field: f,
-                })),
-              ),
-            )
+            <div className={styles.section}>
+              {filterItems(
+                activeView.sections.flatMap((sec) =>
+                  sec.fields.map((f) => ({
+                    viewId: activeView.viewId,
+                    sectionLabel: sec.heading,
+                    field: f,
+                  })),
+                ),
+              ).map(renderFieldCard)}
+            </div>
           ) : activeView?.kind === 'qa' ? (
-            renderFieldGroups(
-              activeView.items.map((item) => ({
-                viewId: activeView.viewId,
-                sectionLabel: item.category,
-                field: {
-                  fieldKey: item.qaId,
-                  label: item.question,
-                  origin: item.origin,
-                  value: item.answer,
-                  inputType: 'textarea',
-                  confidence: item.confidence,
-                  citation: item.citation,
-                  skillPath: item.skillPath,
-                },
-              })),
-            )
+            <div className={styles.section}>
+              {filterItems(
+                activeView.items.map((item) => ({
+                  viewId: activeView.viewId,
+                  sectionLabel: item.category,
+                  field: {
+                    fieldKey: item.qaId,
+                    label: item.question,
+                    origin: item.origin,
+                    value: item.answer,
+                    inputType: 'textarea',
+                    confidence: item.confidence,
+                    citation: item.citation,
+                    skillPath: item.skillPath,
+                  },
+                })),
+              ).map(renderFieldCard)}
+            </div>
           ) : activeView?.kind === 'findings' ? (
             <div className={styles.section}>
               {activeView.items.map((finding) => (
                 <div
                   key={finding.findingId}
                   className={styles.fieldCard}
-                  onClick={() => finding.citation && jumpToCitation(finding.citation)}
+                  onClick={() => finding.citation && setActiveCitation(finding.citation)}
                   data-testid={`review-finding-${finding.findingId}`}
                 >
                   <div className={styles.fieldTop}>
-                    <strong>{finding.title}</strong>
+                    <div className={styles.fieldLabelRow}>
+                      <span
+                        className={`${styles.statusDot} ${
+                          finding.severity === 'critical' || finding.severity === 'high'
+                            ? styles.dotCritical
+                            : finding.status === 'pass'
+                            ? styles.dotConfirmed
+                            : styles.dotAttention
+                        }`}
+                      />
+                      <strong>{finding.title}</strong>
+                    </div>
                     <span
                       className={`${styles.pill} ${
                         finding.severity === 'critical' || finding.severity === 'high'
@@ -679,7 +1241,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                       className={styles.citationBtn}
                       onClick={(e) => {
                         e.stopPropagation();
-                        jumpToCitation(finding.citation!);
+                        setActiveCitation(finding.citation!);
                       }}
                       data-testid={`review-finding-citation-${finding.findingId}`}
                     >
@@ -755,196 +1317,6 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 <Check size={14} />{' '}
                 {submitMutation.isPending ? 'Submitting...' : 'Approve & Export Deliverables'}
               </button>
-            </div>
-          )}
-        </div>
-
-        {/* RIGHT PANE: Universal Source & Reference Evidence Inspector */}
-        <div className={styles.evidencePane} data-testid="review-evidence-pane">
-          <div className={styles.sectionHeader}>
-            <div>
-              <div className={styles.eyebrow}>Source &amp; Reference Evidence</div>
-              <h3 className={styles.cardTitle}>
-                {activeCitation?.sourceType === 'repo-file'
-                  ? `Repository File: ${activeCitation.repoPath}`
-                  : activeCitation?.sourceType === 'mcp-reference'
-                  ? `MCP Reference: ${activeCitation.mcpServerName ?? 'Connected Server'}`
-                  : selectedFile || sourcePagesQuery.data?.files[0]?.fileName || 'Source Document'}
-              </h3>
-            </div>
-            {review.playbookRunId && (sourcePagesQuery.data?.files.length ?? 0) > 0 && (
-              <a
-                href={harnessSourceFileUrl(project, review.playbookRunId, activeSourceFileIndex)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={styles.downloadLink}
-                data-testid="review-open-original-file-link"
-              >
-                {/* data-testid-exempt — icon inside data-testid anchor */}
-                Open original <ExternalLink size={12} />
-              </a>
-            )}
-          </div>
-
-          {activeCitation?.verbatimQuote && (
-            <div className={styles.quoteBox} data-testid="review-active-quote">
-              <strong>Cited excerpt:</strong> “{activeCitation.verbatimQuote}”
-            </div>
-          )}
-
-          {activeCitation?.sourceType === 'repo-file' ? (
-            <div className={styles.sourcePageText} data-testid="review-repo-file-preview">
-              {repoFileQuery.isLoading
-                ? 'Loading repository file...'
-                : repoFileQuery.data?.content || 'Unable to load repository file.'}
-            </div>
-          ) : activeCitation?.sourceType === 'mcp-reference' ? (
-            <div className={styles.fieldCard} data-testid="review-mcp-preview">
-              <div className={styles.pillRow}>
-                <span className={styles.pill}>
-                  <Server size={12} /> {activeCitation.mcpServerName || 'MCP Server'}
-                </span>
-                {activeCitation.toolName && (
-                  <span className={styles.pill}>Tool: {activeCitation.toolName}</span>
-                )}
-              </div>
-              <div className={styles.sourcePageText}>
-                {activeCitation.verbatimQuote || 'Reference verified via MCP server.'}
-              </div>
-            </div>
-          ) : review.playbookRunId ? (
-            <>
-              <div className={styles.actionGroup}>
-                {(sourcePagesQuery.data?.files.length ?? 0) > 1 && (
-                  <select
-                    className={styles.select}
-                    value={selectedFile ?? sourcePagesQuery.data?.files[0]?.fileName ?? ''}
-                    onChange={(e) => {
-                      setSelectedFile(e.target.value);
-                      setPageNumber(1);
-                      setSubmittedSearch('');
-                    }}
-                    data-testid="review-source-file-select"
-                  >
-                    {sourcePagesQuery.data?.files.map((f) => (
-                      <option key={f.fileName} value={f.fileName}>
-                        {f.fileName} ({f.totalPages} pages)
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <input
-                  className={styles.input}
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      setSubmittedSearch(searchInput);
-                    }
-                  }}
-                  placeholder="Search inside document..."
-                  data-testid="review-source-search-input"
-                />
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() => setSubmittedSearch(searchInput)}
-                  data-testid="review-source-search-btn"
-                >
-                  <Search size={14} /> Find
-                </button>
-              </div>
-
-              {!submittedSearch && (
-                <div className={styles.sectionHeader}>
-                  <button
-                    type="button"
-                    className={styles.secondaryBtn}
-                    disabled={pageNumber <= 1}
-                    onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
-                    data-testid="review-prev-page-btn"
-                  >
-                    <ChevronLeft size={14} /> Prev Page
-                  </button>
-                  <span className={styles.pill} data-testid="review-page-indicator">
-                    Page {activePage?.pageNum ?? pageNumber} of{' '}
-                    {sourcePagesQuery.data?.totalPages ?? '?'}
-                  </span>
-                  <button
-                    type="button"
-                    className={styles.secondaryBtn}
-                    disabled={
-                      sourcePagesQuery.data !== undefined &&
-                      pageNumber >= sourcePagesQuery.data.totalPages
-                    }
-                    onClick={() => setPageNumber((p) => p + 1)}
-                    data-testid="review-next-page-btn"
-                  >
-                    Next Page <ChevronRight size={14} />
-                  </button>
-                </div>
-              )}
-
-              {sourcePagesQuery.isLoading ? (
-                <div className={styles.emptyState}>Loading extracted source pages...</div>
-              ) : submittedSearch ? (
-                <div className={styles.section}>
-                  <div className={styles.sectionHeader}>
-                    <span className={styles.fieldGroupHint}>
-                      {sourcePagesQuery.data?.pages.length ?? 0} matching page(s) for “{submittedSearch}”
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => {
-                        setSubmittedSearch('');
-                        setSearchInput('');
-                      }}
-                      data-testid="review-clear-search-btn"
-                    >
-                      Clear Search
-                    </button>
-                  </div>
-                  {(sourcePagesQuery.data?.pages ?? []).map((p) => (
-                    <div key={`${p.file}-${p.pageNum}`} className={styles.fieldCard}>
-                      <div className={styles.fieldTop}>
-                        <strong>
-                          {p.file} · Page {p.pageNum}
-                        </strong>
-                        <button
-                          type="button"
-                          className={styles.citationBtn}
-                          onClick={() => {
-                            setSelectedFile(p.file);
-                            setPageNumber(p.pageNum);
-                            setSubmittedSearch('');
-                          }}
-                          data-testid={`review-jump-page-${p.pageNum}`}
-                        >
-                          Open page
-                        </button>
-                      </div>
-                      <div className={styles.sourcePageText}>
-                        {renderHighlightedText(p.text.slice(0, 900), submittedSearch)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : activePage ? (
-                <div className={styles.sourcePageText} data-testid="review-source-page-text">
-                  {renderHighlightedText(activePage.text, activeCitation?.verbatimQuote)}
-                </div>
-              ) : (
-                <div className={styles.emptyState}>
-                  No ingested document pages found for this run yet.
-                </div>
-              )}
-            </>
-          ) : (
-            <div className={styles.emptyState}>
-              Select any citation badge on the left to inspect its repository rule, uploaded document page, or MCP reference.
             </div>
           )}
         </div>

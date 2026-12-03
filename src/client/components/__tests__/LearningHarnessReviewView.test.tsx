@@ -8,6 +8,40 @@ import { LearningHarnessReviewView } from '../LearningHarnessReviewView';
 const mockSubmitMutateAsync = jest.fn();
 const mockSaveExampleMutateAsync = jest.fn();
 
+jest.mock('react-markdown', () => ({
+  __esModule: true,
+  default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+jest.mock('remark-gfm', () => ({
+  __esModule: true,
+  default: () => {},
+}));
+
+jest.mock('../LearningHarnessPdfCanvas', () => ({
+  LearningHarnessPdfCanvas: ({
+    pageNum,
+    activeQuote,
+    onTextSelected,
+  }: {
+    pageNum: number;
+    activeQuote?: string | null;
+    onTextSelected?: (t: string) => void;
+  }) => (
+    <div data-testid="mock-pdf-canvas">
+      <span>PDF Page {pageNum}</span>
+      {activeQuote && <span>Highlight: {activeQuote}</span>}
+      <button
+        type="button"
+        data-testid="mock-pdf-select-text"
+        onClick={() => onTextSelected?.('Electronic Only via Portal')}
+      >
+        Simulate PDF Selection
+      </button>
+    </div>
+  ),
+}));
+
 jest.mock('../../hooks/useLearningHarness', () => ({
   harnessSourceFileUrl: (_project: string, runId: string, idx: number) =>
     `/api/learning-harness/runs/${runId}/source-files/${idx}`,
@@ -35,6 +69,10 @@ jest.mock('../../hooks/useLearningHarness', () => ({
         },
       ],
     },
+  }),
+  useHarnessSourceFileHtml: () => ({
+    isLoading: false,
+    data: null,
   }),
   useHarnessKnowledgeFile: () => ({
     isLoading: false,
@@ -113,7 +151,7 @@ function buildReview(): HarnessReviewRecord {
       suiteRef: 'inline',
       totalChecks: 2,
       passedChecks: 2,
-      passRate: 1,
+      passRate: 100,
       evaluatedAt: new Date().toISOString(),
       checks: [
         { id: 'a1', description: 'Citations required', type: 'required-citations', passed: true },
@@ -139,7 +177,7 @@ describe('LearningHarnessReviewView', () => {
     mockSaveExampleMutateAsync.mockReset();
   });
 
-  it('separates Needs your input from Found in source, reveals reason chips on edit, and submits structured corrections', async () => {
+  it('renders visual PDF viewer, full-doc citation minimap, triage bar, scorecard grid, click-to-snip fill, and submits corrections', async () => {
     mockSubmitMutateAsync.mockResolvedValue({
       review: buildReview(),
       evalRun: { passedChecks: 2, totalChecks: 2 },
@@ -155,27 +193,35 @@ describe('LearningHarnessReviewView', () => {
       />,
     );
 
-    // Missing-from-source banner & no Confirm button on missing field
-    expect(screen.getByText(/Needs your input \(1 not in source files\)/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('review-confirm-client_relationship')).not.toBeInTheDocument();
+    // Visual PDF canvas + full-document citation minimap on left
+    expect(screen.getByTestId('mock-pdf-canvas')).toHaveTextContent('PDF Page 12');
+    expect(screen.getByTestId('evidence-citation-minimap')).toBeInTheDocument();
+    expect(screen.getByTestId('minimap-page-12')).toBeInTheDocument();
 
-    // Found-in-source banner & side-by-side extracted PDF page text
-    expect(screen.getByText(/Found in source — verify \(1\)/i)).toBeInTheDocument();
-    expect(screen.getByTestId('review-source-page-text')).toHaveTextContent(
-      'Proposals must be submitted electronically',
+    // Triage strip + plain-English "why" badge + scorecard table grid on right
+    expect(screen.getByTestId('review-triage-strip')).toHaveTextContent('Review Progress');
+    expect(screen.getByTestId('review-why-client_relationship')).toHaveTextContent(
+      'Not in source files — human input required',
     );
+    expect(screen.getByTestId('review-scorecard-table')).toBeInTheDocument();
+    expect(screen.queryByTestId('review-confirm-client_relationship')).not.toBeInTheDocument();
 
     // Fill missing field
     fireEvent.change(screen.getByTestId('review-input-client_relationship'), {
       target: { value: 'Existing Client' },
     });
 
-    // Edit found field -> reveals reason chips
-    fireEvent.change(screen.getByTestId('review-input-submission_format'), {
-      target: { value: 'Electronic + 1 USB copy' },
-    });
-    const reasonBtn = screen.getByTestId('review-reason-submission_format-wrong_citation');
-    fireEvent.click(reasonBtn);
+    // Click found field row -> click-to-snip from visual PDF fills it directly!
+    fireEvent.click(screen.getByTestId('review-field-submission_format'));
+    fireEvent.click(screen.getByTestId('mock-pdf-select-text'));
+    fireEvent.click(screen.getByTestId('evidence-apply-selection-btn'));
+
+    expect(screen.getByTestId('review-input-submission_format')).toHaveValue(
+      'Electronic Only via Portal',
+    );
+
+    // Editing reveals reason chips -> pick one
+    fireEvent.click(screen.getByTestId('review-reason-submission_format-wrong_citation'));
 
     // Approve & Export
     fireEvent.click(screen.getByTestId('review-approve-btn'));
@@ -198,7 +244,7 @@ describe('LearningHarnessReviewView', () => {
           fieldKey: 'submission_format',
           origin: 'found',
           action: 'edited',
-          humanValue: 'Electronic + 1 USB copy',
+          humanValue: 'Electronic Only via Portal',
           reasonCode: 'wrong_citation',
         }),
       ]),
