@@ -9,8 +9,8 @@ import {
 } from '../../shared/types/menuSettings';
 
 describe('menuSettings shared types', () => {
-  it('CONFIGURABLE_MENU_ITEMS has exactly 19 entries', () => {
-    expect(CONFIGURABLE_MENU_ITEMS).toHaveLength(19);
+  it('CONFIGURABLE_MENU_ITEMS has exactly 20 entries', () => {
+    expect(CONFIGURABLE_MENU_ITEMS).toHaveLength(20);
   });
 
   it('contains the expected keys in order', () => {
@@ -31,6 +31,7 @@ describe('menuSettings shared types', () => {
       'diagrams',
       'work-board',
       'playbooks',
+      'learning-harness',
       'builds',
       'mcp-servers',
       'brainstorm',
@@ -56,6 +57,7 @@ describe('menuSettings shared types', () => {
       'Diagrams',
       'Work Board',
       'Playbooks',
+      'Learning Harness',
       'Builds',
       'MCP Servers',
       'Brainstorm',
