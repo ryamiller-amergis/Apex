@@ -1,3 +1,4 @@
+-- Up Migration
 -- Learning Harness module tables (multi-department workflows, side-by-side document/reference
 -- reviews, durable human field corrections, golden training examples, and Promptfoo eval runs).
 
@@ -115,3 +116,10 @@ CREATE TABLE IF NOT EXISTS harness_eval_runs (
 
 CREATE INDEX IF NOT EXISTS idx_harness_eval_runs_project
   ON harness_eval_runs (project, created_at DESC);
+
+-- Down Migration
+DROP TABLE IF EXISTS harness_eval_runs;
+DROP TABLE IF EXISTS harness_training_examples;
+DROP TABLE IF EXISTS harness_field_corrections;
+DROP TABLE IF EXISTS harness_reviews;
+DROP TABLE IF EXISTS harness_workflows;
