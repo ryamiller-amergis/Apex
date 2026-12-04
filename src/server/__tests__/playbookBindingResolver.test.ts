@@ -96,4 +96,12 @@ describe('FEAT-014 Playbook binding resolver', () => {
       },
     ]);
   });
+
+  it('serializes embedded object and array step bindings as JSON inside prompt strings', () => {
+    expect(resolvePlaybookBindings({
+      prompt: 'Scorecard: ${steps.score.scorecard}',
+    }, context)).toEqual({
+      prompt: 'Scorecard: {"is_ready":true}',
+    });
+  });
 });

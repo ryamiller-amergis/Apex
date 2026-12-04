@@ -13,6 +13,7 @@ import { useProfileCard } from '../hooks/useProfile';
 import { usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
 import { usePlaybookRuns, useStartPlaybookRun } from '../hooks/usePlaybookRuns';
 import { PlaybookRunList } from './PlaybookRunList';
+import { PlaybookRunLaunchModal } from './PlaybookRunLaunchModal';
 import { PlaybookShareTemplatePanel } from './PlaybookShareTemplatePanel';
 import { nodeSubtitle, orderedSteps, stepMeta } from './playbookStepCatalog';
 import {
@@ -170,6 +171,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [sharingTemplate, setSharingTemplate] = useState(false);
+  const [launchModalOpen, setLaunchModalOpen] = useState(false);
 
   const definitionRuns = useMemo(
     () => (runs.data?.runs ?? []).filter((run) => run.definitionId === definitionId),
@@ -209,11 +211,25 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
     }
   };
 
-  const runNow = async () => {
+  const needsDocumentUpload = Boolean(
+    publishedGraph.data?.graph.nodes.some((node) => node.stepType === 'ingest-documents'),
+  );
+
+  const startWithInput = async (runInput?: Record<string, unknown>) => {
     setRunError(null);
+    const result = await start.mutateAsync(runInput ? { runInput } : undefined);
+    setLaunchModalOpen(false);
+    navigate(`/playbooks/runs/${result.runId}`);
+  };
+
+  const runNow = async () => {
+    if (needsDocumentUpload) {
+      setRunError(null);
+      setLaunchModalOpen(true);
+      return;
+    }
     try {
-      const result = await start.mutateAsync();
-      navigate(`/playbooks/runs/${result.runId}`);
+      await startWithInput();
     } catch (error) {
       setRunError(error instanceof Error ? error.message : 'Could not start the run.');
     }
@@ -342,6 +358,16 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
           defaultSummary={data.definition.description ?? ''}
           versionNumber={currentVersion?.versionNumber ?? null}
           onClose={() => setSharingTemplate(false)}
+        />
+      ) : null}
+      {launchModalOpen ? (
+        // data-testid-exempt — PlaybookRunLaunchModal owns its playbook-run-launch-modal root id
+        <PlaybookRunLaunchModal
+          project={project}
+          playbookName={data.definition.name}
+          starting={start.isPending}
+          onStartRun={startWithInput}
+          onClose={() => setLaunchModalOpen(false)}
         />
       ) : null}
       {runError ? <p className={styles.errorBanner} role="alert">{runError}</p> : null}

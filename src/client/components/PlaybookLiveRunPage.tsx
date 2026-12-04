@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
 import type {
   PlaybookGraph,
   PlaybookLayoutPositions,
@@ -119,6 +119,29 @@ export const PlaybookLiveRunPage: React.FC<PlaybookLiveRunPageProps> = ({ projec
     graphReady && panelStep ? approvalReportSource(steps, graph.edges, panelStep.stepId) : null,
   );
 
+  const runSteps = run.data?.steps;
+  const exportedDeliverables = useMemo(
+    () =>
+      (runSteps ?? [])
+        .filter(
+          (step) =>
+            step.stepType === 'export-template'
+            && step.status === 'completed'
+            && typeof step.outputInline?.fileName === 'string'
+            && step.outputInline.fileName.length > 0,
+        )
+        .map((step) => ({
+          stepRunId: step.id,
+          stepId: step.stepId,
+          fileName: step.outputInline!.fileName as string,
+          url:
+            `/api/playbooks/runs/${encodeURIComponent(runId)}`
+            + `/steps/${encodeURIComponent(step.id)}`
+            + `/artifact?project=${encodeURIComponent(project)}`,
+        })),
+    [project, runId, runSteps],
+  );
+
   if (run.isPending) {
     return <p className={styles.loading}>Loading run…</p>;
   }
@@ -169,6 +192,30 @@ export const PlaybookLiveRunPage: React.FC<PlaybookLiveRunPageProps> = ({ projec
           <PlaybookRunActions run={run.data} variant="toolbar" />
         </div>
       </header>
+
+      {exportedDeliverables.length > 0 ? (
+        <section
+          className={styles.deliverablesBar}
+          aria-label="Exported deliverables"
+          {...{ 'data-testid': 'playbook-live-run-deliverables' }}
+        >
+          <span className={styles.deliverablesLabel}>Deliverables</span>
+          <div className={styles.deliverablesList}>
+            {exportedDeliverables.map((item) => (
+              <a
+                key={item.stepRunId}
+                href={item.url}
+                download={item.fileName}
+                className={styles.deliverableLink}
+                {...{ 'data-testid': `playbook-deliverable-download-${item.stepId}` }}
+              >
+                <Download size={13} aria-hidden />
+                <span>{item.fileName}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <div className={styles.liveFrame}>
         <PlaybookGateReviewPanel

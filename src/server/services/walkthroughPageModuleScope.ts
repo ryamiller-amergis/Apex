@@ -268,6 +268,15 @@ const PAGE_MODULE_BY_MENU_KEY: Record<
       },
     ],
   },
+  'learning-harness': {
+    pageEntries: [
+      {
+        component: 'src/client/components/LearningHarnessPage.tsx',
+        routePattern: '/learning-harness',
+        suggestedRoute: '/learning-harness',
+      },
+    ],
+  },
 };
 
 const FIXED_PAGE_MODULES: readonly WalkthroughPageModuleContext[] = [

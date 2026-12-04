@@ -689,6 +689,7 @@ describe('VT-02 — the playbook migrations roll back cleanly', () => {
     // indexes are named playbook, or the rollback check still finds them. Interview files
     // also have to go first, or playbook_step_runs cannot be dropped.
     for (const file of [
+      '20261203140000_learning-harness-module.sql',
       '20261127150000_project-playbook-connector-writes.sql',
       '20261127130000_project-playbook-tools.sql',
       '20261123110000_playbook-shared-templates.sql',

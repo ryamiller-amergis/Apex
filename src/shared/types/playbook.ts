@@ -656,6 +656,131 @@ export interface IngestArtifactStepConfig {
   reportMd?: string;
 }
 
+export interface IngestDocumentsFileInput {
+  path: string;
+  label?: string;
+  mimeType?: string;
+}
+
+export interface IngestDocumentsStepConfig {
+  files: IngestDocumentsFileInput[];
+  ocrMinCharsPerPage?: number;
+  windowSizePages?: number;
+  windowOverlapPages?: number;
+}
+
+export interface IngestedDocumentFileSummary {
+  file: string;
+  format: 'pdf' | 'docx' | 'xlsx' | 'text';
+  pageCount: number;
+  totalChars: number;
+  sha256: string;
+}
+
+export interface IngestedDocumentPage {
+  file: string;
+  pageNum: number;
+  charCount: number;
+  scannedCandidate: boolean;
+  text: string;
+}
+
+export interface IngestedDocumentWindow {
+  windowIndex: number;
+  file: string;
+  startPage: number;
+  endPage: number;
+  pageCount: number;
+  text: string;
+}
+
+export interface DeterministicVerifyPatternRule {
+  id: string;
+  label: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  requireCitation?: boolean;
+  pattern: string;
+  flags?: string;
+}
+
+export interface DeterministicVerifyPageInput {
+  file: string;
+  pageNum: number;
+  text: string;
+  charCount?: number;
+  scannedCandidate?: boolean;
+}
+
+export interface DeterministicVerifyExtractedItem {
+  id?: string;
+  page?: number | string;
+  pages?: number[];
+  category?: string;
+  ref?: string;
+  summary?: string;
+}
+
+export interface DeterministicVerifyStepConfig {
+  pages: DeterministicVerifyPageInput[];
+  extractedItems?: DeterministicVerifyExtractedItem[];
+  patterns?: DeterministicVerifyPatternRule[];
+  patternsFilePath?: string;
+  ocrMinCharsPerPage?: number;
+}
+
+export interface DeterministicVerifyCategoryCount {
+  id: string;
+  label: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  totalHits: number;
+  matchedPageCount: number;
+  samplePages: number[];
+}
+
+export interface DeterministicVerifyUncitedPage {
+  file: string;
+  pageNum: number;
+  categories: string[];
+  snippet: string;
+}
+
+export interface ExportTemplateDocxTable {
+  headers: string[];
+  rows: string[][];
+  columnWidths?: number[];
+}
+
+export interface ExportTemplateDocxSection {
+  heading: string;
+  intro?: string;
+  table?: ExportTemplateDocxTable;
+  paragraphs?: string[];
+}
+
+export interface ExportTemplateSheet {
+  name: string;
+  headers: string[];
+  rows: Array<Array<string | number | boolean | null>>;
+}
+
+export interface ExportTemplateCellUpdate {
+  sheet: string;
+  cell: string;
+  value: string | number;
+}
+
+export interface ExportTemplateStepConfig {
+  format: 'docx' | 'xlsx';
+  fileName: string;
+  outputDir?: string;
+  title?: string;
+  subtitle?: string;
+  sections?: ExportTemplateDocxSection[];
+  sheets?: ExportTemplateSheet[];
+  templatePath?: string;
+  cellUpdates?: ExportTemplateCellUpdate[];
+}
+
 /** `exists` and `missing` ignore `value`. `contains` is a case-insensitive text match. */
 export type PlaybookBranchOperator =
   | 'eq' | 'neq' | 'in' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'exists' | 'missing';

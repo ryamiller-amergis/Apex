@@ -11,6 +11,7 @@ import {
   CircleSlash,
   CircleX,
   Clock,
+  Download,
   Loader2,
   MessageSquare,
   Terminal,
@@ -446,11 +447,47 @@ export const StepDetails: React.FC<{
   const outputUrl = `/api/playbooks/runs/${encodeURIComponent(runId)}`
     + `/steps/${encodeURIComponent(step.id)}`
     + `/output?project=${encodeURIComponent(project)}&part=full`;
+  const exportedFileName = step.stepType === 'export-template'
+    && step.status === 'completed'
+    && typeof step.outputInline?.fileName === 'string'
+    ? step.outputInline.fileName
+    : null;
+  const exportedFormat = step.outputInline?.format === 'docx' || step.outputInline?.format === 'xlsx'
+    ? step.outputInline.format
+    : null;
+  const exportedSizeBytes = typeof step.outputInline?.sizeBytes === 'number'
+    ? step.outputInline.sizeBytes
+    : null;
+  const artifactUrl = exportedFileName
+    ? `/api/playbooks/runs/${encodeURIComponent(runId)}`
+      + `/steps/${encodeURIComponent(step.id)}`
+      + `/artifact?project=${encodeURIComponent(project)}`
+    : null;
   const inlineOutputText = stepOutputText(step.outputInline);
   const fullOutputText = stepOutputText(output.data);
   const outcome = typeof step.outputInline?.outcome === 'string' ? step.outputInline.outcome : null;
   return (
     <>
+      {exportedFileName && artifactUrl ? (
+        <section className={styles.section} {...{ 'data-testid': 'playbook-step-exported-artifact' }}>
+          <h3>Exported deliverable</h3>
+          <p>
+            <strong>{exportedFileName}</strong>
+            {exportedFormat ? ` · .${exportedFormat}` : ''}
+            {exportedSizeBytes !== null ? ` · ${exportedSizeBytes.toLocaleString()} bytes` : ''}
+          </p>
+          <div className={styles.actions}>
+            <a
+              className={styles.action}
+              href={artifactUrl}
+              download={exportedFileName}
+              {...{ 'data-testid': 'playbook-step-artifact-download' }}
+            >
+              <Download size={13} aria-hidden /> Download {exportedFileName}
+            </a>
+          </div>
+        </section>
+      ) : null}
       {outcome ? (
         <section className={styles.section}>
           <h3>Outcome</h3>

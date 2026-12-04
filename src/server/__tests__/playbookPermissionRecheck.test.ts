@@ -23,6 +23,9 @@ const executeJoin = jest.fn();
 const executeForeach = jest.fn();
 const executeUntil = jest.fn();
 const executeConnector = jest.fn();
+const executeIngestDocuments = jest.fn();
+const executeDeterministicVerify = jest.fn();
+const executeExportTemplate = jest.fn();
 const isFeatureEnabled = jest.fn();
 
 jest.mock('../services/rbacService', () => ({
@@ -76,6 +79,18 @@ jest.mock('../services/playbookSteps/loopAdapters', () => ({
 
 jest.mock('../services/playbookSteps/connectorAdapter', () => ({
   executeConnectorStep: (...args: unknown[]) => executeConnector(...args),
+}));
+
+jest.mock('../services/playbookSteps/ingestDocumentsAdapter', () => ({
+  executeIngestDocumentsStep: (...args: unknown[]) => executeIngestDocuments(...args),
+}));
+
+jest.mock('../services/playbookSteps/deterministicVerifyAdapter', () => ({
+  executeDeterministicVerifyStep: (...args: unknown[]) => executeDeterministicVerify(...args),
+}));
+
+jest.mock('../services/playbookSteps/exportTemplateAdapter', () => ({
+  executeExportTemplateStep: (...args: unknown[]) => executeExportTemplate(...args),
 }));
 
 jest.mock('../services/featureFlagService', () => ({
@@ -145,6 +160,17 @@ function context(stepType: string): PlaybookStepExecutionContext {
       integration: 'teams',
       operation: 'send-message',
     },
+    'ingest-documents': {
+      files: [{ path: 'documents/rfp.pdf' }],
+    },
+    'deterministic-verify': {
+      pages: [{ file: 'documents/rfp.pdf', pageNum: 1, text: 'Scope of work' }],
+      patterns: [{ id: 'scope', label: 'Scope', severity: 'low', pattern: 'scope' }],
+    },
+    'export-template': {
+      format: 'docx',
+      fileName: 'report.docx',
+    },
   };
   return {
     runId: 'run-1',
@@ -177,6 +203,9 @@ beforeEach(() => {
   executeJoin.mockResolvedValue({ kind: 'completed', output: {} });
   executeForeach.mockResolvedValue({ kind: 'completed', output: {} });
   executeUntil.mockResolvedValue({ kind: 'completed', output: {} });
+  executeIngestDocuments.mockResolvedValue({ kind: 'completed', output: {} });
+  executeDeterministicVerify.mockResolvedValue({ kind: 'completed', output: {} });
+  executeExportTemplate.mockResolvedValue({ kind: 'completed', output: {} });
   isFeatureEnabled.mockResolvedValue(true);
 });
 

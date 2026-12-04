@@ -31,7 +31,10 @@ import type {
   ApprovalGateStepConfig,
   BranchStepConfig,
   CursorAgentStepConfig,
+  DeterministicVerifyStepConfig,
+  ExportTemplateStepConfig,
   IngestArtifactStepConfig,
+  IngestDocumentsStepConfig,
   InterviewStepConfig,
   NotifyStepConfig,
   PlaybookStepSideEffect,
@@ -142,6 +145,18 @@ const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
   decidedBy: z.string(),
   /** What the decider wrote for the steps after the gate, for example which fix option to take. */
   note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
+  /** Optional structured payload passed downstream (e.g. finalized edits from Learning Harness). */
+  payload: z.record(z.string(), z.unknown()).optional(),
+  /** Top-level pass-through of `payload.cellUpdates` so downstream `export-template` steps can bind `${steps.<gate>.cellUpdates}`. */
+  cellUpdates: z.array(
+    z.object({
+      sheet: z.string().min(1),
+      cell: z.string().min(2),
+      value: z.union([z.string(), z.number()]),
+    }),
+  ).optional(),
+  /** Top-level pass-through of `payload.values` for downstream step bindings `${steps.<gate>.values}`. */
+  values: z.record(z.string(), z.unknown()).optional(),
 });
 
 const CONNECTOR_INPUT_SCHEMA = z.object({
@@ -383,6 +398,220 @@ export function apexActionParameterSchema(operation: string): z.ZodTypeAny {
   return z.never();
 }
 
+const INGEST_DOCUMENTS_INPUT_SCHEMA = z.object({
+  files: z.union([
+    z
+      .array(
+        z.object({
+          path: z.string().min(1),
+          label: z.string().min(1).optional(),
+          mimeType: z.string().min(1).optional(),
+        })
+      )
+      .min(1),
+    BINDING_STRING,
+  ]),
+  ocrMinCharsPerPage: z.number().int().positive().max(10_000).optional(),
+  windowSizePages: z.number().int().positive().max(200).optional(),
+  windowOverlapPages: z.number().int().nonnegative().max(20).optional(),
+});
+
+const INGEST_DOCUMENTS_OUTPUT_SCHEMA = z.object({
+  totalFiles: z.number().int().nonnegative(),
+  totalPages: z.number().int().nonnegative(),
+  scannedCandidateCount: z.number().int().nonnegative(),
+  scannedCandidatePages: z.array(
+    z.object({
+      file: z.string(),
+      pageNum: z.number().int().positive(),
+      charCount: z.number().int().nonnegative(),
+    })
+  ),
+  files: z.array(
+    z.object({
+      file: z.string(),
+      format: z.enum(['pdf', 'docx', 'xlsx', 'text']),
+      pageCount: z.number().int().nonnegative(),
+      totalChars: z.number().int().nonnegative(),
+      sha256: z.string().min(64),
+    })
+  ),
+  pages: z.array(
+    z.object({
+      file: z.string(),
+      pageNum: z.number().int().positive(),
+      charCount: z.number().int().nonnegative(),
+      scannedCandidate: z.boolean(),
+      text: z.string(),
+    })
+  ),
+  windows: z.array(
+    z.object({
+      windowIndex: z.number().int().nonnegative(),
+      file: z.string(),
+      startPage: z.number().int().positive(),
+      endPage: z.number().int().positive(),
+      pageCount: z.number().int().positive(),
+      text: z.string(),
+    })
+  ),
+  completedAt: READABLE_TIMESTAMP,
+});
+
+const DETERMINISTIC_VERIFY_INPUT_SCHEMA = z.object({
+  pages: z.union([
+    z
+      .array(
+        z.object({
+          file: z.string().min(1),
+          pageNum: z.number().int().positive(),
+          text: z.string(),
+          charCount: z.number().int().nonnegative().optional(),
+          scannedCandidate: z.boolean().optional(),
+        })
+      )
+      .min(1),
+    BINDING_STRING,
+  ]),
+  extractedItems: z
+    .union([
+      z.array(
+        z.object({
+          id: z.string().optional(),
+          page: z.union([z.number().int().positive(), z.string()]).optional(),
+          pages: z.array(z.number().int().positive()).optional(),
+          category: z.string().optional(),
+          ref: z.string().optional(),
+          summary: z.string().optional(),
+        })
+      ),
+      BINDING_STRING,
+    ])
+    .optional(),
+  patterns: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        label: z.string().min(1),
+        severity: z.enum(['critical', 'high', 'medium', 'low']),
+        requireCitation: z.boolean().optional(),
+        pattern: z.string().min(1),
+        flags: z.string().optional(),
+      })
+    )
+    .optional(),
+  patternsFilePath: z.string().min(1).optional(),
+  ocrMinCharsPerPage: z.number().int().positive().max(10_000).optional(),
+}).refine(
+  (value) => (Array.isArray(value.patterns) && value.patterns.length > 0) || Boolean(value.patternsFilePath),
+  { message: 'Provide either inline patterns or a patternsFilePath JSON rule pack.' },
+);
+
+const DETERMINISTIC_VERIFY_OUTPUT_SCHEMA = z.object({
+  totalPages: z.number().int().nonnegative(),
+  citedPagesCount: z.number().int().nonnegative(),
+  scannedCandidateCount: z.number().int().nonnegative(),
+  scannedCandidatePages: z.array(
+    z.object({
+      file: z.string(),
+      pageNum: z.number().int().positive(),
+      charCount: z.number().int().nonnegative(),
+    })
+  ),
+  needsRescuePass: z.boolean(),
+  uncitedHighRiskCount: z.number().int().nonnegative(),
+  uncitedHighRiskPages: z.array(
+    z.object({
+      file: z.string(),
+      pageNum: z.number().int().positive(),
+      categories: z.array(z.string()),
+      snippet: z.string(),
+    })
+  ),
+  categoryCounts: z.array(
+    z.object({
+      id: z.string(),
+      label: z.string(),
+      severity: z.enum(['critical', 'high', 'medium', 'low']),
+      totalHits: z.number().int().nonnegative(),
+      matchedPageCount: z.number().int().nonnegative(),
+      samplePages: z.array(z.number().int().positive()),
+    })
+  ),
+  auditRows: z.array(z.array(z.union([z.string(), z.number()]))),
+  completedAt: READABLE_TIMESTAMP,
+});
+
+const EXPORT_TEMPLATE_INPUT_SCHEMA = z.object({
+  format: z.enum(['docx', 'xlsx']),
+  fileName: z.string().min(1),
+  outputDir: z.string().min(1).optional(),
+  title: z.string().min(1).optional(),
+  subtitle: z.string().optional(),
+  sections: z
+    .union([
+      z.array(
+        z.object({
+          heading: z.string().min(1),
+          intro: z.string().optional(),
+          table: z
+            .object({
+              headers: z.array(z.string()).min(1),
+              // A whole-string binding such as `${steps.ingest.totalFiles}` keeps its number type.
+              rows: z.union([
+                z.array(z.array(z.union([z.string(), z.number(), z.boolean()]))),
+                BINDING_STRING,
+              ]),
+              columnWidths: z.array(z.number().int().positive()).optional(),
+            })
+            .optional(),
+          paragraphs: z.union([z.array(z.string()), BINDING_STRING]).optional(),
+        })
+      ),
+      BINDING_STRING,
+    ])
+    .optional(),
+  sheets: z
+    .union([
+      z.array(
+        z.object({
+          name: z.string().min(1),
+          headers: z.array(z.string()).min(1),
+          rows: z.union([
+            z.array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]))),
+            BINDING_STRING,
+          ]),
+        })
+      ),
+      BINDING_STRING,
+    ])
+    .optional(),
+  templatePath: z.string().min(1).optional(),
+  cellUpdates: z
+    .union([
+      z.array(
+        z.object({
+          sheet: z.string().min(1),
+          cell: z.string().min(2),
+          value: z.union([z.string(), z.number()]),
+        })
+      ),
+      BINDING_STRING,
+    ])
+    .optional(),
+});
+
+const EXPORT_TEMPLATE_OUTPUT_SCHEMA = z.object({
+  fileName: z.string().min(1),
+  format: z.enum(['docx', 'xlsx']),
+  outputPath: z.string().min(1),
+  sizeBytes: z.number().int().positive(),
+  sha256: z.string().min(64),
+  sheetCount: z.number().int().positive().optional(),
+  sectionCount: z.number().int().positive().optional(),
+  completedAt: READABLE_TIMESTAMP,
+});
+
 /** The step types Apex ships. Adding a fourth is a change to this array and nowhere else. */
 export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
   {
@@ -540,6 +769,36 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     inputSchema: BUILD_INPUT_SCHEMA,
     outputSchema: BUILD_OUTPUT_SCHEMA,
   },
+  {
+    stepType: 'ingest-documents',
+    schemaVersion: 1,
+    canSuspend: false,
+    isAgentStep: false,
+    sideEffect: 'read',
+    requiredPermissions: ['playbooks:run'],
+    inputSchema: INGEST_DOCUMENTS_INPUT_SCHEMA,
+    outputSchema: INGEST_DOCUMENTS_OUTPUT_SCHEMA,
+  },
+  {
+    stepType: 'deterministic-verify',
+    schemaVersion: 1,
+    canSuspend: false,
+    isAgentStep: false,
+    sideEffect: 'read',
+    requiredPermissions: ['playbooks:run'],
+    inputSchema: DETERMINISTIC_VERIFY_INPUT_SCHEMA,
+    outputSchema: DETERMINISTIC_VERIFY_OUTPUT_SCHEMA,
+  },
+  {
+    stepType: 'export-template',
+    schemaVersion: 1,
+    canSuspend: false,
+    isAgentStep: false,
+    sideEffect: 'writes-apex',
+    requiredPermissions: ['playbooks:run'],
+    inputSchema: EXPORT_TEMPLATE_INPUT_SCHEMA,
+    outputSchema: EXPORT_TEMPLATE_OUTPUT_SCHEMA,
+  },
 ];
 
 export class PlaybookStepTypeError extends Error {
@@ -695,6 +954,17 @@ export const isApprovalGateStepType = (stepType: string): boolean =>
 
 export const isBranchStepType = (stepType: string): boolean =>
   stepType === 'branch';
+
+export const INGEST_DOCUMENTS_STEP_TYPE = 'ingest-documents';
+
+export const isIngestDocumentsStepType = (stepType: string): boolean =>
+  stepType === INGEST_DOCUMENTS_STEP_TYPE;
+
+export const isDeterministicVerifyStepType = (stepType: string): boolean =>
+  stepType === 'deterministic-verify';
+
+export const isExportTemplateStepType = (stepType: string): boolean =>
+  stepType === 'export-template';
 
 export function requiredPermissionsForStep(
   stepType: string,
@@ -894,6 +1164,9 @@ export function validateStepTypeRegistry(
     'foreach',
     'until',
     'build',
+    'ingest-documents',
+    'deterministic-verify',
+    'export-template',
   ];
   const missing = expected.filter((stepType) => !registry.has(stepType));
 
@@ -919,7 +1192,10 @@ export type {
   ApprovalGateStepConfig,
   BranchStepConfig,
   CursorAgentStepConfig,
+  DeterministicVerifyStepConfig,
+  ExportTemplateStepConfig,
   IngestArtifactStepConfig,
+  IngestDocumentsStepConfig,
   InterviewStepConfig,
   NotifyStepConfig,
   PlaybookStepTypeDescriptor,

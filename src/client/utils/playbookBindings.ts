@@ -41,10 +41,38 @@ const OUTPUT_FIELD_LABELS: Record<string, string> = {
   verdict: 'Verdict',
   isReady: 'Is ready',
   matched: 'Condition matched',
+  files: 'Files',
+  solicitationId: 'Solicitation id',
+  totalFiles: 'Total files',
+  totalPages: 'Total pages',
+  scannedCandidateCount: 'OCR-risk page count',
+  scannedCandidatePages: 'OCR-risk pages',
+  pages: 'Extracted pages',
+  windows: 'Page windows',
+  citedPagesCount: 'Cited pages count',
+  needsRescuePass: 'Needs rescue pass',
+  uncitedHighRiskCount: 'Uncited high-risk count',
+  uncitedHighRiskPages: 'Uncited high-risk pages',
+  categoryCounts: 'Category counts',
+  auditRows: 'Audit rows',
+  fileName: 'File name',
+  format: 'File format',
+  outputPath: 'Output path',
+  sizeBytes: 'File size',
+  sha256: 'SHA-256 checksum',
+  sheetCount: 'Sheet count',
+  sectionCount: 'Section count',
 };
 
-/** Fields a trigger can put on the run input. An Azure DevOps trigger sets all four. */
-export const RUN_INPUT_FIELDS: readonly string[] = ['workItemId', 'workItemType', 'title', 'state'];
+/** Fields a trigger or manual launch can put on the run input. */
+export const RUN_INPUT_FIELDS: readonly string[] = [
+  'workItemId',
+  'workItemType',
+  'title',
+  'state',
+  'files',
+  'solicitationId',
+];
 
 const STEP_TOKEN = /\$\{steps\.([A-Za-z][A-Za-z0-9_-]*)\.([A-Za-z][A-Za-z0-9_]*)\}/g;
 const INPUT_TOKEN = /\$\{input\.([A-Za-z][A-Za-z0-9_-]*)\}/g;
