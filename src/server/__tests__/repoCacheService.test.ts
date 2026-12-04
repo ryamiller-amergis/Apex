@@ -34,6 +34,7 @@ import {
   fetchPinnedCommit,
   fetchRepositoryTip,
   REPO_CACHE_MIN_FREE_BYTES,
+  resolveRepoCacheMinFreeBytes,
   RepoCacheDiskFullError,
   getRepoCacheDir,
   isRepoCacheDir,
@@ -342,6 +343,15 @@ describe('repoCacheService', () => {
       if (originalPromises) Object.defineProperty(mockFs, 'promises', originalPromises);
       else delete (mockFs as { promises?: unknown }).promises;
     }
+  });
+
+  it('reads the minimum free space from REPO_CACHE_MIN_FREE_BYTES and falls back to 10 GiB', () => {
+    expect(resolveRepoCacheMinFreeBytes({ REPO_CACHE_MIN_FREE_BYTES: '8589934592' })).toBe(
+      8 * 1024 ** 3
+    );
+    expect(resolveRepoCacheMinFreeBytes({})).toBe(10 * 1024 ** 3);
+    expect(resolveRepoCacheMinFreeBytes({ REPO_CACHE_MIN_FREE_BYTES: 'abc' })).toBe(10 * 1024 ** 3);
+    expect(resolveRepoCacheMinFreeBytes({ REPO_CACHE_MIN_FREE_BYTES: '-5' })).toBe(10 * 1024 ** 3);
   });
 
   it('does not publish a cold cache that fails connectivity verification', async () => {

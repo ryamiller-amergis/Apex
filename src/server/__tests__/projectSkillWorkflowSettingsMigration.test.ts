@@ -23,6 +23,7 @@ function splitMigration() {
 const WORKFLOWS_ADDED_AFTER_EXPAND = new Set<string>([
   'evaluation_judge',
   'release_changelog',
+  'incident_triage',
 ]);
 
 /** Present in the 20261027180000 backfill SQL but removed from the live workflow registry. */

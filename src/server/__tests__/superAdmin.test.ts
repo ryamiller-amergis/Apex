@@ -113,6 +113,11 @@ describe('isSuperAdminEmail', () => {
     expect(isSuperAdminEmail('nobody@amergis.com', 'prod')).toBe(false);
   });
 
+  it('grants laleduy@amergis.com on dev only', () => {
+    expect(isSuperAdminEmail('laleduy@amergis.com', 'dev')).toBe(true);
+    expect(isSuperAdminEmail('laleduy@amergis.com', 'prod')).toBe(false);
+  });
+
   it('resolves against the current environment when none is passed', () => {
     process.env.APP_ENV = 'prod';
     expect(isSuperAdminEmail('ryamiller@amergis.com')).toBe(true);
