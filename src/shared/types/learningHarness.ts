@@ -72,6 +72,7 @@ export type HarnessCitationSourceType =
 
 export interface HarnessCitation {
   sourceType: HarnessCitationSourceType;
+  matchQuality?: 'exact' | 'possible' | 'page-only';
   /** Uploaded source document reference (from ingest-documents). */
   fileIndex?: number;
   fileName?: string;
@@ -164,6 +165,25 @@ export interface HarnessFindingsView {
   title: string;
   subtitle?: string;
   items: HarnessFindingItem[];
+}
+
+export interface HarnessFindingDecision {
+  viewId: string;
+  findingId: string;
+  verdict: 'supported' | 'unsupported' | 'uncertain';
+  reason?: 'wrong-passage' | 'wrong-conclusion';
+  note?: string;
+}
+
+export interface HarnessMissedFinding {
+  title: string;
+  severity: HarnessFindingItem['severity'];
+  citation: HarnessCitation;
+}
+
+export interface HarnessFindingFeedback {
+  findingDecisions?: HarnessFindingDecision[];
+  missedFindings?: HarnessMissedFinding[];
 }
 
 export interface HarnessQaItem {
@@ -333,7 +353,7 @@ export interface HarnessReviewRecord {
   title: string;
   status: 'pending' | 'approved' | 'rejected';
   reviewPackage: HarnessReviewPackageV1;
-  finalizedPayload: Record<string, unknown> | null;
+  finalizedPayload: (Record<string, unknown> & HarnessFindingFeedback) | null;
   promptfooSummary: HarnessPromptfooSummary | null;
   reviewedBy: string | null;
   reviewedAt: string | null;

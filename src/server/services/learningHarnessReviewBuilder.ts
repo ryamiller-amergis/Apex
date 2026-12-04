@@ -19,7 +19,9 @@ import {
   isIngestDocumentsStepType,
 } from './playbookSteps/registry';
 import type { PlaybookStepBlobRef } from '../../shared/types/playbook';
+import { citationFile, groundCitation } from '../../shared/learningHarnessEvidence';
 import type {
+  HarnessCitation,
   HarnessDocumentSection,
   HarnessFieldOrigin,
   HarnessFindingItem,
@@ -85,6 +87,7 @@ interface AgentExtractedFieldEntry {
   confidence?: 'high' | 'medium' | 'low';
   pageNum?: number;
   fileName?: string;
+  fileIndex?: number;
   sectionRef?: string;
   verbatimQuote?: string;
   reasoning?: string;
@@ -152,6 +155,8 @@ function normalizeAgentFieldEntry(raw: unknown): AgentExtractedFieldEntry | null
   const fileName =
     typeof obj.fileName === 'string' ? obj.fileName
       : typeof citationObj?.fileName === 'string' ? citationObj.fileName : undefined;
+  const rawIndex = obj.fileIndex ?? citationObj?.fileIndex;
+  const fileIndex = typeof rawIndex === 'number' && Number.isInteger(rawIndex) ? rawIndex : undefined;
   const sectionRef =
     typeof obj.sectionRef === 'string' ? obj.sectionRef
       : typeof citationObj?.sectionRef === 'string' ? citationObj.sectionRef : undefined;
@@ -160,7 +165,7 @@ function normalizeAgentFieldEntry(raw: unknown): AgentExtractedFieldEntry | null
       : typeof citationObj?.verbatimQuote === 'string' ? citationObj.verbatimQuote : undefined;
   const reasoning = typeof obj.reasoning === 'string' ? obj.reasoning : undefined;
 
-  return { value, origin, confidence, pageNum, fileName, sectionRef, verbatimQuote, reasoning };
+  return { value, origin, confidence, pageNum, fileName, fileIndex, sectionRef, verbatimQuote, reasoning };
 }
 
 /**
@@ -261,10 +266,11 @@ function extractIngestOutput(output: Record<string, unknown> | null): {
     };
   });
   const pages: HarnessSourcePageEntry[] = rawPages
-    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p.file === 'string'
+      && Number.isInteger(p.pageNum) && p.pageNum > 0))
     .map((p) => ({
-      file: typeof p.file === 'string' ? p.file : 'document',
-      pageNum: typeof p.pageNum === 'number' ? p.pageNum : 1,
+      file: p.file as string,
+      pageNum: p.pageNum as number,
       charCount: typeof p.charCount === 'number' ? p.charCount : 0,
       scannedCandidate: Boolean(p.scannedCandidate),
       text: typeof p.text === 'string' ? p.text : '',
@@ -331,18 +337,44 @@ export async function buildReviewPackageFromPlaybookRun(input: {
     }
   }
 
+  function verifyViews(
+    views: HarnessReviewView[], files: HarnessSourceFileMeta[], packageFiles?: HarnessSourceFileMeta[],
+  ): HarnessReviewView[] {
+    function verify<T extends { citation?: HarnessCitation }>(entry: T): T {
+      if (!entry.citation) return entry;
+      let citation = entry.citation;
+      if (citation.sourceType === 'uploaded-document' && packageFiles?.length && citation.fileIndex != null) {
+        // An explicit package can list uploads in a different order than ingestion.
+        const declaredFile = citationFile(citation, packageFiles);
+        if (!declaredFile) {
+          // Both identifiers must refer to the same declared file before using the index.
+          return { ...entry, citation: groundCitation({ ...citation, fileIndex: undefined }, [], []) };
+        }
+        citation = { ...citation, fileName: declaredFile.fileName, fileIndex: undefined };
+      }
+      return { ...entry, citation: groundCitation(citation, files, ingestData.pages) };
+    }
+    return views.map((view) => {
+      switch (view.kind) {
+        case 'findings': return { ...view, items: view.items.map(verify) };
+        case 'qa': return { ...view, items: view.items.map(verify) };
+        case 'sheet': return { ...view, rows: view.rows.map((r) => ({ ...r, field: verify(r.field) })) };
+        case 'document': return { ...view, sections: view.sections.map((s) => ({ ...s, fields: s.fields.map(verify) })) };
+        default: return view;
+      }
+    });
+  }
   if (explicitPackage) {
+    const files = ingestData.files.length ? ingestData.files : explicitPackage.sourceFiles ?? [];
     return {
       reviewPackage: {
         ...explicitPackage,
-        sourceFiles: explicitPackage.sourceFiles.length > 0 ? explicitPackage.sourceFiles : ingestData.files,
+        sourceFiles: files,
+        views: verifyViews(explicitPackage.views, files, explicitPackage.sourceFiles),
       },
       gateStepRunId: gateStep?.id ?? null,
     };
   }
-
-  const fileIndexByName = new Map<string, number>();
-  ingestData.files.forEach((f, idx) => fileIndexByName.set(f.fileName, idx));
 
   const views: HarnessReviewView[] = [];
   const blueprint = input.workflow?.reviewBlueprint ?? null;
@@ -376,11 +408,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       const resolvedOrigin: HarnessReviewField['origin'] =
         agentEntry.origin
           ?? (resolvedValue !== null ? 'found' : 'missing_from_source');
-      const matchedFile = agentEntry.fileName ?? ingestData.files[0]?.fileName;
       const pageNum = agentEntry.pageNum;
-      const fallbackSnippet = pageNum
-        ? ingestData.pages.find((p) => p.pageNum === pageNum)?.text.replace(/\s+/g, ' ').trim().slice(0, 220)
-        : undefined;
       const hasCitation = Boolean(pageNum || agentEntry.sectionRef || agentEntry.verbatimQuote);
 
       return {
@@ -400,11 +428,11 @@ export async function buildReviewPackageFromPlaybookRun(input: {
           ? {
               citation: {
                 sourceType: 'uploaded-document' as const,
-                fileIndex: matchedFile ? (fileIndexByName.get(matchedFile) ?? 0) : 0,
-                fileName: matchedFile,
+                fileName: agentEntry.fileName,
+                fileIndex: agentEntry.fileIndex,
                 ...(pageNum ? { pageNum } : {}),
                 sectionRef: agentEntry.sectionRef || bf.section,
-                verbatimQuote: agentEntry.verbatimQuote || fallbackSnippet,
+                verbatimQuote: agentEntry.verbatimQuote,
               },
             }
           : {}),
@@ -415,13 +443,13 @@ export async function buildReviewPackageFromPlaybookRun(input: {
 
     const matchedHit = uncitedPages.find((u) => {
       const cats = Array.isArray(u.categories) ? u.categories.map(String) : [];
-      return cats.some((c) => bf.fieldKey.toLowerCase().includes(c.replace(/_/g, ''))
-        || bf.label.toLowerCase().includes(c.replace(/_/g, ' ')));
+      return cats.some((c) => c.trim() && (bf.fieldKey.toLowerCase().includes(c.replace(/_/g, ''))
+        || bf.label.toLowerCase().includes(c.replace(/_/g, ' '))));
     });
     const matchedCat = categoryCounts.find((c) =>
-      typeof c.id === 'string' && (
+      typeof c.id === 'string' && c.id.trim() && (
         bf.fieldKey.toLowerCase().includes(c.id.replace(/_/g, ''))
-        || bf.label.toLowerCase().includes(String(c.label ?? '').toLowerCase().split(' ')[0])
+        || (typeof c.label === 'string' && c.label.trim() && bf.label.toLowerCase().includes(c.label.trim().toLowerCase().split(' ')[0]))
       )
     );
     const foundInDoc = Boolean(matchedHit || (matchedCat && Number(matchedCat.totalHits ?? 0) > 0));
@@ -429,13 +457,12 @@ export async function buildReviewPackageFromPlaybookRun(input: {
     const pageNum = typeof matchedHit?.pageNum === 'number'
       ? matchedHit.pageNum
       : pages[0];
-    const pageObj = ingestData.pages.find((p) => p.pageNum === pageNum && (!matchedHit?.file || p.file === matchedHit.file));
     const matchedFile = typeof matchedHit?.file === 'string'
       ? matchedHit.file
-      : pageObj?.file ?? ingestData.files[0]?.fileName;
+      : undefined;
     const snippet = typeof matchedHit?.snippet === 'string'
       ? matchedHit.snippet
-      : pageObj?.text.slice(0, 220);
+      : undefined;
 
     return {
       fieldKey: bf.fieldKey,
@@ -454,7 +481,6 @@ export async function buildReviewPackageFromPlaybookRun(input: {
         ? {
             citation: {
               sourceType: 'uploaded-document',
-              fileIndex: matchedFile ? (fileIndexByName.get(matchedFile) ?? 0) : 0,
               fileName: matchedFile,
               pageNum,
               sectionRef: typeof matchedCat?.label === 'string' ? matchedCat.label : bf.section,
@@ -518,7 +544,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
   // 2. Document Summary view grounded directly in ingested source files
   if (ingestData.files.length > 0) {
     const firstPage = ingestData.pages[0];
-    const firstScannedPage = ingestData.pages.find((p) => p.scannedCandidate) ?? firstPage;
+    const firstScannedPage = ingestData.pages.find((p) => p.scannedCandidate);
     const summaryFields: HarnessReviewField[] = [
       {
         fieldKey: 'source_documents_count',
@@ -530,11 +556,9 @@ export async function buildReviewPackageFromPlaybookRun(input: {
         citation: firstPage
           ? {
               sourceType: 'uploaded-document',
-              fileIndex: 0,
               fileName: firstPage.file,
               pageNum: firstPage.pageNum,
-              sectionRef: 'Document cover / page 1',
-              verbatimQuote: firstPage.text.replace(/\s+/g, ' ').trim().slice(0, 220),
+              sectionRef: 'Ingested document',
             }
           : undefined,
         skillPath,
@@ -545,19 +569,15 @@ export async function buildReviewPackageFromPlaybookRun(input: {
         origin: 'found',
         value: ingestData.scannedCandidateCount > 0
           ? `${ingestData.scannedCandidateCount} page(s) have fewer than 100 extracted characters`
-          : 'None — 100% machine-readable text',
+          : 'No low-text pages reported',
         inputType: 'text',
         confidence: 'high',
         citation: firstScannedPage
           ? {
               sourceType: 'uploaded-document',
-              fileIndex: fileIndexByName.get(firstScannedPage.file) ?? 0,
               fileName: firstScannedPage.file,
               pageNum: firstScannedPage.pageNum,
-              sectionRef: ingestData.scannedCandidateCount > 0
-                ? `Low-text candidate (Page ${firstScannedPage.pageNum})`
-                : `Pages 1–${ingestData.totalPages} (100% searchable text verified)`,
-              verbatimQuote: firstScannedPage.text.replace(/\s+/g, ' ').trim().slice(0, 220) || undefined,
+              sectionRef: `Low-text candidate (Page ${firstScannedPage.pageNum})`,
             }
           : undefined,
         skillPath,
@@ -594,25 +614,24 @@ export async function buildReviewPackageFromPlaybookRun(input: {
 
     for (let idx = 0; idx < uncited.length && idx < 40; idx += 1) {
       const hit = uncited[idx];
-      const fileName = typeof hit.file === 'string' ? hit.file : ingestData.files[0]?.fileName ?? 'document';
-      const pageNum = typeof hit.pageNum === 'number' ? hit.pageNum : 1;
+      const fileName = typeof hit.file === 'string' ? hit.file : undefined;
+      const pageNum = typeof hit.pageNum === 'number' ? hit.pageNum : undefined;
       const cats = Array.isArray(hit.categories) && hit.categories.length ? hit.categories.map(String) : ['Uncategorized'];
       const snippet = typeof hit.snippet === 'string' ? hit.snippet : '';
       findings.push({
         findingId: `verify-page-${idx + 1}`,
         category: cats.join(', '),
-        title: `${cats.map((c) => c.replace(/_/g, ' ')).join(' / ')} — Page ${pageNum}`,
-        detail: snippet || `A rule matched page ${pageNum} of ${fileName}, but no extraction cited it.`,
+        title: `${cats.map((c) => c.replace(/_/g, ' ')).join(' / ')}${pageNum ? ` — Page ${pageNum}` : ''}`,
+        detail: `A rule matched ${pageNum ? `page ${pageNum}` : 'a source page'}${fileName ? ` of ${fileName}` : ''}, but no extraction cited it.`,
         severity: categoryIdsBySeverity.find(({ ids }) => cats.some((id) => ids.has(id)))?.severity ?? 'high',
         status: 'warning',
         origin: 'found',
         confidence: 'high',
         citation: {
           sourceType: 'uploaded-document',
-          fileIndex: fileIndexByName.get(fileName) ?? 0,
           fileName,
           pageNum,
-          sectionRef: `Page ${pageNum} · ${cats.join(', ')}`,
+          sectionRef: cats.join(', '),
           verbatimQuote: snippet,
         },
         skillPath,
@@ -624,7 +643,6 @@ export async function buildReviewPackageFromPlaybookRun(input: {
         const { pages: matchedPages, count } = categoryPageEvidence(cat);
         if (matchedPages.length === 0) continue;
         const firstPageNum = matchedPages[0];
-        const pageObj = ingestData.pages.find((p) => p.pageNum === firstPageNum);
         findings.push({
           findingId: `cat-${String(cat.id ?? 'rule')}`,
           category: String(cat.label ?? cat.id ?? 'Check'),
@@ -638,11 +656,8 @@ export async function buildReviewPackageFromPlaybookRun(input: {
           confidence: 'high',
           citation: {
             sourceType: 'uploaded-document',
-            fileIndex: pageObj ? (fileIndexByName.get(pageObj.file) ?? 0) : 0,
-            fileName: pageObj?.file ?? ingestData.files[0]?.fileName,
             pageNum: firstPageNum,
             sectionRef: String(cat.label ?? cat.id),
-            verbatimQuote: pageObj?.text.replace(/\s+/g, ' ').trim().slice(0, 220),
           },
           skillPath,
         });
@@ -678,7 +693,7 @@ export async function buildReviewPackageFromPlaybookRun(input: {
       ...(blueprint?.summaryTitle ? { summaryTitle: blueprint.summaryTitle } : {}),
       summaryMarkdown: summaryLines.join('\n\n'),
       sourceFiles: ingestData.files,
-      views,
+      views: verifyViews(views, ingestData.files),
     },
     gateStepRunId: gateStep?.id ?? null,
   };

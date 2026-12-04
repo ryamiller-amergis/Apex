@@ -1,9 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { HarnessReviewRecord } from '../../../shared/types/learningHarness';
 import { LearningHarnessReviewView } from '../LearningHarnessReviewView';
+import { citationQuality } from '../LearningHarnessFindingVerification';
 
 const mockSubmitMutateAsync = jest.fn();
 const mockSaveExampleMutateAsync = jest.fn();
@@ -57,7 +58,14 @@ jest.mock('../../hooks/useLearningHarness', () => ({
     isLoading: false,
     data: {
       runId: 'run-1',
-      files: [{ fileIndex: 0, fileName: 'RFP.pdf', mimeType: 'application/pdf', totalPages: 213 }],
+      files: [
+        {
+          fileIndex: 0,
+          fileName: 'RFP.pdf',
+          mimeType: 'application/pdf',
+          totalPages: 213,
+        },
+      ],
       totalPages: 213,
       pages: [
         {
@@ -99,7 +107,12 @@ function buildReview(): HarnessReviewRecord {
       summaryTitle: 'Executive Brief',
       summaryMarkdown: '## Executive Summary\nLA County DPH Staffing RFP.',
       sourceFiles: [
-        { fileIndex: 0, fileName: 'RFP.pdf', mimeType: 'application/pdf', totalPages: 213 },
+        {
+          fileIndex: 0,
+          fileName: 'RFP.pdf',
+          mimeType: 'application/pdf',
+          totalPages: 213,
+        },
       ],
       views: [
         {
@@ -118,7 +131,11 @@ function buildReview(): HarnessReviewRecord {
                 value: null,
                 inputType: 'select',
                 options: ['Existing Client', 'New Logo'],
-                exportTarget: { deliverableId: 'scorecard', sheet: 'Gov Scorecard', cell: 'F5' },
+                exportTarget: {
+                  deliverableId: 'scorecard',
+                  sheet: 'Gov Scorecard',
+                  cell: 'F5',
+                },
               },
             },
             {
@@ -139,7 +156,11 @@ function buildReview(): HarnessReviewRecord {
                   pageNum: 12,
                   verbatimQuote: 'Proposals must be submitted electronically',
                 },
-                exportTarget: { deliverableId: 'scorecard', sheet: 'Gov Scorecard', cell: 'F10' },
+                exportTarget: {
+                  deliverableId: 'scorecard',
+                  sheet: 'Gov Scorecard',
+                  cell: 'F10',
+                },
               },
             },
           ],
@@ -155,8 +176,18 @@ function buildReview(): HarnessReviewRecord {
       passRate: 100,
       evaluatedAt: new Date().toISOString(),
       checks: [
-        { id: 'a1', description: 'Citations required', type: 'required-citations', passed: true },
-        { id: 'a2', description: 'Allowed options', type: 'allowed-options', passed: true },
+        {
+          id: 'a1',
+          description: 'Citations required',
+          type: 'required-citations',
+          passed: true,
+        },
+        {
+          id: 'a2',
+          description: 'Allowed options',
+          type: 'allowed-options',
+          passed: true,
+        },
       ],
     },
     reviewedBy: null,
@@ -173,6 +204,13 @@ function renderWithQuery(ui: React.ReactElement) {
 }
 
 describe('LearningHarnessReviewView', () => {
+  it('distinguishes confirmed, possible, page-only, and unverified evidence', () => {
+    const citation = { sourceType: 'uploaded-document', pageNum: 12, verbatimQuote: 'Passage' } as const;
+    expect(citationQuality({ ...citation, matchQuality: 'exact' })).toBe('Exact match');
+    expect(citationQuality({ ...citation, matchQuality: 'possible' })).toBe('Possible match');
+    expect(citationQuality({ ...citation, matchQuality: 'page-only' })).toBe('Page only');
+    expect(citationQuality(citation)).toBe('Match not verified');
+  });
   beforeEach(() => {
     mockSubmitMutateAsync.mockReset();
     mockSaveExampleMutateAsync.mockReset();
@@ -195,7 +233,8 @@ describe('LearningHarnessReviewView', () => {
     );
 
     // Visual PDF canvas + full-document citation minimap on left
-    expect(screen.getByTestId('mock-pdf-canvas')).toHaveTextContent('PDF Page 12');
+    expect(within(screen.getByTestId('mock-pdf-canvas')).getByText('PDF Page 1')).toBeVisible();
+    expect(screen.getByTestId('mock-pdf-canvas')).not.toHaveTextContent('Highlight:');
     expect(screen.getByTestId('evidence-citation-minimap')).toBeInTheDocument();
     expect(screen.getByTestId('minimap-page-12')).toBeInTheDocument();
 
@@ -213,6 +252,10 @@ describe('LearningHarnessReviewView', () => {
     });
 
     // Click found field row -> click-to-snip from visual PDF fills it directly!
+    fireEvent.click(screen.getByTestId('review-field-submission_format'));
+    expect(screen.getByTestId('mock-pdf-canvas')).toHaveTextContent('PDF Page 12');
+    fireEvent.click(screen.getByTestId('review-field-client_relationship'));
+    expect(screen.getByTestId('mock-pdf-canvas')).not.toHaveTextContent('Highlight:');
     fireEvent.click(screen.getByTestId('review-field-submission_format'));
     fireEvent.click(screen.getByTestId('mock-pdf-select-text'));
     fireEvent.click(screen.getByTestId('evidence-apply-selection-btn'));
@@ -265,7 +308,14 @@ describe('LearningHarnessReviewView', () => {
         title: 'Release readiness',
         summaryMarkdown: 'No outstanding release issues.',
         sourceFiles: [],
-        views: [{ kind: 'findings', viewId: 'findings', title: 'Release findings', items: [] }],
+        views: [
+          {
+            kind: 'findings',
+            viewId: 'findings',
+            title: 'Release findings',
+            items: [],
+          },
+        ],
       },
     };
     mockSubmitMutateAsync.mockResolvedValue({
@@ -289,7 +339,11 @@ describe('LearningHarnessReviewView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve review' }));
     expect(await screen.findByText('Approved! Promptfoo scored 2/2.')).toBeInTheDocument();
     expect(mockSubmitMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ reviewId: review.id, decision: 'approved', corrections: [] }),
+      expect.objectContaining({
+        reviewId: review.id,
+        decision: 'approved',
+        corrections: [],
+      }),
     );
   });
 
@@ -306,9 +360,225 @@ describe('LearningHarnessReviewView', () => {
     expect(screen.getByTestId('review-awaiting-pregate-banner')).toHaveTextContent(
       'You can approve this review when the playbook reaches its approval step.',
     );
-    const approveButton = screen.getByRole('button', { name: 'Waiting for approval step' });
+    const approveButton = screen.getByRole('button', {
+      name: 'Waiting for approval step',
+    });
     expect(approveButton).toBeDisabled();
     fireEvent.click(approveButton);
     expect(mockSubmitMutateAsync).not.toHaveBeenCalled();
+  });
+
+  function withFindings() {
+    const review = buildReview();
+    const common = {
+      origin: 'found',
+      status: 'fail',
+      category: 'Terms',
+      detail: 'Check the clause.',
+    } as const;
+    review.reviewPackage.views.push({
+      kind: 'findings',
+      viewId: 'clauses',
+      title: 'Clauses',
+      items: [
+        { ...common, findingId: 'low', severity: 'low', title: 'Style choice' },
+        {
+          ...common,
+          findingId: 'risk',
+          severity: 'critical',
+          title: 'Uncapped liability',
+          citation: {
+            sourceType: 'uploaded-document',
+            fileName: 'RFP.pdf',
+            pageNum: 12,
+            matchQuality: 'possible',
+            verbatimQuote: 'liability claim',
+          },
+        },
+      ],
+    });
+    return review;
+  }
+
+  it('prioritizes critical findings, clears unrelated evidence and submits only explicit verdicts', async () => {
+    const review = withFindings();
+    mockSubmitMutateAsync.mockResolvedValue({
+      review: {
+        ...review,
+        status: 'approved',
+        finalizedPayload: {
+          findingDecisions: [
+            {
+              viewId: 'clauses',
+              findingId: 'risk',
+              verdict: 'unsupported',
+              reason: 'wrong-conclusion',
+            },
+          ],
+        },
+      },
+      evalRun: { passedChecks: 1, totalChecks: 2 },
+    });
+    renderWithQuery(
+      <LearningHarnessReviewView
+        project={review.project}
+        review={review}
+        canSubmit
+        onBack={jest.fn()}
+      />,
+    );
+    const risk = within(screen.getByTestId('review-finding-risk'));
+    const low = within(screen.getByTestId('review-finding-low'));
+    expect(screen.getAllByTestId(/^review-finding-(risk|low)$/)[0]).toHaveTextContent(
+      'Uncapped liability',
+    );
+    expect(risk.getByText('Flagged for review')).toBeVisible();
+    expect(risk.getByRole('button', { name: /possible match/i })).toBeVisible();
+    expect(low.getByText(/optional/i)).toBeVisible();
+    fireEvent.click(screen.getByTestId('mock-pdf-select-text'));
+    expect(screen.queryByTestId('evidence-apply-selection-btn')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('review-finding-low'));
+    expect(screen.getByTestId('mock-pdf-canvas')).not.toHaveTextContent('Highlight:');
+    fireEvent.click(risk.getByRole('button', { name: "Can't tell" }));
+    expect(screen.getByText('1 unresolved critical finding')).toBeVisible();
+    fireEvent.click(risk.getByRole('button', { name: 'No' }));
+    fireEvent.click(risk.getByRole('button', { name: 'Wrong passage' }));
+    fireEvent.click(risk.getByRole('button', { name: 'Yes' }));
+    expect(risk.queryByRole('button', { name: 'Wrong passage' })).not.toBeInTheDocument();
+    fireEvent.click(risk.getByRole('button', { name: 'No' }));
+    fireEvent.click(risk.getByRole('button', { name: 'Wrong conclusion' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve review' }));
+    expect(mockSubmitMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        findingDecisions: [
+          {
+            viewId: 'clauses',
+            findingId: 'risk',
+            verdict: 'unsupported',
+            reason: 'wrong-conclusion',
+          },
+        ],
+      }),
+    );
+    await waitFor(() => expect(risk.queryByRole('button', { name: 'No' })).not.toBeInTheDocument());
+    expect(risk.getByText('Wrong conclusion')).toBeVisible();
+    expect(low.getByText('No verification recorded')).toBeVisible();
+  });
+
+  it('adds explicitly cited missed findings without an AI findings view', async () => {
+    const review = buildReview();
+    mockSubmitMutateAsync.mockResolvedValue({
+      evalRun: { passedChecks: 1, totalChecks: 1 },
+    });
+    renderWithQuery(
+      <LearningHarnessReviewView
+        project={review.project}
+        review={review}
+        canSubmit
+        onBack={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add missed finding' }));
+    fireEvent.change(screen.getByLabelText('Missed finding'), {
+      target: { value: 'Unlisted deadline' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save missed finding' }));
+    expect(await screen.findByText('Choose a source.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Approve review' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Evidence source'), {
+      target: { value: '0' },
+    });
+    fireEvent.change(screen.getByLabelText('Page'), {
+      target: { value: '12' },
+    });
+    fireEvent.change(screen.getByLabelText('Source passage'), {
+      target: { value: 'Before 5 PM.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save missed finding' }));
+    expect(await screen.findByText('Unlisted deadline')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(mockSubmitMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        findingDecisions: [],
+        missedFindings: [
+          {
+            title: 'Unlisted deadline',
+            severity: 'medium',
+            citation: {
+              sourceType: 'uploaded-document',
+              fileIndex: 0,
+              fileName: 'RFP.pdf',
+              pageNum: 12,
+              verbatimQuote: 'Before 5 PM.',
+            },
+          },
+        ],
+      }),
+    );
+    expect(await screen.findByText(/Marked rejected/)).toBeVisible();
+  });
+
+  it('uses the refreshed server decision and keeps older reviews and unauthorized sessions read-only', () => {
+    const review = withFindings();
+    const qc = new QueryClient();
+    const ui = (record: HarnessReviewRecord, canSubmit: boolean) => (
+      <QueryClientProvider client={qc}>
+        <LearningHarnessReviewView
+          project={record.project}
+          review={record}
+          canSubmit={canSubmit}
+          onBack={jest.fn()}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(review, false));
+    expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add missed finding' })).not.toBeInTheDocument();
+    rerender(ui(review, true));
+    fireEvent.click(
+      within(screen.getByTestId('review-finding-risk')).getByRole('button', {
+        name: 'Yes',
+      }),
+    );
+    rerender(
+      ui(
+        {
+          ...review,
+          status: 'rejected',
+          finalizedPayload: {
+            findingDecisions: [{ viewId: 'clauses', findingId: 'risk', verdict: 'uncertain' }],
+            missedFindings: [
+              {
+                title: 'Coverage limit',
+                severity: 'high',
+                citation: {
+                  sourceType: 'repo-file',
+                  repoPath: 'terms.md',
+                  verbatimQuote: 'Ten million.',
+                },
+              },
+            ],
+          },
+        },
+        true,
+      ),
+    );
+    expect(screen.getByText('Uncertain')).toBeVisible();
+    expect(screen.queryByRole('button', { name: "Can't tell" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Missed findings (1)' }));
+    expect(screen.getByText('Coverage limit')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Remove missed finding' })).not.toBeInTheDocument();
+    rerender(
+      ui(
+        {
+          ...review,
+          id: 'legacy',
+          status: 'approved',
+          finalizedPayload: { values: {} },
+        },
+        true,
+      ),
+    );
+    expect(screen.getAllByText('No verification recorded')).toHaveLength(2);
   });
 });

@@ -3,7 +3,9 @@
  * document/reference reviews, durable field corrections, golden training datasets,
  * Promptfoo evaluation orchestration, and Knowledge/MCP reference browsing.
  */
+import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { z } from 'zod';
 import { db } from '../db/drizzle';
 import {
   harnessEvalRuns,
@@ -44,8 +46,11 @@ import type {
   HarnessEvalRunRecord,
   HarnessFieldCorrectionInput,
   HarnessFieldCorrectionRecord,
+  HarnessFindingFeedback,
+  HarnessFindingItem,
   HarnessKnowledgeFileEntry,
   HarnessKnowledgeResponse,
+  HarnessMissedFinding,
   HarnessOverviewResponse,
   HarnessPromptfooAssertion,
   HarnessPromptfooSummary,
@@ -656,7 +661,115 @@ export function finalizeHarnessReviewValues(
   return { finalizedValues, cellUpdates };
 }
 
-export async function submitHarnessReview(input: {
+const nonBlank = z.string().trim().min(1);
+const citationSchema = z.strictObject({
+  sourceType: z.enum(['uploaded-document', 'repo-file', 'mcp-reference']),
+  fileIndex: z.number().int().nonnegative().optional(),
+  fileName: nonBlank.optional(),
+  pageNum: z.number().int().positive().optional(),
+  sheetName: nonBlank.optional(),
+  repoPath: nonBlank.optional(),
+  mcpServerId: nonBlank.optional(),
+  mcpServerName: nonBlank.optional(),
+  toolName: nonBlank.optional(),
+  recordLabel: nonBlank.optional(),
+  sectionRef: nonBlank.optional(),
+  verbatimQuote: z.string().optional(),
+  matchQuality: z.enum(['exact', 'possible', 'page-only']).optional(),
+});
+
+const feedbackSchema = z.object({
+  findingDecisions: z.array(z.strictObject({
+    viewId: z.string().min(1),
+    findingId: z.string().min(1),
+    verdict: z.enum(['supported', 'unsupported', 'uncertain']),
+    reason: z.enum(['wrong-passage', 'wrong-conclusion']).optional(),
+    note: z.string().trim().optional(),
+  })).optional(),
+  missedFindings: z.array(z.strictObject({
+    title: nonBlank,
+    severity: z.enum(['critical', 'high', 'medium', 'low']),
+    citation: citationSchema,
+  })).optional(),
+});
+
+function resolveMissedCitation(pkg: HarnessReviewPackageV1, submitted: HarnessCitation): HarnessCitation {
+  const citation = { ...submitted };
+  // A reviewer can supply a passage, but only the source matcher can verify it.
+  delete citation.matchQuality;
+  if (citation.sourceType === 'uploaded-document') {
+    if (citation.fileIndex === undefined && !citation.fileName) {
+      throw new LearningHarnessValidationError('An uploaded-document citation needs a file name or index.');
+    }
+    if (!citation.pageNum && !citation.sheetName) {
+      throw new LearningHarnessValidationError('An uploaded-document citation needs a page or sheet.');
+    }
+    const matches = pkg.sourceFiles.filter((file) =>
+      (citation.fileIndex === undefined || file.fileIndex === citation.fileIndex)
+      && (citation.fileName === undefined || file.fileName === citation.fileName));
+    if (matches.length !== 1) {
+      throw new LearningHarnessValidationError('The citation must identify one uploaded file in this review.');
+    }
+    const [file] = matches;
+    if (citation.pageNum && file.totalPages > 0 && citation.pageNum > file.totalPages) {
+      throw new LearningHarnessValidationError(`The cited page exceeds the page count of ${file.fileName}.`);
+    }
+    return { ...citation, fileIndex: file.fileIndex, fileName: file.fileName };
+  }
+  if (citation.sourceType === 'repo-file' && !citation.repoPath) {
+    throw new LearningHarnessValidationError('A repository citation needs a repository path.');
+  }
+  if (citation.sourceType === 'mcp-reference' && !(citation.mcpServerId || citation.mcpServerName)) {
+    throw new LearningHarnessValidationError('An MCP citation needs a server ID or name.');
+  }
+  return citation;
+}
+
+function missedFindingKey({ title, citation }: HarnessMissedFinding): string {
+  return JSON.stringify([title.toLowerCase(), citation.sourceType, citation.fileIndex,
+    citation.pageNum, citation.sheetName, citation.repoPath, citation.mcpServerId ?? citation.mcpServerName,
+    citation.toolName, citation.recordLabel, citation.sectionRef, citation.verbatimQuote]);
+}
+
+function readFindingFeedback(pkg: HarnessReviewPackageV1, input: HarnessFindingFeedback) {
+  const parsed = feedbackSchema.safeParse(input);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new LearningHarnessValidationError(`${issue.path.join('.')}: ${issue.message}`);
+  }
+  const findings = new Map<string, HarnessFindingItem | null>();
+  const keyOf = (viewId: string, findingId: string) => JSON.stringify([viewId, findingId]);
+  for (const view of pkg.views) {
+    if (view.kind !== 'findings') continue;
+    for (const item of view.items) {
+      const key = keyOf(view.viewId, item.findingId);
+      findings.set(key, findings.has(key) ? null : item);
+    }
+  }
+  const seen = new Set<string>();
+  const reviewed = (parsed.data.findingDecisions ?? []).map((decision) => {
+    const key = keyOf(decision.viewId, decision.findingId);
+    const finding = findings.get(key);
+    if (!finding) throw new LearningHarnessValidationError(`Unknown or ambiguous finding ${key}.`);
+    if (seen.has(key)) throw new LearningHarnessValidationError(`Duplicate decision for finding ${key}.`);
+    if (decision.reason && decision.verdict !== 'unsupported') {
+      throw new LearningHarnessValidationError('Only unsupported findings can have a rejection reason.');
+    }
+    seen.add(key);
+    return { decision, finding };
+  });
+  const seenMissed = new Set<string>();
+  const missedFindings = (parsed.data.missedFindings ?? []).map((missed) => {
+    const citation = resolveMissedCitation(pkg, missed.citation);
+    const key = missedFindingKey({ ...missed, citation });
+    if (seenMissed.has(key)) throw new LearningHarnessValidationError(`Duplicate missed finding "${missed.title}".`);
+    seenMissed.add(key);
+    return { ...missed, citation };
+  });
+  return { reviewed, findingDecisions: reviewed.map(({ decision }) => decision), missedFindings };
+}
+
+export async function submitHarnessReview(input: HarnessFindingFeedback & {
   project: string;
   reviewId: string;
   userId: string;
@@ -676,18 +789,21 @@ export async function submitHarnessReview(input: {
   if (!row) throw new LearningHarnessNotFoundError(`Review ${input.reviewId} not found.`);
 
   for (const c of input.corrections) {
-    if (!ACTION_SET.has(c.action)) {
-      throw new LearningHarnessValidationError(`Invalid correction action "${String(c.action)}".`);
+    if (!ACTION_SET.has(c?.action)) {
+      throw new LearningHarnessValidationError(`Invalid correction action "${String(c?.action)}".`);
     }
   }
 
   const now = new Date().toISOString();
   const reviewPackage = row.reviewPackage as unknown as HarnessReviewPackageV1;
+  const { reviewed, findingDecisions, missedFindings } = readFindingFeedback(reviewPackage, input);
   const { finalizedValues, cellUpdates } = finalizeHarnessReviewValues(reviewPackage, input.corrections);
   const finalizedPayload: Record<string, unknown> = {
     reviewId: row.id,
     decision: input.decision,
     values: finalizedValues,
+    findingDecisions,
+    missedFindings,
     cellUpdates,
     correctionCount: input.corrections.filter((c) => c.action !== 'confirmed').length,
     reviewedBy: input.userId,
@@ -712,7 +828,6 @@ export async function submitHarnessReview(input: {
     suiteRef: repoSuite.suiteRef,
     valueOverrides: finalizedValues,
   });
-
   // Persist corrections and update review
   const savedCorrections = await db.transaction(async (tx) => {
     await tx.delete(harnessFieldCorrections).where(eq(harnessFieldCorrections.reviewId, row.id));
@@ -825,6 +940,33 @@ export async function submitHarnessReview(input: {
     }
   }
 
+  const signalContext = {
+    project: input.project, surface: 'playbook' as const, actorId: input.userId,
+    subjectType: 'harness_finding',
+  };
+  const source = { reviewId: row.id, workflowId: row.workflowId, playbookRunId: row.playbookRunId };
+  for (const { decision, finding } of reviewed) {
+    await recordSkillSignal({
+      ...signalContext,
+      subjectId: JSON.stringify([row.id, decision.viewId, decision.findingId]),
+      kind: decision.verdict === 'supported' ? 'accepted' : decision.verdict === 'unsupported' ? 'rejected' : 'judged',
+      provenance: { skillPath: finding.skillPath ?? workflow?.skillPath ?? null },
+      comment: decision.note,
+      metadata: { ...source, ...decision, finding },
+    });
+  }
+  for (const missed of missedFindings) {
+    const key = createHash('sha256').update(missedFindingKey(missed)).digest('hex');
+    await recordSkillSignal({
+      ...signalContext,
+      subjectType: 'harness_missed_finding',
+      subjectId: `${row.id}:${key}`,
+      kind: 'rejected',
+      provenance: { skillPath: workflow?.skillPath ?? null },
+      metadata: { ...source, missedFinding: missed },
+    });
+  }
+
   const updatedReview = await getHarnessReviewById(input.project, row.id);
   return { review: updatedReview, evalRun, gateAdvanced };
 }
@@ -859,6 +1001,24 @@ export async function createTrainingExample(
     throw new LearningHarnessValidationError(`Unsupported mode "${String(input.mode)}".`);
   }
 
+  // Feedback describes the source review. It is not a corrected field value or an assertion.
+  const inputPayload = { ...input.inputPayload };
+  if (input.sourceReviewId) {
+    const review = await getHarnessReviewById(input.project, input.sourceReviewId);
+    if (input.workflowId && input.workflowId !== review.workflowId) {
+      throw new LearningHarnessValidationError('The source review belongs to a different workflow.');
+    }
+    const feedback = review.finalizedPayload;
+    if (feedback?.findingDecisions?.length || feedback?.missedFindings?.length) {
+      inputPayload.findingFeedback = {
+        reviewedBy: review.reviewedBy,
+        findingDecisions: feedback.findingDecisions ?? [],
+        missedFindings: feedback.missedFindings ?? [],
+        findingsViews: review.reviewPackage.views.filter((view) => view.kind === 'findings'),
+      };
+    }
+  }
+
   const [row] = await db
     .insert(harnessTrainingExamples)
     .values({
@@ -868,7 +1028,7 @@ export async function createTrainingExample(
       mode: input.mode,
       title,
       inputSummary,
-      inputPayload: input.inputPayload ?? {},
+      inputPayload,
       expectedOutput: input.expectedOutput ?? {},
       referenceCitations: (input.referenceCitations ?? []) as unknown as Array<Record<string, unknown>>,
       assertions: (input.assertions ?? []) as unknown as Array<Record<string, unknown>>,
@@ -943,17 +1103,12 @@ export async function runWorkflowPromptfooEvaluation(input: {
   }
 
   if (allChecks.length === 0) {
-    allChecks.push({
-      id: 'pf-ready',
-      description: 'Workflow has Promptfoo suite configured; run a workflow or add a golden example to execute assertions.',
-      type: 'required-citations' as const,
-      passed: true,
-    });
+    throw new LearningHarnessValidationError('No checks ran. Add a review or a training example to evaluate.');
   }
 
   const totalChecks = allChecks.length;
   const passedChecks = allChecks.filter((c) => c.passed).length;
-  const passRate = totalChecks > 0 ? Math.round((passedChecks / totalChecks) * 10000) / 100 : 100;
+  const passRate = Math.round((passedChecks / totalChecks) * 10000) / 100;
 
   return recordHarnessEvalRun({
     project: input.project,

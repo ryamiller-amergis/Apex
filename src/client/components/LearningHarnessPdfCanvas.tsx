@@ -69,7 +69,7 @@ export const LearningHarnessPdfCanvas: React.FC<Props> = ({
   });
   const [highlights, setHighlights] = useState<PositionedHighlight[]>([]);
   const [textRuns, setTextRuns] = useState<PositionedTextRun[]>([]);
-  const [matchStatus, setMatchStatus] = useState<'idle' | 'found' | 'not-found'>('idle');
+  const [matchStatus, setMatchStatus] = useState<'idle' | 'exact' | 'possible' | 'not-found'>('idle');
 
   // Load PDF document when URL changes
   useEffect(() => {
@@ -113,15 +113,19 @@ export const LearningHarnessPdfCanvas: React.FC<Props> = ({
     if (!pdfDoc) return;
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | null = null;
-    const clampedPage = Math.max(1, Math.min(pageNum, pdfDoc.numPages));
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > pdfDoc.numPages) {
+      setLoadError(`Page ${pageNum} is not in this PDF.`);
+      return;
+    }
 
+    setLoadError(null);
     setRenderingPage(true);
     setHighlights([]);
     setMatchStatus('idle');
 
     (async () => {
       try {
-        const page = await pdfDoc.getPage(clampedPage);
+        const page = await pdfDoc.getPage(pageNum);
         if (cancelled) return;
 
         const viewport = page.getViewport({ scale });
@@ -164,47 +168,48 @@ export const LearningHarnessPdfCanvas: React.FC<Props> = ({
           const overlaysToLocate: PdfCitationOverlay[] = [];
           const seenQuotes = new Set<string>();
 
-          if (activeQuote && activeQuote.trim().length >= 6) {
+          if (activeQuote?.trim()) {
             seenQuotes.add(activeQuote.trim().toLowerCase());
             overlaysToLocate.push({
               id: '__active_quote',
               label: 'Cited excerpt',
               quote: activeQuote.trim(),
-              pageNum: clampedPage,
+              pageNum,
               status: 'active',
             });
           }
 
           for (const item of pageCitations) {
+            if (item.pageNum !== pageNum) continue;
             const q = item.quote.trim();
-            if (q.length < 6) continue;
+            if (!q) continue;
             if (seenQuotes.has(q.toLowerCase())) continue;
             seenQuotes.add(q.toLowerCase());
             overlaysToLocate.push(item);
           }
 
           const located: PositionedHighlight[] = [];
-          let activeMatched = false;
+          let activeMatch: 'exact' | 'possible' | 'not-found' = 'not-found';
 
           for (const overlay of overlaysToLocate) {
             try {
               const res = await locator.locate(overlay.quote, {
-                pageHint: clampedPage,
-                pages: [clampedPage],
+                pageHint: pageNum,
+                pages: [pageNum],
                 threshold: 0.78,
               });
               if (cancelled) return;
-              if (res.found && res.rects.length > 0) {
+              if (res.found && res.page === pageNum && res.rects.length > 0) {
                 const cssRects = toViewportRects(res.rects, viewport);
                 if (cssRects.length > 0) {
                   located.push({
                     id: overlay.id,
                     fieldKey: overlay.fieldKey,
-                    label: overlay.label,
+                    label: `${overlay.label} · ${res.method === 'exact' ? 'Exact' : 'Possible'} match`,
                     status: overlay.status,
                     rects: cssRects,
                   });
-                  if (overlay.status === 'active') activeMatched = true;
+                  if (overlay.id === '__active_quote') activeMatch = res.method === 'exact' ? 'exact' : 'possible';
                 }
               }
             } catch {
@@ -214,8 +219,8 @@ export const LearningHarnessPdfCanvas: React.FC<Props> = ({
 
           if (!cancelled) {
             setHighlights(located);
-            if (activeQuote && activeQuote.trim().length >= 6) {
-              setMatchStatus(activeMatched ? 'found' : 'not-found');
+            if (activeQuote?.trim()) {
+              setMatchStatus(activeMatch);
             }
           }
         }
@@ -237,12 +242,17 @@ export const LearningHarnessPdfCanvas: React.FC<Props> = ({
     };
   }, [pdfDoc, locator, pageNum, scale, activeQuote, pageCitations]);
 
-  // Smoothly scroll the active citation box into view once rendered
-  useEffect(() => {
-    if (activeHighlightRef.current && typeof activeHighlightRef.current.scrollIntoView === 'function') {
-      activeHighlightRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [highlights]);
+  function showHighlight() {
+    const pane = containerRef.current;
+    const box = activeHighlightRef.current;
+    if (!pane || !box) return;
+    const rect = box.getBoundingClientRect();
+    const viewport = pane.getBoundingClientRect();
+    pane.scrollTo({
+      top: pane.scrollTop + rect.top - viewport.top - (pane.clientHeight - rect.height) / 2,
+      left: pane.scrollLeft + rect.left - viewport.left - (pane.clientWidth - rect.width) / 2,
+    });
+  }
 
   const handleMouseUp = () => {
     if (!onTextSelected || typeof window === 'undefined') return;
@@ -317,10 +327,11 @@ export const LearningHarnessPdfCanvas: React.FC<Props> = ({
         </div>
 
         <div className={styles.pillRow}>
-          {matchStatus === 'found' && (
-            <span className={`${styles.pill} ${styles.pillSuccess}`} data-testid="pdf-citation-located-badge">
-              Citation highlighted on page
-            </span>
+          {(matchStatus === 'exact' || matchStatus === 'possible') && (
+            <button type="button" className={`${styles.pill} ${matchStatus === 'exact' ? styles.pillSuccess : styles.pillWarn}`}
+              onClick={showHighlight} data-testid="pdf-citation-located-badge">
+              {matchStatus === 'exact' ? 'Exact match' : 'Possible match'} · Show highlight
+            </button>
           )}
           {matchStatus === 'not-found' && (
             <span className={`${styles.pill} ${styles.pillWarn}`} data-testid="pdf-citation-unmatched-badge">

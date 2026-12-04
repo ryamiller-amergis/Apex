@@ -234,6 +234,10 @@ router.post(
       res.status(400).json({ error: 'decision must be "approved" or "rejected".' });
       return;
     }
+    if (req.body.corrections !== undefined && !Array.isArray(req.body.corrections)) {
+      res.status(400).json({ error: 'corrections must be an array.' });
+      return;
+    }
     try {
       const result = await submitHarnessReview({
         project,
@@ -241,7 +245,9 @@ router.post(
         userId,
         decision,
         comment: typeof req.body?.comment === 'string' ? req.body.comment : undefined,
-        corrections: Array.isArray(req.body?.corrections) ? req.body.corrections : [],
+        corrections: req.body.corrections ?? [],
+        findingDecisions: req.body?.findingDecisions,
+        missedFindings: req.body?.missedFindings,
       });
       res.json(result);
     } catch (error) {

@@ -20,16 +20,17 @@ import type {
   HarnessCitation,
   HarnessCorrectionAction,
   HarnessFieldCorrectionInput,
+  HarnessFindingDecision,
+  HarnessFindingItem,
+  HarnessMissedFinding,
   HarnessReasonCode,
   HarnessReviewField,
   HarnessReviewRecord,
   HarnessReviewView,
 } from '../../shared/types/learningHarness';
 import { HARNESS_REASON_CODES } from '../../shared/types/learningHarness';
-import {
-  useCreateTrainingExample,
-  useSubmitHarnessReview,
-} from '../hooks/useLearningHarness';
+import { citationFile } from '../../shared/learningHarnessEvidence';
+import { useCreateTrainingExample, useSubmitHarnessReview } from '../hooks/useLearningHarness';
 import {
   LearningHarnessEvidenceViewer,
   type DocumentHotspot,
@@ -37,6 +38,11 @@ import {
   type ReferencedRepoEntry,
 } from './LearningHarnessEvidenceViewer';
 import styles from './LearningHarnessPage.module.css';
+import {
+  citationQuality,
+  FindingCard,
+  MissedFindingForm,
+} from './LearningHarnessFindingVerification';
 
 interface Props {
   project: string;
@@ -70,7 +76,11 @@ function formatCitationLabel(citation: HarnessCitation): string {
     return `${citation.mcpServerName || 'MCP'}${citation.recordLabel ? ` · ${citation.recordLabel}` : ''}`;
   }
   const base = citation.fileName || 'Source file';
-  return citation.pageNum ? `${base} · p.${citation.pageNum}` : base;
+  return citation.pageNum
+    ? `${base} · p.${citation.pageNum}`
+    : citation.sheetName
+      ? `${base} · ${citation.sheetName}`
+      : base;
 }
 
 function collectAllFields(views: HarnessReviewView[]): FlattenedFieldItem[] {
@@ -78,12 +88,20 @@ function collectAllFields(views: HarnessReviewView[]): FlattenedFieldItem[] {
   for (const view of views) {
     if (view.kind === 'sheet') {
       for (const row of view.rows) {
-        out.push({ viewId: view.viewId, sectionLabel: row.category, field: row.field });
+        out.push({
+          viewId: view.viewId,
+          sectionLabel: row.category,
+          field: row.field,
+        });
       }
     } else if (view.kind === 'document') {
       for (const sec of view.sections) {
         for (const f of sec.fields) {
-          out.push({ viewId: view.viewId, sectionLabel: sec.heading, field: f });
+          out.push({
+            viewId: view.viewId,
+            sectionLabel: sec.heading,
+            field: f,
+          });
         }
       }
     } else if (view.kind === 'qa') {
@@ -112,9 +130,17 @@ function explainWhyNeedsReview(
   field: HarnessReviewField,
   draft: FieldDraft | undefined,
   failedRuleLabels: string[],
-): { needsAction: boolean; severity: 'critical' | 'attention' | 'confirmed'; reason: string } {
+): {
+  needsAction: boolean;
+  severity: 'critical' | 'attention' | 'confirmed';
+  reason: string;
+} {
   if (draft?.action === 'flagged_wrong') {
-    return { needsAction: true, severity: 'critical', reason: 'Flagged wrong by reviewer' };
+    return {
+      needsAction: true,
+      severity: 'critical',
+      reason: 'Flagged wrong by reviewer',
+    };
   }
   if (draft?.action === 'missing_context') {
     return {
@@ -132,7 +158,11 @@ function explainWhyNeedsReview(
   }
   if (field.origin === 'missing_from_source') {
     if (draft?.value.trim()) {
-      return { needsAction: false, severity: 'confirmed', reason: 'Filled by reviewer' };
+      return {
+        needsAction: false,
+        severity: 'confirmed',
+        reason: 'Filled by reviewer',
+      };
     }
     return {
       needsAction: true,
@@ -161,49 +191,94 @@ function explainWhyNeedsReview(
       reason: 'Missing source citation — verify before export',
     };
   }
-  return { needsAction: false, severity: 'confirmed', reason: 'High-confidence with source citation' };
+  return {
+    needsAction: false,
+    severity: 'confirmed',
+    reason: 'High-confidence with source citation',
+  };
 }
 
-export const LearningHarnessReviewView: React.FC<Props> = ({
-  project,
-  review,
-  canSubmit,
-  onBack,
-}) => {
+export const LearningHarnessReviewView: React.FC<Props> = (props) => (
+  <ReviewWorkbench key={`${props.project}:${props.review.id}`} {...props} />
+);
+
+const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSubmit, onBack }) => {
+  const [submittedReview, setSubmittedReview] = useState<HarnessReviewRecord | null>(null);
+  const review =
+    serverReview.status === 'pending' && submittedReview ? submittedReview : serverReview;
+  const isDecided = review.status !== 'pending';
   const pkg = review.reviewPackage;
   const views = pkg.views;
   const allFields = useMemo(() => collectAllFields(views), [views]);
 
-  const [activeViewId, setActiveViewId] = useState<string>(views[0]?.viewId ?? '__summary');
+  const [decisionDrafts, setDecisionDrafts] = useState<HarnessFindingDecision[]>([]);
+  const [missedDrafts, setMissedDrafts] = useState<HarnessMissedFinding[]>([]);
+  const [addingMissed, setAddingMissed] = useState(false);
+  const findingDecisions = isDecided
+    ? (review.finalizedPayload?.findingDecisions ?? [])
+    : decisionDrafts.filter((d) =>
+        views.some((v) => v.viewId === d.viewId && v.kind === 'findings' &&
+          v.items.some((f) => f.findingId === d.findingId)),
+      );
+  const missedFindings = isDecided ? (review.finalizedPayload?.missedFindings ?? []) : missedDrafts;
+  const unresolvedCritical = views.flatMap((v) =>
+    v.kind === 'findings'
+      ? v.items
+          .filter(
+            (f) =>
+              f.severity === 'critical' &&
+              !findingDecisions.some(
+                (d) =>
+                  d.viewId === v.viewId && d.findingId === f.findingId && d.verdict !== 'uncertain',
+              ),
+          )
+          .map((f) => ({ viewId: v.viewId, findingId: f.findingId }))
+      : [],
+  );
+  const defaultViewId = unresolvedCritical[0]?.viewId ?? views[0]?.viewId ?? '__summary';
+  const [requestedViewId, setActiveViewId] = useState<string>(defaultViewId);
+  const activeViewId =
+    views.some((v) => v.viewId === requestedViewId) ||
+    (requestedViewId === '__summary' && pkg.summaryMarkdown) ||
+    (requestedViewId === '__missed' && ((!isDecided && canSubmit) || missedFindings.length))
+      ? requestedViewId
+      : defaultViewId;
   // data-testid-exempt — TypeScript generic type parameter, not JSX
   const [triageFilter, setTriageFilter] = useState<TriageFilter>('all');
   const [drafts, setDrafts] = useState<Record<string, FieldDraft>>({});
-  const [selectedFieldKey, setSelectedFieldKey] = useState<string | null>(
-    allFields[0]?.field.fieldKey ?? null,
-  );
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [splitPercent, setSplitPercent] = useState<number>(54);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const draggingSplitRef = useRef<boolean>(false);
 
-  const initialCitation = useMemo<HarnessCitation | null>(() => {
-    const fromField = allFields.find((item) => item.field.citation)?.field.citation;
-    if (fromField) return fromField;
-    for (const v of views) {
-      if (v.kind === 'findings') {
-        const hit = v.items.find((i) => i.citation)?.citation;
-        if (hit) return hit;
-      }
-    }
-    return null;
-  }, [allFields, views]);
-
-  const [activeCitation, setActiveCitation] = useState<HarnessCitation | null>(initialCitation);
   const [reviewerComment, setReviewerComment] = useState('');
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const submitMutation = useSubmitHarnessReview(project);
   const saveExampleMutation = useCreateTrainingExample(project);
+  const editable = canSubmit && !isDecided && !submitMutation.isPending;
+  const activeView = views.find((v) => v.viewId === activeViewId);
+  const viewFields = allFields.filter((f) => f.viewId === activeViewId);
+  const decisionsById = new Map(
+    findingDecisions.filter((d) => d.viewId === activeViewId).map((d) => [d.findingId, d]),
+  );
+  const findingPriority = (f: HarnessFindingItem) => {
+    const verdict = decisionsById.get(f.findingId)?.verdict;
+    return (
+      (verdict && verdict !== 'uncertain' ? 4 : 0) +
+      ['critical', 'high', 'medium', 'low'].indexOf(f.severity)
+    );
+  };
+  const findings =
+    activeView?.kind === 'findings'
+      ? [...activeView.items].sort((a, b) => findingPriority(a) - findingPriority(b))
+      : [];
+  const selectedFinding = findings.find((f) => f.findingId === selectedId) ?? findings[0];
+  const openView = (id: string) => {
+    setActiveViewId(id);
+    setSelectedId(null);
+  };
 
   // Initialize field drafts from review package + existing corrections
   useEffect(() => {
@@ -220,11 +295,14 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
               : String(saved.humanValue),
           reasonCode: (saved.reasonCode as HarnessReasonCode) || undefined,
           note: saved.reasonNote ?? '',
+          overrideCitation: saved.citation ?? undefined,
           touchedByUser: true,
         };
       } else {
         const initialVal =
-          field.origin === 'missing_from_source' || field.value === null || field.value === undefined
+          field.origin === 'missing_from_source' ||
+          field.value === null ||
+          field.value === undefined
             ? ''
             : String(field.value);
         next[field.fieldKey] = {
@@ -235,8 +313,15 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
         };
       }
     }
-    setDrafts(next);
-  }, [allFields, review.corrections]);
+    setDrafts((prev) => {
+      if (!isDecided) {
+        for (const key of Object.keys(next)) {
+          if (prev[key]?.touchedByUser) next[key] = prev[key];
+        }
+      }
+      return next;
+    });
+  }, [allFields, review.corrections, isDecided]);
 
   // Drag handler for resizable split divider
   useEffect(() => {
@@ -278,6 +363,32 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
     return map;
   }, [allFields, review.promptfooSummary]);
 
+  const filterItems = (items: FlattenedFieldItem[]) =>
+    items.filter(({ field }) => {
+      const diag = explainWhyNeedsReview(
+        field,
+        drafts[field.fieldKey],
+        failedChecksByFieldKey.get(field.fieldKey) ?? [],
+      );
+      if (triageFilter === 'needs_action') return diag.needsAction;
+      if (triageFilter === 'flagged') return diag.severity === 'critical';
+      if (triageFilter === 'verified') return !diag.needsAction;
+      return true;
+    });
+  const visibleFields = filterItems(viewFields);
+  const selectedFieldItem =
+    visibleFields.find((f) => f.field.fieldKey === selectedId) ?? visibleFields[0];
+  const selectedFieldKey = selectedFieldItem?.field.fieldKey ?? null;
+  const activeCitation = selectedFieldItem
+    ? (drafts[selectedFieldItem.field.fieldKey]?.overrideCitation ??
+      selectedFieldItem.field.citation ??
+      null)
+    : (selectedFinding?.citation ??
+      (activeViewId === '__missed' && selectedId !== null
+        ? missedFindings[Number(selectedId)]?.citation
+        : null) ??
+      null);
+
   // Build full-document citation hotspots + repo & MCP reference lists for the left pane
   const { hotspots, repoReferences, mcpReferences } = useMemo(() => {
     const hs: DocumentHotspot[] = [];
@@ -286,13 +397,20 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
 
     const registerCitation = (
       citation: HarnessCitation | undefined,
-      meta: { id: string; label: string; fieldKey?: string; severity: DocumentHotspot['severity'] },
+      meta: {
+        id: string;
+        label: string;
+        fieldKey?: string;
+        severity: DocumentHotspot['severity'];
+      },
     ) => {
       if (!citation) return;
       if (citation.sourceType === 'uploaded-document' && citation.pageNum) {
+        const file = citationFile(citation, pkg.sourceFiles);
+        if (!file) return;
         hs.push({
           id: meta.id,
-          fileName: citation.fileName || pkg.sourceFiles[0]?.fileName || '',
+          fileName: file.fileName,
           pageNum: citation.pageNum,
           label: meta.label,
           fieldKey: meta.fieldKey,
@@ -339,21 +457,30 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
       if (v.kind === 'findings') {
         for (const item of v.items) {
           registerCitation(item.citation, {
-            id: `finding-${item.findingId}`,
+            id: JSON.stringify(['finding', v.viewId, item.findingId]),
+            fieldKey: JSON.stringify(['finding', v.viewId, item.findingId]),
             label: item.title,
             severity:
-              item.severity === 'critical' || item.severity === 'high'
-                ? 'critical'
-                : item.status === 'pass'
-                ? 'confirmed'
-                : 'attention',
+              item.severity === 'critical' || item.severity === 'high' ? 'critical' : 'attention',
           });
         }
       }
     }
 
-    return { hotspots: hs, repoReferences: [...repoMap.values()], mcpReferences: mcps };
-  }, [allFields, drafts, failedChecksByFieldKey, pkg.sourceFiles, views]);
+    missedFindings.forEach((f, index) =>
+      registerCitation(f.citation, {
+        id: `missed:${index}`,
+        label: f.title,
+        fieldKey: `missed:${index}`,
+        severity: f.severity === 'critical' || f.severity === 'high' ? 'critical' : 'attention',
+      }),
+    );
+    return {
+      hotspots: hs,
+      repoReferences: [...repoMap.values()],
+      mcpReferences: mcps,
+    };
+  }, [allFields, drafts, failedChecksByFieldKey, pkg.sourceFiles, views, missedFindings]);
 
   // Triage counts across all fields
   const triageStats = useMemo(() => {
@@ -387,14 +514,12 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
 
   const jumpToField = useCallback(
     (fieldKey: string) => {
-      setSelectedFieldKey(fieldKey);
       const match = allFields.find((f) => f.field.fieldKey === fieldKey);
       if (!match) return;
       setActiveViewId(match.viewId);
-      const cit = drafts[fieldKey]?.overrideCitation ?? match.field.citation;
-      if (cit) setActiveCitation(cit);
+      setSelectedId(fieldKey);
     },
-    [allFields, drafts],
+    [allFields],
   );
 
   const updateDraft = useCallback((field: HarnessReviewField, patch: Partial<FieldDraft>) => {
@@ -406,7 +531,11 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
         note: '',
         touchedByUser: false,
       };
-      const merged: FieldDraft = { ...current, ...patch, touchedByUser: true };
+      const merged: FieldDraft = {
+        ...current,
+        ...patch,
+        touchedByUser: true,
+      };
       if (
         patch.value !== undefined &&
         field.origin === 'found' &&
@@ -422,7 +551,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
 
   // Keyboard-first triage shortcuts (J/K navigate, C confirm, F flag)
   useEffect(() => {
-    if (review.status !== 'pending' || !canSubmit) return;
+    if (!editable || !selectedFieldKey) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -457,7 +586,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [allFields, canSubmit, jumpToField, review.status, selectedFieldKey, updateDraft]);
+  }, [allFields, editable, jumpToField, selectedFieldKey, updateDraft]);
 
   const confirmAllHighConfidence = () => {
     setDrafts((prev) => {
@@ -482,19 +611,18 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
   };
 
   const handleApplySelectedTextToField = (selectedText: string, citation: HarnessCitation) => {
-    const targetItem =
-      allFields.find((f) => f.field.fieldKey === selectedFieldKey) ?? allFields[0];
-    if (!targetItem) return;
+    const targetItem = selectedFieldItem;
+    if (!targetItem || !editable) return;
     updateDraft(targetItem.field, {
       value: selectedText,
       action: targetItem.field.origin === 'missing_from_source' ? 'filled' : 'edited',
       overrideCitation: citation,
     });
-    setActiveCitation(citation);
     setBannerMsg(`Filled “${targetItem.field.label}” directly from source selection.`);
   };
 
   const handleDecision = async (decision: 'approved' | 'rejected') => {
+    if (!editable || addingMissed) return;
     setErrorMsg(null);
     setBannerMsg(null);
     const corrections: HarnessFieldCorrectionInput[] = allFields.map(({ viewId, field }) => {
@@ -527,7 +655,10 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
         decision,
         comment: reviewerComment.trim() || undefined,
         corrections,
+        findingDecisions,
+        missedFindings,
       });
+      if (result.review && result.review.status !== 'pending') setSubmittedReview(result.review);
       setBannerMsg(
         decision === 'approved'
           ? result.gateAdvanced
@@ -566,23 +697,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
     }
   };
 
-  const isDecided = review.status !== 'pending';
   const isAwaitingPreGate = !isDecided && Boolean(review.playbookRunId) && !review.gateStepRunId;
-  const activeView = views.find((v) => v.viewId === activeViewId) ?? views[0] ?? null;
-  const selectedFieldItem = allFields.find((f) => f.field.fieldKey === selectedFieldKey) ?? null;
-
-  const filterItems = (items: FlattenedFieldItem[]) =>
-    items.filter(({ field }) => {
-      const diag = explainWhyNeedsReview(
-        field,
-        drafts[field.fieldKey],
-        failedChecksByFieldKey.get(field.fieldKey) ?? [],
-      );
-      if (triageFilter === 'needs_action') return diag.needsAction;
-      if (triageFilter === 'flagged') return diag.severity === 'critical';
-      if (triageFilter === 'verified') return !diag.needsAction;
-      return true;
-    });
 
   const renderFieldInput = (field: HarnessReviewField, draft: FieldDraft) => {
     if (field.inputType === 'select' && field.options && field.options.length > 0) {
@@ -657,6 +772,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
               key={opt.code}
               type="button"
               className={`${styles.reasonChip} ${draft.reasonCode === opt.code ? styles.reasonChipActive : ''}`}
+              disabled={!editable}
               onClick={() => updateDraft(field, { reasonCode: opt.code })}
               data-testid={`review-reason-${field.fieldKey}-${opt.code}`}
             >
@@ -667,6 +783,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
         <input
           className={styles.input}
           value={draft.note}
+          disabled={!editable}
           onChange={(e) => updateDraft(field, { note: e.target.value })}
           placeholder="Optional reviewer note to train the harness..."
           data-testid={`review-note-${field.fieldKey}`}
@@ -679,7 +796,8 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
     const { field } = item;
     const draft = drafts[field.fieldKey] ?? {
       action: field.origin === 'missing_from_source' ? 'filled' : 'confirmed',
-      value: field.origin === 'missing_from_source' || field.value == null ? '' : String(field.value),
+      value:
+        field.origin === 'missing_from_source' || field.value == null ? '' : String(field.value),
       note: '',
       touchedByUser: false,
     };
@@ -694,17 +812,15 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
       diag.severity === 'critical'
         ? styles.dotCritical
         : diag.severity === 'confirmed'
-        ? styles.dotConfirmed
-        : styles.dotAttention;
+          ? styles.dotConfirmed
+          : styles.dotAttention;
 
     return (
       <div
         key={field.fieldKey}
         className={`${styles.fieldCard} ${isSelected ? styles.fieldCardActive : ''}`}
-        onClick={() => {
-          setSelectedFieldKey(field.fieldKey);
-          if (activeCit) setActiveCitation(activeCit);
-        }}
+        onFocus={() => setSelectedId(field.fieldKey)}
+        onClick={() => setSelectedId(field.fieldKey)}
         data-testid={`review-field-${field.fieldKey}`}
       >
         <div className={styles.fieldTop}>
@@ -746,8 +862,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 className={styles.citationBtn}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setSelectedFieldKey(field.fieldKey);
-                  setActiveCitation(activeCit);
+                  setSelectedId(field.fieldKey);
                 }}
                 data-testid={`review-citation-${field.fieldKey}`}
               >
@@ -758,7 +873,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 ) : (
                   <FileText size={12} />
                 )}
-                {formatCitationLabel(activeCit)}
+                {formatCitationLabel(activeCit)} · {citationQuality(activeCit)}
               </button>
             ) : (
               <span className={styles.fieldGroupHint}>
@@ -884,8 +999,8 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                       diag.severity === 'critical'
                         ? styles.dotCritical
                         : diag.severity === 'confirmed'
-                        ? styles.dotConfirmed
-                        : styles.dotAttention;
+                          ? styles.dotConfirmed
+                          : styles.dotAttention;
                     const showReason =
                       draft.action === 'edited' ||
                       draft.action === 'flagged_wrong' ||
@@ -895,10 +1010,8 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                       <React.Fragment key={field.fieldKey}>
                         <tr
                           className={isSelected ? styles.scorecardRowActive : styles.scorecardRow}
-                          onClick={() => {
-                            setSelectedFieldKey(field.fieldKey);
-                            if (activeCit) setActiveCitation(activeCit);
-                          }}
+                          onFocus={() => setSelectedId(field.fieldKey)}
+                          onClick={() => setSelectedId(field.fieldKey)}
                           data-testid={`review-field-${field.fieldKey}`}
                         >
                           <td>
@@ -908,9 +1021,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                                 <div className={styles.fieldLabel}>{field.label}</div>
                                 <div className={styles.fieldGroupHint}>
                                   {sectionLabel}
-                                  {field.exportTarget?.cell
-                                    ? ` · ${field.exportTarget.cell}`
-                                    : ''}
+                                  {field.exportTarget?.cell ? ` · ${field.exportTarget.cell}` : ''}
                                 </div>
                                 <div
                                   className={styles.whyBadge}
@@ -931,8 +1042,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                                 className={styles.citationBtn}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setSelectedFieldKey(field.fieldKey);
-                                  setActiveCitation(activeCit);
+                                  setSelectedId(field.fieldKey);
                                 }}
                                 data-testid={`review-citation-${field.fieldKey}`}
                               >
@@ -943,7 +1053,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                                 ) : (
                                   <FileText size={11} />
                                 )}
-                                {formatCitationLabel(activeCit)}
+                                {formatCitationLabel(activeCit)} · {citationQuality(activeCit)}
                               </button>
                             ) : (
                               <span className={styles.fieldGroupHint}>Uncited</span>
@@ -971,7 +1081,9 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                                   className={`${styles.actionChip} ${draft.action === 'flagged_wrong' ? styles.actionChipActive : ''}`}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    updateDraft(field, { action: 'flagged_wrong' });
+                                    updateDraft(field, {
+                                      action: 'flagged_wrong',
+                                    });
                                   }}
                                   data-testid={`review-flag-${field.fieldKey}`}
                                 >
@@ -1045,7 +1157,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
             type="button"
             className={styles.secondaryBtn}
             onClick={handleSaveGoldenExample}
-            disabled={saveExampleMutation.isPending}
+            disabled={!canSubmit || saveExampleMutation.isPending}
             data-testid="review-save-golden-btn"
           >
             <Sparkles size={14} /> Save Golden Example
@@ -1054,45 +1166,75 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
       </div>
 
       {/* Review Progress & Triage Filter Bar */}
-      <div className={styles.triageStrip} data-testid="review-triage-strip">
-        <div className={styles.triageProgressBlock}>
-          <div className={styles.sectionHeader}>
-            <span className={styles.fieldGroupLabel}>
-              Review Progress: {triageStats.verified} of {triageStats.total} ready ({progressPct}%)
-            </span>
-            {triageStats.needsAction > 0 && (
-              <span className={`${styles.pill} ${styles.pillWarn}`}>
-                {triageStats.needsAction} need attention
+      {viewFields.length > 0 && (
+        <div className={styles.triageStrip} data-testid="review-triage-strip">
+          <div className={styles.triageProgressBlock}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.fieldGroupLabel}>
+                Review Progress: {triageStats.verified} of {triageStats.total} ready ({progressPct}
+                %)
               </span>
-            )}
+              {triageStats.needsAction > 0 && (
+                <span className={`${styles.pill} ${styles.pillWarn}`}>
+                  {triageStats.needsAction} need attention
+                </span>
+              )}
+            </div>
+            <div className={styles.progressTrack}>
+              <div className={styles.progressFill} style={{ width: `${progressPct}%` }} />
+            </div>
           </div>
-          <div className={styles.progressTrack}>
-            <div className={styles.progressFill} style={{ width: `${progressPct}%` }} />
+
+          <div className={styles.chipRow}>
+            {(
+              [
+                {
+                  key: 'needs_action' as const,
+                  label: `Needs Action (${triageStats.needsAction})`,
+                },
+                {
+                  key: 'flagged' as const,
+                  label: `Issues (${triageStats.flagged})`,
+                },
+                {
+                  key: 'verified' as const,
+                  label: `Ready (${triageStats.verified})`,
+                },
+                { key: 'all' as const, label: `All (${triageStats.total})` },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.key}
+                type="button"
+                className={`${styles.reasonChip} ${triageFilter === pill.key ? styles.reasonChipActive : ''}`}
+                onClick={() => setTriageFilter(pill.key)}
+                data-testid={`triage-filter-${pill.key}`}
+              >
+                {pill.label}
+              </button>
+            ))}
           </div>
         </div>
-
-        <div className={styles.chipRow}>
-          {(
-            [
-              { key: 'needs_action' as const, label: `Needs Action (${triageStats.needsAction})` },
-              { key: 'flagged' as const, label: `Issues (${triageStats.flagged})` },
-              { key: 'verified' as const, label: `Ready (${triageStats.verified})` },
-              { key: 'all' as const, label: `All (${triageStats.total})` },
-            ] as const
-          ).map((pill) => (
-            <button
-              key={pill.key}
-              type="button"
-              className={`${styles.reasonChip} ${triageFilter === pill.key ? styles.reasonChipActive : ''}`}
-              onClick={() => setTriageFilter(pill.key)}
-              data-testid={`triage-filter-${pill.key}`}
-            >
-              {pill.label}
-            </button>
-          ))}
+      )}
+      {!isDecided && unresolvedCritical.length > 0 && (
+        <div className={styles.groupBannerMissing}>
+          <strong>
+            {unresolvedCritical.length} unresolved critical{' '}
+            {unresolvedCritical.length === 1 ? 'finding' : 'findings'}
+          </strong>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            data-testid="review-next-critical-finding"
+            onClick={() => {
+              setActiveViewId(unresolvedCritical[0].viewId);
+              setSelectedId(unresolvedCritical[0].findingId);
+            }}
+          >
+            Review critical finding
+          </button>
         </div>
-      </div>
-
+      )}
       {isAwaitingPreGate && (
         <div className={styles.quoteBox} data-testid="review-awaiting-pregate-banner">
           You can approve this review when the playbook reaches its approval step.
@@ -1119,9 +1261,29 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
           mcpReferences={mcpReferences}
           activeCitation={activeCitation}
           selectedFieldLabel={selectedFieldItem?.field.label ?? null}
-          onSelectField={jumpToField}
+          onSelectField={(key) => {
+            for (const v of views) {
+              if (v.kind !== 'findings') continue;
+              const finding = v.items.find(
+                (f) => JSON.stringify(['finding', v.viewId, f.findingId]) === key,
+              );
+              if (finding) {
+                setActiveViewId(v.viewId);
+                setSelectedId(finding.findingId);
+                return;
+              }
+            }
+            const missedIndex = missedFindings.findIndex((_, i) => key === `missed:${i}`);
+            if (missedIndex >= 0) {
+              setActiveViewId('__missed');
+              setSelectedId(String(missedIndex));
+            } else {
+              setTriageFilter('all');
+              jumpToField(key);
+            }
+          }}
           onApplySelectedTextToField={
-            !isDecided && canSubmit ? handleApplySelectedTextToField : undefined
+            editable && selectedFieldItem ? handleApplySelectedTextToField : undefined
           }
         />
 
@@ -1145,7 +1307,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 key={v.viewId}
                 type="button"
                 className={`${styles.subTab} ${activeViewId === v.viewId ? styles.subTabActive : ''}`}
-                onClick={() => setActiveViewId(v.viewId)}
+                onClick={() => openView(v.viewId)}
                 data-testid={`review-view-tab-${v.viewId}`}
               >
                 {v.title}
@@ -1155,14 +1317,86 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
               <button
                 type="button"
                 className={`${styles.subTab} ${activeViewId === '__summary' ? styles.subTabActive : ''}`}
-                onClick={() => setActiveViewId('__summary')}
+                onClick={() => openView('__summary')}
                 data-testid="review-view-tab-summary"
               >
                 {pkg.summaryTitle?.trim() || 'Summary'}
               </button>
             )}
+            {(editable || missedFindings.length > 0) && (
+              <button
+                type="button"
+                data-testid="review-view-tab-missed"
+                className={`${styles.subTab} ${activeViewId === '__missed' ? styles.subTabActive : ''}`}
+                onClick={() => {
+                  openView('__missed');
+                  if (!missedFindings.length && editable) setAddingMissed(true);
+                }}
+              >
+                {missedFindings.length
+                  ? `Missed findings (${missedFindings.length})`
+                  : 'Add missed finding'}
+              </button>
+            )}
           </div>
 
+          <div hidden={activeViewId !== '__missed'}>
+            <div className={styles.section}>
+              {missedFindings.map((item, i) => (
+                <div key={i} className={styles.fieldCard}>
+                  <strong>{item.title}</strong>
+                  <span>{item.severity} · Added by reviewer</span>
+                  <button
+                    type="button"
+                    className={styles.citationBtn}
+                    data-testid={`review-missed-citation-${i}`}
+                    onClick={() => setSelectedId(String(i))}
+                  >
+                    {formatCitationLabel(item.citation)} · {citationQuality(item.citation)}
+                  </button>
+                  <blockquote className={styles.quoteBox}>{item.citation.verbatimQuote}</blockquote>
+                  {editable && (
+                    <button
+                      type="button"
+                      className={styles.actionChip}
+                      data-testid={`review-missed-remove-${i}`}
+                      onClick={() => {
+                        setSelectedId(null);
+                        setMissedDrafts((prev) => prev.filter((_, n) => n !== i));
+                      }}
+                    >
+                      Remove missed finding
+                    </button>
+                  )}
+                </div>
+              ))}
+              {editable &&
+                (addingMissed ? (
+                  <MissedFindingForm
+                    data-testid="review-missed-finding-form"
+                    files={pkg.sourceFiles}
+                    onCancel={() => setAddingMissed(false)}
+                    onAdd={(item) => {
+                      setSelectedId(String(missedDrafts.length));
+                      setMissedDrafts((prev) => [...prev, item]);
+                      setAddingMissed(false);
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    data-testid="review-missed-add"
+                    onClick={() => {
+                      setSelectedId(null);
+                      setAddingMissed(true);
+                    }}
+                  >
+                    Add another missed finding
+                  </button>
+                ))}
+            </div>
+          </div>
           {activeViewId === '__summary' ? (
             <div className={styles.markdownDocSurface} data-testid="review-summary-markdown">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{pkg.summaryMarkdown}</ReactMarkdown>
@@ -1208,53 +1442,28 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
             </div>
           ) : activeView?.kind === 'findings' ? (
             <div className={styles.section}>
-              {activeView.items.map((finding) => (
-                <div
+              {findings.length === 0 && <p>No findings were flagged in this view.</p>}
+              {findings.map((finding) => (
+                <FindingCard
                   key={finding.findingId}
-                  className={styles.fieldCard}
-                  onClick={() => finding.citation && setActiveCitation(finding.citation)}
                   data-testid={`review-finding-${finding.findingId}`}
-                >
-                  <div className={styles.fieldTop}>
-                    <div className={styles.fieldLabelRow}>
-                      <span
-                        className={`${styles.statusDot} ${
-                          finding.severity === 'critical' || finding.severity === 'high'
-                            ? styles.dotCritical
-                            : finding.status === 'pass'
-                            ? styles.dotConfirmed
-                            : styles.dotAttention
-                        }`}
-                      />
-                      <strong>{finding.title}</strong>
-                    </div>
-                    <span
-                      className={`${styles.pill} ${
-                        finding.severity === 'critical' || finding.severity === 'high'
-                          ? styles.pillError
-                          : finding.severity === 'medium'
-                          ? styles.pillWarn
-                          : ''
-                      }`}
-                    >
-                      {finding.severity} · {finding.status}
-                    </span>
-                  </div>
-                  <p className={styles.cardDesc}>{finding.detail}</p>
-                  {finding.citation && (
-                    <button
-                      type="button"
-                      className={styles.citationBtn}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveCitation(finding.citation!);
-                      }}
-                      data-testid={`review-finding-citation-${finding.findingId}`}
-                    >
-                      <FileText size={12} /> {formatCitationLabel(finding.citation)}
-                    </button>
-                  )}
-                </div>
+                  finding={finding}
+                  viewId={activeViewId}
+                  decision={decisionsById.get(finding.findingId)}
+                  editable={editable}
+                  finalized={isDecided}
+                  selected={selectedFinding?.findingId === finding.findingId}
+                  citationLabel={finding.citation && formatCitationLabel(finding.citation)}
+                  onSelect={() => setSelectedId(finding.findingId)}
+                  onChange={(decision) => {
+                    setDecisionDrafts((prev) => [
+                      ...prev.filter(
+                        (d) => d.viewId !== decision.viewId || d.findingId !== decision.findingId,
+                      ),
+                      decision,
+                    ]);
+                  }}
+                />
               ))}
             </div>
           ) : null}
@@ -1271,7 +1480,8 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                       : styles.pillWarn
                   }`}
                 >
-                  {review.promptfooSummary.passedChecks}/{review.promptfooSummary.totalChecks} passed
+                  {review.promptfooSummary.passedChecks}/{review.promptfooSummary.totalChecks}{' '}
+                  passed
                 </span>
               </div>
               {review.promptfooSummary.checks.map((c) => (
@@ -1304,10 +1514,15 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
 
           {!isDecided && canSubmit && (
             <div className={styles.cardFooter}>
+              {addingMissed && (
+                <span className={styles.fieldGroupHint}>
+                  Save or cancel the missed finding before submitting.
+                </span>
+              )}
               <button
                 type="button"
                 className={styles.dangerBtn}
-                disabled={submitMutation.isPending}
+                disabled={submitMutation.isPending || addingMissed}
                 onClick={() => handleDecision('rejected')}
                 data-testid="review-reject-btn"
               >
@@ -1316,7 +1531,7 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
               <button
                 type="button"
                 className={styles.primaryBtn}
-                disabled={submitMutation.isPending || isAwaitingPreGate}
+                disabled={submitMutation.isPending || isAwaitingPreGate || addingMissed}
                 onClick={() => handleDecision('approved')}
                 data-testid="review-approve-btn"
               >
@@ -1324,8 +1539,8 @@ export const LearningHarnessReviewView: React.FC<Props> = ({
                 {submitMutation.isPending
                   ? 'Submitting...'
                   : isAwaitingPreGate
-                  ? 'Waiting for approval step'
-                  : 'Approve review'}
+                    ? 'Waiting for approval step'
+                    : 'Approve review'}
               </button>
             </div>
           )}

@@ -19,6 +19,7 @@ import type {
   HarnessCitation,
   HarnessSourceFileMeta,
 } from '../../shared/types/learningHarness';
+import { citationFile, groundCitation, quoteRange } from '../../shared/learningHarnessEvidence';
 import {
   harnessSourceFileUrl,
   useHarnessKnowledgeFile,
@@ -74,15 +75,14 @@ type DocRenderFormat = 'visual' | 'text';
 type MinimapFilter = 'all' | 'critical' | 'attention';
 
 function renderHighlightedText(text: string, quote?: string | null) {
-  if (!quote || quote.trim().length < 6) return text;
-  const needle = quote.trim().slice(0, 120);
-  const idx = text.toLowerCase().indexOf(needle.toLowerCase());
-  if (idx === -1) return text;
+  const range = quoteRange(text, quote ?? undefined);
+  if (!range) return text;
+  const [idx, end] = range;
   return (
     <>
       {text.slice(0, idx)}
-      <mark className={styles.highlightMark}>{text.slice(idx, idx + needle.length)}</mark>
-      {text.slice(idx + needle.length)}
+      <mark className={styles.highlightMark}>{text.slice(idx, end)}</mark>
+      {text.slice(end)}
     </>
   );
 }
@@ -129,10 +129,19 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
       ? activeCitation.repoPath ?? null
       : repoReferences[0]?.repoPath ?? null,
   );
-  const [capturedSelection, setCapturedSelection] = useState<string | null>(null);
+  const [capturedSelection, setCapturedSelection] = useState<HarnessCitation | null>(null);
 
-  // Sync viewer whenever the user clicks a citation in the right-hand deliverable pane
+  const sourcePagesQuery = useHarnessSourcePages(project, playbookRunId, {
+    file: selectedFile,
+    page: submittedSearch ? undefined : pageNumber,
+    search: submittedSearch || undefined,
+  });
+  const files = sourcePagesQuery.data?.files.length ? sourcePagesQuery.data.files : sourceFiles;
+  const uploaded = activeCitation?.sourceType === 'uploaded-document' ? activeCitation : null;
+  const citedFile = uploaded ? citationFile(uploaded, files)?.fileName : undefined;
+
   React.useEffect(() => {
+    setCapturedSelection(null);
     if (!activeCitation) return;
     if (activeCitation.sourceType === 'repo-file') {
       setEvidenceMode('repo');
@@ -141,30 +150,17 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
       setEvidenceMode('mcp');
     } else {
       setEvidenceMode('document');
-      if (activeCitation.fileName) setSelectedFile(activeCitation.fileName);
-      if (activeCitation.pageNum) {
-        setPageNumber(activeCitation.pageNum);
-        setPageJumpInput(String(activeCitation.pageNum));
-      }
+      setSelectedFile(citedFile);
+      setPageNumber(activeCitation.pageNum ?? 1);
+      setPageJumpInput(String(activeCitation.pageNum ?? 1));
       setSubmittedSearch('');
     }
-  }, [activeCitation]);
-
-  const sourcePagesQuery = useHarnessSourcePages(project, playbookRunId, {
-    file: selectedFile,
-    page: pageNumber,
-    search: submittedSearch || undefined,
-  });
-
-  const files = useMemo(
-    () => (sourcePagesQuery.data?.files.length ? sourcePagesQuery.data.files : sourceFiles),
-    [sourcePagesQuery.data?.files, sourceFiles],
-  );
+  }, [activeCitation, citedFile]);
 
   const activeFileMeta = useMemo(() => {
     if (!files.length) return null;
-    return files.find((f) => f.fileName === selectedFile) ?? files[0];
-  }, [files, selectedFile]);
+    return files.find((f) => f.fileName === selectedFile) ?? (!uploaded && !selectedFile ? files[0] : null);
+  }, [files, selectedFile, uploaded]);
 
   const isPdf = Boolean(
     activeFileMeta &&
@@ -184,20 +180,27 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
     evidenceMode === 'repo' ? selectedRepoPath : null,
   );
 
-  const totalPages = pdfPageCount ?? sourcePagesQuery.data?.totalPages ?? activeFileMeta?.totalPages ?? 1;
-  const activePage = sourcePagesQuery.data?.pages[0] ?? null;
+  const totalPages = pdfPageCount ?? (activeFileMeta?.totalPages || 1);
+  const pages = sourcePagesQuery.data?.pages ?? [];
+  const activePage = pages.find((p) => p.file === activeFileMeta?.fileName && p.pageNum === pageNumber);
+  const viewingCitation = Boolean(evidenceMode === 'document' && citedFile && citedFile === activeFileMeta?.fileName &&
+    uploaded?.pageNum === pageNumber && !submittedSearch);
+  const activeQuote = viewingCitation ? uploaded?.verbatimQuote : undefined;
+  const quality = uploaded && viewingCitation ? groundCitation(uploaded, files, pages).matchQuality : undefined;
+  React.useEffect(() => { setPdfPageCount(null); }, [activeFileMeta?.fileIndex]);
+  React.useEffect(() => { setCapturedSelection(null); }, [selectedFieldLabel, evidenceMode, selectedFile, selectedRepoPath, pageNumber, submittedSearch]);
 
   // Group hotspots by page for the active file so the minimap gives instant full-doc X-ray vision
   const fileHotspots = useMemo(() => {
     const fileName = activeFileMeta?.fileName;
     const relevant = fileName
-      ? hotspots.filter((h) => !h.fileName || h.fileName === fileName)
-      : hotspots;
+      ? hotspots.filter((h) => h.fileName === fileName || (!h.fileName && files.length === 1))
+      : [];
     return relevant.filter((h) => {
       if (minimapFilter === 'all') return true;
       return h.severity === minimapFilter;
     });
-  }, [hotspots, activeFileMeta?.fileName, minimapFilter]);
+  }, [hotspots, activeFileMeta?.fileName, files.length, minimapFilter]);
 
   const uniquePageMarkers = useMemo(() => {
     const byPage = new Map<
@@ -239,31 +242,26 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
     setSubmittedSearch('');
   };
 
-  const handleTextCaptureFromDom = () => {
+  const captureText = (text: string, citation: HarnessCitation) => {
+    setCapturedSelection({ ...citation, verbatimQuote: text });
+  };
+  const uploadedLocation = (page?: number): HarnessCitation => ({
+    sourceType: 'uploaded-document', fileIndex: activeFileMeta?.fileIndex, fileName: activeFileMeta?.fileName,
+    pageNum: page,
+  });
+  const handleTextCaptureFromDom = (event: React.MouseEvent, citation: HarnessCitation) => {
     if (typeof window === 'undefined') return;
-    const sel = window.getSelection()?.toString().trim() ?? '';
-    if (sel.length >= 2) {
-      setCapturedSelection(sel);
+    const selection = window.getSelection();
+    const text = selection?.toString().trim();
+    if (text && text.length >= 2 && selection && event.currentTarget.contains(selection.anchorNode) &&
+      event.currentTarget.contains(selection.focusNode)) {
+      captureText(text, citation);
     }
   };
 
   const applyCapturedSelection = () => {
-    if (!capturedSelection || !onApplySelectedTextToField) return;
-    const citation: HarnessCitation =
-      evidenceMode === 'repo' && selectedRepoPath
-        ? {
-            sourceType: 'repo-file',
-            repoPath: selectedRepoPath,
-            verbatimQuote: capturedSelection,
-          }
-        : {
-            sourceType: 'uploaded-document',
-            fileIndex: activeFileMeta?.fileIndex ?? 0,
-            fileName: activeFileMeta?.fileName,
-            pageNum: pageNumber,
-            verbatimQuote: capturedSelection,
-          };
-    onApplySelectedTextToField(capturedSelection, citation);
+    if (!capturedSelection?.verbatimQuote || !onApplySelectedTextToField) return;
+    onApplySelectedTextToField(capturedSelection.verbatimQuote, capturedSelection);
     setCapturedSelection(null);
   };
 
@@ -370,8 +368,8 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
           <div className={styles.selectionPreview}>
             <Sparkles size={13} />
             <span>
-              Selected: “{capturedSelection.slice(0, 90)}
-              {capturedSelection.length > 90 ? '…' : ''}”
+              Selected: “{capturedSelection.verbatimQuote?.slice(0, 90)}
+              {(capturedSelection.verbatimQuote?.length ?? 0) > 90 ? '…' : ''}”
             </span>
           </div>
           <div className={styles.actionGroup}>
@@ -397,9 +395,19 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
       )}
 
       {/* 3. Active Citation Callout */}
-      {activeCitation?.verbatimQuote && (
+      {uploaded && evidenceMode === 'document' && !citedFile && (
+        <div className={styles.quoteBox}>The cited document could not be identified.</div>
+      )}
+      {uploaded && evidenceMode === 'document' && citedFile && !uploaded.pageNum && (
+        <div className={styles.quoteBox}>No source page was cited.</div>
+      )}
+      {viewingCitation && quality === 'page-only' && (
+        <div className={styles.quoteBox}>Page reference only · No excerpt was supplied.</div>
+      )}
+      {(activeQuote || (activeCitation?.sourceType === 'repo-file' && evidenceMode === 'repo' && activeCitation.repoPath === selectedRepoPath && activeCitation.verbatimQuote)
+        || (activeCitation?.sourceType === 'mcp-reference' && evidenceMode === 'mcp' && activeCitation.verbatimQuote)) && (
         <div className={styles.quoteBox} data-testid="review-active-quote">
-          <strong>Cited excerpt:</strong> “{activeCitation.verbatimQuote}”
+          <strong>{uploaded ? (quality === 'exact' ? 'Exact text match:' : 'Possible match · unverified excerpt:') : 'Cited excerpt:'}</strong> “{activeCitation?.verbatimQuote}”
         </div>
       )}
 
@@ -422,7 +430,7 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
 
           <div
             className={styles.markdownDocSurface}
-            onMouseUp={handleTextCaptureFromDom}
+            onMouseUp={(e) => selectedRepoPath && handleTextCaptureFromDom(e, { sourceType: 'repo-file', repoPath: selectedRepoPath })}
           >
             {repoFileQuery.isLoading ? (
               <div className={styles.emptyState}>Loading repository file...</div>
@@ -461,8 +469,10 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
                   {ref.toolName && <span className={styles.pill}>Tool: {ref.toolName}</span>}
                   {ref.recordLabel && <span className={styles.pill}>{ref.recordLabel}</span>}
                 </div>
-                <div className={styles.sourcePageText} onMouseUp={handleTextCaptureFromDom}>
-                  {ref.quote || 'Reference verified via connected MCP server.'}
+                <div className={styles.sourcePageText} onMouseUp={(e) => handleTextCaptureFromDom(e, {
+                  sourceType: 'mcp-reference', mcpServerName: ref.serverName, toolName: ref.toolName, recordLabel: ref.recordLabel,
+                })}>
+                  {ref.quote || 'No excerpt supplied.'}
                 </div>
               </div>
             ))
@@ -644,7 +654,7 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
                       </div>
                       <div
                         className={styles.sourcePageText}
-                        onMouseUp={handleTextCaptureFromDom}
+                        onMouseUp={(e) => handleTextCaptureFromDom(e, { sourceType: 'uploaded-document', fileName: p.file, pageNum: p.pageNum })}
                       >
                         {renderHighlightedText(p.text.slice(0, 900), submittedSearch)}
                       </div>
@@ -653,19 +663,20 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
                 </div>
               ) : isPdf && docFormat === 'visual' && playbookRunId && activeFileMeta ? (
                 <LearningHarnessPdfCanvas
+                  key={activeFileMeta.fileIndex}
                   fileUrl={harnessSourceFileUrl(project, playbookRunId, activeFileMeta.fileIndex)}
                   pageNum={pageNumber}
-                  activeQuote={activeCitation?.verbatimQuote}
+                  activeQuote={activeQuote}
                   pageCitations={pagePdfOverlays}
                   onNumPagesLoaded={setPdfPageCount}
                   onSelectField={onSelectField}
-                  onTextSelected={setCapturedSelection}
+                  onTextSelected={(text) => captureText(text, uploadedLocation(pageNumber))}
                   onFallbackToText={() => setDocFormat('text')}
                 />
               ) : isDocx && docFormat === 'visual' ? (
                 <div
                   className={styles.markdownDocSurface}
-                  onMouseUp={handleTextCaptureFromDom}
+                  onMouseUp={(e) => handleTextCaptureFromDom(e, uploadedLocation())}
                   data-testid="review-docx-html-preview"
                 >
                   {docxHtmlQuery.isLoading ? (
@@ -686,10 +697,10 @@ export const LearningHarnessEvidenceViewer: React.FC<Props> = ({
               ) : activePage ? (
                 <div
                   className={styles.sourcePageText}
-                  onMouseUp={handleTextCaptureFromDom}
+                  onMouseUp={(e) => handleTextCaptureFromDom(e, uploadedLocation(pageNumber))}
                   data-testid="review-source-page-text"
                 >
-                  {renderHighlightedText(activePage.text, activeCitation?.verbatimQuote)}
+                  {renderHighlightedText(activePage.text, activeQuote)}
                 </div>
               ) : (
                 <div className={styles.emptyState}>

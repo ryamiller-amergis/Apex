@@ -3,6 +3,7 @@ import { apiFetch } from '../utils/apiFetch';
 import type {
   HarnessEvalRunRecord,
   HarnessFieldCorrectionInput,
+  HarnessFindingFeedback,
   HarnessKnowledgeResponse,
   HarnessOverviewResponse,
   HarnessReviewRecord,
@@ -163,10 +164,8 @@ export function useSubmitHarnessReview(project: string) {
   return useMutation({
     mutationFn: ({
       reviewId,
-      decision,
-      comment,
-      corrections,
-    }: {
+      ...submission
+    }: HarnessFindingFeedback & {
       reviewId: string;
       decision: 'approved' | 'rejected';
       comment?: string;
@@ -179,7 +178,7 @@ export function useSubmitHarnessReview(project: string) {
       }>(`/api/learning-harness/reviews/${encodeURIComponent(reviewId)}/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project, decision, comment, corrections }),
+        body: JSON.stringify({ ...submission, project }),
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: learningHarnessKeys.all });

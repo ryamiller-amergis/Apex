@@ -56,7 +56,7 @@ describe('building reviews from verification results', () => {
       expect.objectContaining({ title: 'Handoff review — Review Sheet', rows: [
         expect.objectContaining({ field: expect.objectContaining({
           value: '20 rule matches across 20 pages',
-          citation: expect.objectContaining({ pageNum: 1, verbatimQuote: 'Handoff entry 1' }),
+          citation: expect.objectContaining({ pageNum: 1, matchQuality: 'page-only', verbatimQuote: undefined }),
         }) }),
       ] }),
       expect.objectContaining({ title: 'Handoff findings', items: [
@@ -79,6 +79,72 @@ describe('building reviews from verification results', () => {
     const review = await build([['deterministic-verify', output]]);
     const view = review.views.find((v): v is HarnessFindingsView => v.kind === 'findings');
     expect(view?.items.map((f) => f.severity)).toEqual(['low', 'medium', 'high', 'critical']);
+  });
+
+  const uploads = {
+    files: [{ label: 'one.txt' }, { label: 'two.txt' }],
+    pages: [
+      { file: 'one.txt', pageNum: 1, text: 'First document only.' },
+      { file: 'two.txt', pageNum: 1, text: 'Handoff\n  confirmed.' },
+      { file: 'two.txt', pageNum: 2, text: 'Second page only.' },
+    ],
+  };
+  it.each([
+    ['two.txt', 1, 'handoff CONFIRMED.', 'exact', 1],
+    ['two.txt', 1, 'First document only.', 'possible', 1],
+    ['two.txt', 1, 'Second page only.', 'possible', 1],
+    ['two.txt', 1, undefined, 'page-only', 1],
+    [undefined, 1, 'First document only.', 'possible', undefined],
+    ['unknown.txt', 1, 'First document only.', 'possible', undefined],
+  ])('checks extracted quotes on their own document and page (%s %s %s)', async (fileName, pageNum, verbatimQuote, matchQuality, fileIndex) => {
+    const review = await build([['ingest-documents', uploads], ['cursor-agent', {
+      extractedFields: { handoff: { value: 'yes', fileName, pageNum, verbatimQuote } },
+    }]]);
+    const sheet = review.views.find((v): v is HarnessSheetView => v.kind === 'sheet');
+    expect(sheet?.rows[0].field.citation).toMatchObject({ matchQuality, verbatimQuote });
+    expect(sheet?.rows[0].field.citation?.fileIndex).toBe(fileIndex);
+  });
+
+  it('rechecks explicit findings even if their supplied quality says exact', async () => {
+    const explicit = {
+      schemaVersion: 'review_package@1', sourceFiles: [], views: [{ kind: 'findings', items: [
+        { citation: { sourceType: 'uploaded-document', fileIndex: 1, pageNum: 1, verbatimQuote: 'First document only.', matchQuality: 'exact' } },
+        { citation: { sourceType: 'uploaded-document', fileIndex: 1, pageNum: 1, verbatimQuote: 'Handoff confirmed.' } },
+      ] }],
+    };
+    const review = await build([['ingest-documents', uploads], ['cursor-agent', { reviewPackage: explicit }]]);
+    const findings = review.views[0] as HarnessFindingsView;
+    expect(findings.items.map((f) => f.citation?.matchQuality)).toEqual(['possible', 'exact']);
+    const unseen = await build([['cursor-agent', { reviewPackage: explicit }]]);
+    expect((unseen.views[0] as HarnessFindingsView).items[0].citation?.matchQuality).toBe('possible');
+  });
+
+  it('distinguishes a verifier excerpt from a page reference with ambiguous document identity', async () => {
+    const report = await build([['ingest-documents', uploads], ['deterministic-verify', {
+      uncitedHighRiskPages: [{ file: 'two.txt', pageNum: 1, categories: ['handoff'], snippet: 'Handoff confirmed.' }],
+    }]]);
+    const finding = report.views.find((v): v is HarnessFindingsView => v.kind === 'findings')!.items[0];
+    expect(finding.citation).toMatchObject({ fileIndex: 1, matchQuality: 'exact' });
+    const aggregate = await build([['ingest-documents', uploads], ['deterministic-verify', {
+      categoryCounts: [{ id: 'handoff', totalHits: 1, samplePages: [1] }],
+    }]]);
+    const citation = aggregate.views.find((v): v is HarnessFindingsView => v.kind === 'findings')!.items[0].citation;
+    expect(citation).toMatchObject({ pageNum: 1, matchQuality: 'page-only' });
+    expect(citation?.fileIndex).toBeUndefined();
+    expect(citation?.fileName).toBeUndefined();
+    expect(citation?.verbatimQuote).toBeUndefined();
+  });
+
+  it('resolves explicit package file indices before checking the ingested pages', async () => {
+    const report = await build([['ingest-documents', uploads], ['cursor-agent', { reviewPackage: {
+      schemaVersion: 'review_package@1', sourceFiles: [{ fileIndex: 0, fileName: 'two.txt' }],
+      views: [{ kind: 'findings', items: [{ citation: {
+        sourceType: 'uploaded-document', fileIndex: 0, pageNum: 1, verbatimQuote: 'Handoff confirmed.',
+      } }] }],
+    } }]]);
+    expect((report.views[0] as HarnessFindingsView).items[0].citation).toMatchObject({
+      fileName: 'two.txt', fileIndex: 1, matchQuality: 'exact',
+    });
   });
 
   it('reads legacy matchedPages and uses neutral defaults without title overrides', async () => {
