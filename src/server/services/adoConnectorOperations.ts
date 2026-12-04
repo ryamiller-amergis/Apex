@@ -338,8 +338,8 @@ function writeMethod(value: string): AdoMethod {
 }
 
 /**
- * Operations that change Azure DevOps. The catalog marks each `write`, so the guard asks for an
- * approval gate before them and the project must allow them (`playbookConnectorWriteAllowList`).
+ * Operations that change Azure DevOps. The catalog marks each `write`, so the guard requires an
+ * approval gate upstream of them.
  */
 export const ADO_WRITE_OPERATIONS: Readonly<Record<string, AdoOperation>> = {
   'create-work-item': async ({ project, parameters }) => {
