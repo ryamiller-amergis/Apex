@@ -150,6 +150,15 @@ const isPlanningTab = (value: string | undefined): value is PlanningTab => (
   value !== undefined && PLANNING_TABS.includes(value as PlanningTab)
 );
 
+/** Decodes a URL path segment, returning null when the percent-encoding is malformed. */
+function decodePathSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 function DocumentProjectOpening({ label }: { label: string }) {
   return (
     <div className="loading-overlay" role="status" aria-live="polite" {...{ 'data-testid': 'document-project-opening' }}>
@@ -1636,11 +1645,11 @@ function App() {
                   const segments = location.pathname.split('/').filter(Boolean);
                   const initialRunId =
                     segments[0] === 'learning-harness' && segments[1] === 'runs' && segments[2]
-                      ? decodeURIComponent(segments[2])
+                      ? decodePathSegment(segments[2])
                       : null;
                   const initialReviewId =
                     segments[0] === 'learning-harness' && segments[1] === 'reviews' && segments[2]
-                      ? decodeURIComponent(segments[2])
+                      ? decodePathSegment(segments[2])
                       : null;
                   return (
                     <LearningHarnessPage
