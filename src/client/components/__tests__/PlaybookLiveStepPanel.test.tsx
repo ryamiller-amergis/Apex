@@ -110,6 +110,18 @@ describe('PlaybookLiveStepPanel', () => {
     expect(mockTurn.mutate).toHaveBeenCalledTimes(1);
   });
 
+  it('lets the initiator answer a gate handoff without showing a second approval', () => {
+    renderPanel(agentStep({ outputInline: {
+      threadId: 'thread-1', assigneeUserId: 'user-1', turnCount: 1, handoffToGate: 'approve',
+    } }));
+    expect(screen.getByTestId('playbook-interactive-asking')).toHaveTextContent('Reply to the agent');
+    expect(screen.queryByTestId('playbook-interactive-approve')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('playbook-interactive-reject')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('playbook-interactive-message'), { target: { value: 'Include CSV.' } });
+    fireEvent.click(screen.getByTestId('playbook-interactive-send'));
+    expect(mockTurn.mutate).toHaveBeenCalledWith('Include CSV.', expect.anything());
+  });
+
   it('says the agent is starting instead of showing a queued agent', () => {
     renderPanel(agentStep());
     openLog();

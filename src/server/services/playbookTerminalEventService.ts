@@ -104,8 +104,7 @@ export async function handleTerminalAgentRunEvent(
 
   // An Agent task is one step type. Only the draft on its row says it is a chat with an assignee.
   if (isInteractiveAgentTaskRow(step.stepType, step.outputInline)) {
-    // A finished turn stays on the step. Advancing here would complete the Playbook early.
-    await recordInteractiveTurnFinished({
+    const turn = await recordInteractiveTurnFinished({
       stepRunId: step.id,
       agentRunId: event.runId,
       threadId: event.threadId,
@@ -113,6 +112,10 @@ export async function handleTerminalAgentRunEvent(
         ? undefined
         : `Agent run ${event.runId} ended as ${event.status}.`,
     });
+    if (turn === 'handed-off') {
+      await advanceRun(step.runId, step.stepId);
+      return { handled: 'resumed', stepRunId: step.id };
+    }
     return { handled: 'already-moved', stepRunId: step.id };
   }
 

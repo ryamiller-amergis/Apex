@@ -1,0 +1,237 @@
+import { randomUUID } from 'node:crypto';
+import express from 'express';
+import pg from 'pg';
+import request from 'supertest';
+import { getSuperAdminEmails } from '../../src/server/utils/superAdmin';
+import { createScratchDatabase, type ScratchDatabase } from './support/scratch-db';
+
+// Keep the real queue, step adapters, output bindings, notifications, and workflow checkpoints.
+// The test supplies worker replies and terminal events; it does not start a Cursor worker.
+const replies = new Map<string, string>();
+jest.mock('../../src/server/services/chatAgentService', () => ({
+  createThread: async () => ({ id: randomUUID(), workspaceDir: 'mock-cursor-workspace' }),
+  getThread: async (id: string) => ({ messages: [{ role: 'agent', text: replies.get(id) ?? '' }] }),
+  hydrateThread: async () => undefined,
+  isOutputWorkspaceReadable: () => true,
+  readOutputValidationScorecard: () => null,
+  readOutputValidationScorecardMd: () => null,
+}));
+jest.mock('../../src/server/services/admissionGovernorService', () => ({ runAdmissionCycle: jest.fn() }));
+jest.mock('../../src/server/services/cursorCloudAgentClient', () => ({
+  launchCloudAgent: jest.fn(),
+  getCloudAgentRun: jest.fn(),
+}));
+jest.mock('../../src/server/services/skillCatalogGitHub', () => ({ getPullRequestStatus: async () => 'open' }));
+jest.mock('../../src/server/services/teamsBotService', () => ({ sendTeamsNotification: jest.fn() }));
+jest.mock('../../src/server/services/telemetry', () => ({ trackEvent: jest.fn(), trackAgentError: jest.fn() }));
+
+const project = 'Requirement workflow';
+const user = 'requirement-test-user';
+const repo = 'example/requirement';
+const issue = { title: 'Export filtered releases', body: 'Export only releases matching the selected filters.' };
+const child = { title: 'Handle empty exports', body: 'Include the header even when there are no matches.' };
+const spec = 'Specification: preserve the selected release filters.';
+const plan = 'Plan: test both matching releases and an empty export.';
+const issueUrl = (number: number) => `https://github.com/${repo}/issues/${number}`;
+const prUrl = `https://github.com/${repo}/pull/503`;
+
+let scratch: ScratchDatabase;
+let client: pg.Client;
+let pool: pg.Pool;
+let engine: typeof import('../../src/server/services/playbookEngine/runtime');
+let events: typeof import('../../src/server/services/playbookTerminalEventService');
+let advance: typeof import('../../src/server/services/playbookAdvanceService');
+let cloud: typeof import('../../src/server/services/cloudAgentService');
+let cursor: jest.Mocked<typeof import('../../src/server/services/cursorCloudAgentClient')>;
+let definitionId: string;
+const app = express();
+const github = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
+const oldFetch = global.fetch;
+const oldToken = process.env.GITHUB_TOKEN;
+const oldDatabaseUrl = process.env.DATABASE_URL;
+
+async function post(path: string, body: Record<string, unknown>, status: number) {
+  const response = await request(app).post(path).send({ project, ...body });
+  if (response.status !== status) throw new Error(`POST ${path}: ${response.status} ${response.text}`);
+  return response.body;
+}
+
+beforeAll(async () => {
+  scratch = await createScratchDatabase('reqtopr');
+  process.env.DATABASE_URL = scratch.connectionString;
+  process.env.GITHUB_TOKEN = 'fake-test-token';
+  global.fetch = github;
+  client = new pg.Client({ connectionString: scratch.connectionString });
+  await client.connect();
+  // Load the app after selecting the disposable database; Drizzle binds its pool on import.
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  pool = require('../../src/server/db').default;
+  engine = require('../../src/server/services/playbookEngine/runtime');
+  events = require('../../src/server/services/playbookTerminalEventService');
+  advance = require('../../src/server/services/playbookAdvanceService');
+  cloud = require('../../src/server/services/cloudAgentService');
+  cursor = require('../../src/server/services/cursorCloudAgentClient');
+  const router = require('../../src/server/routes/playbooks').default;
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const email = getSuperAdminEmails()[0];
+  app.use(express.json(), (req, _res, next) => {
+    req.user = { profile: { oid: user, upn: email } };
+    next();
+  }, router);
+  await client.query('INSERT INTO app_users (oid,display_name,email) VALUES ($1,$1,$2)', [user, email]);
+  await client.query(`INSERT INTO project_menu_settings (project,enabled_views) VALUES ($1,'["playbooks"]')`, [project]);
+  // Installing an editable draft does not launch a cloud agent or require a delivery repository.
+  await client.query(`UPDATE feature_flags SET enabled=false WHERE key='my-work-cloud-agent'`);
+  const installed = await post('/templates/agent-skills-to-pr/install', {}, 201);
+  expect(installed.definition.templateVersion).toBe(2);
+  definitionId = installed.definition.id;
+  const settings = await client.query(`INSERT INTO project_skill_settings
+    (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)
+    VALUES ($1,'github',$2,'main','Issue target',true) RETURNING id`, [project, repo]);
+  await client.query(`INSERT INTO project_cloud_agent_delivery (settings_id,target_branch) VALUES ($1,'main')`,
+    [settings.rows[0].id]);
+  await client.query(`UPDATE feature_flags SET enabled=(key='my-work-cloud-agent')
+    WHERE key IN ('my-work-cloud-agent','ai-runs-v2-transport')`);
+  await client.query(`INSERT INTO feature_flag_rules(flag_id,type,value)
+    SELECT id,'project',$1 FROM feature_flags WHERE key='my-work-cloud-agent'`, [project]);
+
+  await post(`/definitions/${definitionId}/publish`, { expectedDraftUpdatedAt: installed.draft.updatedAt }, 201);
+}, 600_000);
+
+beforeEach(() => {
+  replies.clear();
+  github.mockReset().mockRejectedValue(new Error('Unexpected HTTP request; no live calls are allowed.'));
+  cursor.launchCloudAgent.mockReset();
+  cursor.getCloudAgentRun.mockReset();
+});
+
+afterAll(async () => {
+  await engine?.closeEngineStore();
+  await pool?.end();
+  await client?.end();
+  await scratch?.drop();
+  global.fetch = oldFetch;
+  if (oldToken === undefined) delete process.env.GITHUB_TOKEN;
+  else process.env.GITHUB_TOKEN = oldToken;
+  if (oldDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = oldDatabaseUrl;
+});
+
+async function step(runId: string, id: string) {
+  const { rows } = await client.query(`SELECT s.*, a.thread_id FROM playbook_step_runs s
+    LEFT JOIN agent_runs a ON a.id=s.agent_run_id WHERE s.run_id=$1 AND s.step_id=$2`, [runId, id]);
+  if (!rows[0]) throw new Error(`Workflow did not reach ${id} in ${runId}`);
+  return rows[0];
+}
+
+async function finishTurn(runId: string, id: string, reply?: string) {
+  const row = await step(runId, id);
+  expect(row.status).toBe('suspended');
+  if (reply !== undefined) {
+    replies.set(row.thread_id, reply);
+    // The test worker completes its queued turn. Cloud delivery instead uses real reconciliation.
+    await client.query(`UPDATE agent_runs SET status='completed' WHERE id=$1`, [row.agent_run_id]);
+  }
+  return events.handleTerminalAgentRunEvent({
+    runId: row.agent_run_id, threadId: row.thread_id, eventId: randomUUID(), sourceInstance: 'test-worker',
+    timestamp: new Date().toISOString(), sequence: 1, type: 'done', phase: 'completion',
+    status: 'completed', event: { type: 'done' },
+  });
+}
+
+async function readyForDecision(related: boolean) {
+  // No run input, work item, or issue number: the requirement comes from the user's chat turn.
+  const { runId } = await post('/runs', { definitionId }, 201);
+  const intake = await step(runId, 'intake');
+  expect(intake.output_inline).toMatchObject({ assigneeUserId: user, handoffToGate: 'approve' });
+  const proposal = { ...issue, children: related ? [child] : [] };
+  const markedProposal = `Proposed release export:\n\`\`\`json\n${JSON.stringify(proposal)}\n\`\`\`\nREADY FOR APPROVAL`;
+  // Even a well-formed proposal on the seeded opening turn is not the person's requirement.
+  await finishTurn(runId, 'intake', related ? markedProposal : 'Which change would you like to make?');
+  expect((await step(runId, 'intake')).status).toBe('suspended');
+  await post(`/runs/${runId}/steps/${intake.id}/interactive-turn`, { message: issue.body }, 202);
+  if (related) {
+    await finishTurn(runId, 'intake', '```json\n{"title":"Missing the issue body"}\n```\nREADY FOR APPROVAL');
+    expect((await step(runId, 'intake')).output_inline.proposalReason).toMatch(/body/);
+    await post(`/runs/${runId}/steps/${intake.id}/interactive-turn`, { message: 'Include the acceptance criteria.' }, 202);
+  }
+  await finishTurn(runId, 'intake', markedProposal);
+  expect(JSON.parse((await step(runId, 'intake')).output_inline.output)).toEqual(proposal);
+  const gate = await step(runId, 'approve');
+  expect(gate.status).toBe('suspended');
+  await advance.advanceStalledRuns();
+  expect(github).not.toHaveBeenCalled();
+  expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
+  expect((await client.query('SELECT step_id FROM playbook_step_runs WHERE run_id=$1 ORDER BY created_at', [runId]))
+    .rows.map(s => s.step_id)).toEqual(['intake', 'approve']);
+  return { runId, decide: (decision: string) => post(`/runs/${runId}/steps/${gate.id}/decision`, { decision }, 200) };
+}
+
+it.each([
+  { name: 'one issue', numbers: [137] },
+  { name: 'a primary and related issue', numbers: [211, 389] },
+])('delivers $name in one PR after one decision', async ({ numbers }) => {
+  const { runId, decide } = await readyForDecision(numbers.length > 1);
+  const items = [issue, child].slice(0, numbers.length);
+  // These numbers originate only in GitHub's replies, not the proposal or any step output fixture.
+  for (const number of numbers) github.mockResolvedValueOnce(Response.json({ number }));
+  expect(await decide('approved')).toMatchObject({ outcome: 'recorded' });
+  expect(await decide('approved')).toMatchObject({ outcome: 'already-decided' });
+  expect(github).toHaveBeenCalledTimes(numbers.length);
+  github.mock.calls.forEach(([url, opts], i) => {
+    expect(String(url)).toBe(`https://api.github.com/repos/${repo}/issues`);
+    expect(opts?.method).toBe('POST');
+    expect(JSON.parse(String(opts?.body))).toMatchObject({ title: items[i].title, body: expect.stringContaining(items[i].body) });
+  });
+  const links = numbers.map(issueUrl);
+  const filed = (await step(runId, 'issues')).output_inline;
+  expect(filed).toMatchObject({ issueNumber: numbers[0], issueUrl: links[0] });
+  for (const link of links) expect(filed.issueLinks).toContain(link);
+  expect((await step(runId, 'spec')).input_inline.prompt).toContain(filed.issueLinks);
+  await finishTurn(runId, 'spec', spec);
+  const planPrompt = (await step(runId, 'plan')).input_inline.prompt;
+  expect(planPrompt).toContain(spec);
+  expect(planPrompt).toContain(filed.issueLinks);
+
+  cursor.launchCloudAgent.mockResolvedValue({ cloudAgentId: `cursor-${runId}`, cursorRunId: `turn-${runId}`, jobName: 'cursor-sdk' });
+  const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue'); // Await the fire-and-forget pump without polling.
+  try {
+    await finishTurn(runId, 'plan', plan);
+    expect(pump).toHaveBeenCalled();
+    await pump.mock.results[0].value;
+  } finally { pump.mockRestore(); }
+  expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
+  const [delivery] = cursor.launchCloudAgent.mock.calls[0];
+  expect(delivery).toMatchObject({ skillRepo: repo, skillBranch: 'main', autoCreatePr: true, workItemTitle: `${repo}#${numbers[0]}` });
+  for (const text of [spec, plan, ...links]) expect(delivery.prompt).toContain(text);
+  expect(delivery.prompt).toMatch(/in the PR link the primary issue and every related issue/i);
+  cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/requirement', prUrl });
+  await cloud.reconcileRunningCloudAgentRuns();
+  await finishTurn(runId, 'deliver');
+  expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
+  const report = await step(runId, 'report');
+  const notice = await client.query('SELECT title,body FROM notifications WHERE id=$1 AND user_id=$2', [report.output_inline.notificationId, user]);
+  expect(notice.rows[0].title).toContain(`#${numbers[0]}`);
+  expect(notice.rows[0].body.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/g)).toEqual([prUrl]);
+  for (const link of links) expect(notice.rows[0].body).toContain(link);
+  const completed = await client.query('SELECT step_id,status FROM playbook_step_runs WHERE run_id=$1 ORDER BY created_at', [runId]);
+  expect(completed.rows).toEqual(['intake', 'approve', 'decision', 'issues', 'spec', 'plan', 'deliver', 'report']
+    .map(step_id => ({ step_id, status: 'completed' })));
+  expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
+  expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
+  expect(github).toHaveBeenCalledTimes(numbers.length);
+}, 60_000);
+
+it('does not file issues or dispatch delivery after a rejection, even on redelivery or a sweep', async () => {
+  const { runId, decide } = await readyForDecision(true);
+  // A working provider must not receive the rejected proposal. A network failure is not a guard.
+  github.mockResolvedValueOnce(Response.json({ number: 601 })).mockResolvedValueOnce(Response.json({ number: 617 }));
+  expect(await decide('rejected')).toMatchObject({ outcome: 'recorded' });
+  expect(await decide('approved')).toMatchObject({ outcome: 'already-decided' });
+  await advance.advanceStalledRuns();
+  expect(github).not.toHaveBeenCalled();
+  expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
+  expect((await step(runId, 'declined')).status).toBe('completed');
+  expect((await client.query(`SELECT step_id FROM playbook_step_runs
+    WHERE run_id=$1 AND step_id IN ('issues','spec','plan','deliver','report')`, [runId])).rows).toEqual([]);
+}, 60_000);

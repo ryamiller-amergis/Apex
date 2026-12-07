@@ -782,7 +782,7 @@ router.get(
   async (req: Request, res: Response): Promise<void> => {
     const project = resolveRequestProject(req);
     const cloudAgentGap = project
-      ? await cloudAgentPlaybookSetupGap(project).catch(() => CLOUD_AGENT_SETUP_REASON)
+      ? await cloudAgentPlaybookSetupGap(project, 'palette').catch(() => CLOUD_AGENT_SETUP_REASON)
       : null;
     res.json({
       items: listPlaybookStepPaletteItems().map((item) =>

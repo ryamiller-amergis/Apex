@@ -1,3 +1,15 @@
+import type { IssueReceipts } from '../services/githubIssueReceipts';
+
+const mockReceipts = new Map<string, IssueReceipts>();
+jest.mock('../services/githubIssueReceipts', () => ({
+  changeIssueReceipts: async (id: string, fingerprint: string, change: (items: IssueReceipts['items']) => unknown) => {
+    const ledger = mockReceipts.get(id) ?? { fingerprint, items: {} };
+    if (ledger.fingerprint !== fingerprint) throw new Error('The approved proposal or default repository changed.');
+    mockReceipts.set(id, ledger);
+    return change(ledger.items);
+  },
+}));
+
 const mockSkillRows = jest.fn<Promise<Array<{ skillRepo: string; isDefault: boolean }>>, []>();
 const mockCatalogRows = jest.fn<Promise<Array<{ cloneUrl: string }>>, []>();
 
@@ -19,7 +31,7 @@ import {
   resolveRepository,
   type GitHubProjectScope,
 } from '../services/githubConnectorOperations';
-import { playbookConnectorHandlerKeys } from '../services/playbookConnectorHandlers';
+import { playbookConnectorHandler, playbookConnectorHandlerKeys } from '../services/playbookConnectorHandlers';
 import { PLAYBOOK_CONNECTORS } from '../../shared/types/playbookConnectors';
 
 const SCOPE: GitHubProjectScope = {
@@ -87,12 +99,21 @@ describe('resolveProjectGitHubScope and resolveRepository', () => {
 
     const scope = await resolveProjectGitHubScope('Apex');
     expect(scope.defaultOwner).toBe('acme-platform');
+    expect(scope.defaultRepository).toBe('acme-platform/apex');
     expect(scope.allowedOwners).toEqual(['acme-platform', 'acme-labs', 'acme']);
   });
 
   it('throws when neither GITHUB_ORG nor a project GitHub repository is configured', async () => {
     delete process.env.GITHUB_ORG;
     await expect(resolveProjectGitHubScope('Apex')).rejects.toThrow(/GitHub organization is not configured/);
+  });
+
+  it('resolves a bare default only against GITHUB_ORG, never an unrelated project repository', async () => {
+    mockSkillRows.mockResolvedValue([{ skillRepo: 'api', isDefault: true }]);
+    mockCatalogRows.mockResolvedValue([{ cloneUrl: 'https://github.com/acme-labs/other' }]);
+    expect((await resolveProjectGitHubScope('Apex')).defaultRepository).toBe('acme/api');
+    delete process.env.GITHUB_ORG;
+    expect((await resolveProjectGitHubScope('Apex')).defaultRepository).toBeUndefined();
   });
 
   it('resolves bare and qualified repositories within allowed owners and rejects foreign owners', () => {
@@ -605,6 +626,123 @@ describe('GitHub read and write operations', () => {
         commentId: 808,
         number: 33,
         url: 'https://github.com/acme/api/issues/33#issuecomment-808',
+      });
+    });
+
+    describe('create-issue-set', () => {
+      const publish = playbookConnectorHandler('github', 'create-issue-set')!;
+      const primary = { title: 'Release checklist', body: 'Track the release.' };
+      const children = [{ title: 'Report', body: 'Publish the report.' }, { title: 'Audit', body: 'Audit the release.' }];
+      const url = (number: number) => `https://github.com/acme-labs/Apex/issues/${number}`;
+      const call = (proposal: unknown = primary, stepRunId = 'step-set') => publish({
+        project: 'Apex', initiatorUserId: 'user', stepRunId, parameters: { proposal: JSON.stringify(proposal) },
+      });
+      beforeEach(() => {
+        mockReceipts.clear();
+        mockSkillRows.mockResolvedValue([{ skillRepo: 'acme-labs/Apex', isDefault: true }]);
+      });
+      afterEach(() => {
+        fetchMock.mockReset();
+      });
+
+      it('publishes a single primary once per step execution, not once per title', async () => {
+        fetchMock.mockResolvedValueOnce(respond({ number: 31 })).mockResolvedValueOnce(respond({ number: 32 }));
+        const first = await call();
+        expect(JSON.parse(first)).toEqual({ issueNumber: 31, issueUrl: url(31), issueLinks: `Primary #31: ${primary.title} — ${url(31)}` });
+        expect(await call()).toBe(first);
+        expect(JSON.parse(await call(primary, 'other-step')).issueNumber).toBe(32);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([0, 1])('recovers an unconfirmed POST for item %s without duplicating any issue', async (ambiguous) => {
+        const published: Array<{ title: string; body: string; number: number }> = [];
+        let visible = false;
+        fetchMock.mockImplementation(async (request: URL, init: RequestInit) => {
+          expect(request.origin + request.pathname).toBe('https://api.github.com/repos/acme-labs/Apex/issues');
+          expect(init.redirect).toBe('error');
+          if (init.method === 'POST') {
+            const number = 40 + published.length;
+            published.push({ ...JSON.parse(String(init.body)), number });
+            if (published.length === ambiguous + 1) {
+              if (ambiguous === 0) throw new Error('response timed out');
+              return respond({ message: 'Service Unavailable' }, { status: 503 });
+            }
+            return respond({ number });
+          }
+          expect(request.searchParams.get('state')).toBe('all');
+          expect(request.searchParams.get('sort')).toBe('updated');
+          expect(request.searchParams.get('since')).toBe(mockReceipts.get('step-set')!.items[ambiguous].since);
+          // A copied marker on a PR or a title match without the hidden marker is not a receipt.
+          const item = published[ambiguous];
+          if (!visible) return respond([{ ...item, body: '' }, { ...item, number: 900, pull_request: {} }]);
+          if (request.searchParams.get('page') === '1') return respond(Array(100).fill({ body: 'unrelated', created_at: '2000-01-01T00:00:00Z' }));
+          return respond([{ ...item, state: 'closed' }]);
+        });
+        const proposal = { ...primary, children };
+        await expect(call(proposal)).rejects.toThrow(ambiguous === 0 ? /timed out/ : /503/);
+        await expect(call(proposal)).rejects.toThrow(/not confirmed/);
+        visible = true;
+        const result = await call(proposal);
+        expect(await call(proposal)).toBe(result);
+        expect(published.map(row => row.title)).toEqual([primary.title, ...children.map(row => row.title)]);
+        expect(published[0].body).toContain(primary.body);
+        for (const child of published.slice(1)) expect(child.body).toContain(`Tracking issue: ${url(40)}`);
+        const output = JSON.parse(result);
+        expect(output.issueNumber).toBe(40);
+        expect(output.issueUrl).toBe(url(40));
+        expect(output.issueLinks.split('\n')).toEqual(published.map(({ number }) => expect.stringContaining(url(number))));
+      });
+
+      it('does not send another POST while the first caller still awaits GitHub', async () => {
+        let started!: () => void;
+        const pending = new Promise<void>(resolve => { started = resolve; });
+        let finish!: (response: Response) => void;
+        fetchMock.mockImplementationOnce(() => {
+          started();
+          return new Promise<Response>(resolve => { finish = resolve; });
+        }).mockResolvedValueOnce(respond([]));
+        const first = call();
+        await pending;
+        await expect(call()).rejects.toThrow(/not confirmed/);
+        finish(respond({ number: 31 }));
+        expect(JSON.parse(await first).issueNumber).toBe(31);
+        expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET']);
+      });
+
+      it.each([403, 422, 429])('retries only the rejected child after HTTP %s and pins the proposal and repository', async status => {
+        fetchMock.mockResolvedValueOnce(respond({ number: 9 }))
+          .mockResolvedValueOnce(respond({ message: 'Issue not created' }, { status }))
+          .mockResolvedValueOnce(respond({ number: 10 }));
+        const proposal = { ...primary, children: children.slice(0, 1) };
+        await expect(call(proposal)).rejects.toThrow(`GitHub answered ${status}`);
+        await expect(call({ ...proposal, body: 'different' })).rejects.toThrow(/proposal or default repository changed/);
+        mockSkillRows.mockResolvedValue([{ skillRepo: 'acme-labs/other', isDefault: true }]);
+        await expect(call(proposal)).rejects.toThrow(/repository changed/);
+        mockSkillRows.mockResolvedValue([{ skillRepo: 'acme-labs/Apex', isDefault: true }]);
+        expect(JSON.parse(await call(proposal)).issueLinks).toContain(url(10));
+        expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).title))
+          .toEqual([primary.title, children[0].title, children[0].title]);
+      });
+
+      it.each([
+        null, [], {}, { ...primary, body: '   ' }, { ...primary, title: 'x'.repeat(257) },
+        { ...primary, body: 'x'.repeat(16_001) }, { ...primary, repository: 'other/repo' },
+        { ...primary, children: Array(6).fill(children[0]) }, { ...primary, children: [children[0], {}] },
+        { ...primary, children: [{ ...children[0], children: [] }] },
+        { ...primary, children: Array(5).fill({ title: 'ok', body: '🎯'.repeat(4000) }) },
+      ])('rejects invalid proposals before posting anything (case %#)', async (proposal) => {
+        await expect(call(proposal)).rejects.toThrow(/proposal/i);
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('requires JSON, a trusted step ID and the configured default repository', async () => {
+        const args = { project: 'Apex', initiatorUserId: 'user', stepRunId: 'step', parameters: { proposal: '{' } };
+        await expect(publish(args)).rejects.toThrow(/JSON/);
+        await expect(publish({ ...args, parameters: { proposal: '{}', repository: 'acme/other' } })).rejects.toThrow(/only the proposal/i);
+        await expect(publish({ ...args, stepRunId: undefined })).rejects.toThrow(/step run/);
+        mockSkillRows.mockResolvedValue([]);
+        await expect(call()).rejects.toThrow(/default GitHub repository/);
+        expect(fetchMock).not.toHaveBeenCalled();
       });
     });
 

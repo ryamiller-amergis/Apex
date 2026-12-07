@@ -397,6 +397,16 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         ],
       },
       {
+        id: 'create-issue-set',
+        label: 'Publish an issue proposal',
+        description: 'Create a primary issue and any related issues in the project’s default GitHub repository.',
+        access: 'write',
+        fields: [{
+          key: 'proposal', label: 'Issue proposal', required: true, multiline: true,
+          hint: 'JSON: {"title":"…","body":"…","children":[{"title":"…","body":"…"}]}. Omit children for a single issue; at most five.',
+        }],
+      },
+      {
         id: 'update-issue',
         label: 'Update an issue',
         description: 'Change an issue\u2019s title, description, state, labels, or assignees.',

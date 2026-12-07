@@ -26,6 +26,7 @@ import {
   type PlaybookStepOutcome,
 } from './stepRuns';
 import { inferWorkItemId, positiveInteger } from './workItemContext';
+import { executeGitHubIssueCloudAgent } from './githubIssueCloudAgent';
 
 export { ancestorsNearestFirst } from './workItemContext';
 
@@ -52,6 +53,9 @@ export async function executeCloudAgentStep(
   const config = parseStepInput<CloudAgentStepConfig>(STEP_TYPE, context.config);
   const deadlineMs = resolveDeadlineMs(STEP_TYPE, config.deadlineMs);
   try {
+    if (config.source === 'github-issue') {
+      return await executeGitHubIssueCloudAgent(context, config, deadlineFromNow(deadlineMs));
+    }
     const explicitId = positiveInteger(config.workItemId);
     if (!explicitId && config.workItemSource === 'manual') {
       throw new CloudAgentEligibilityError(

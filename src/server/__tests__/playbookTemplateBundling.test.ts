@@ -33,7 +33,7 @@ describe('shipped Playbook templates load without the source folder', () => {
     createDefinition.mockResolvedValue({ definition: { id: 'def-1' } });
   });
 
-  it.each(['build-from-prompt', CORE_INTERVIEW_TEMPLATE_KEY])('installs %s when the JSON file is not on disk', async (templateKey) => {
+  it.each(['agent-skills-to-pr', 'build-from-prompt', CORE_INTERVIEW_TEMPLATE_KEY])('installs %s when the JSON file is not on disk', async (templateKey) => {
     await installPlaybookTemplate({ project: 'MaxView', templateKey, createdByUserId: 'user-1' });
 
     expect(createDefinition).toHaveBeenCalledTimes(1);

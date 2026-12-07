@@ -213,6 +213,14 @@ const SESSION_ID = 'session-1';
 const USER_ID = 'user-1';
 const RUN_ID = 'run-1';
 
+afterAll(async () => {
+  // Completion wakes the queue on the next turn. Let pending pumps observe an empty queue
+  // before Jest discards this suite's DB double.
+  const { db } = jest.requireMock('../db/drizzle') as { db: { select: jest.Mock } };
+  db.select.mockReturnValue({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+});
+
 function session(overrides: Record<string, unknown> = {}) {
   return {
     id: SESSION_ID,
@@ -2048,6 +2056,30 @@ describe('reconcileRunningCloudAgentRuns', () => {
   afterEach(() => {
     setImmediateSpy.mockRestore();
   });
+
+  it.each([null, 'https://github.com/acme/other-repo/pull/42'])(
+    'does not complete GitHub issue delivery without a matching pull request (%s)', async (prUrl) => {
+      const executionSnapshot = {
+        provider: 'github', repository: 'acme/Apex',
+        cloudAgent: { delivery: 'github-issue', opensPullRequest: true, baseBranch: 'release' },
+      };
+      mockLiveRows([liveExecution({ projectId: 'Apex', executionSnapshot })]);
+      mockMarkTerminal.mockResolvedValue({ ok: true, run: run({ status: 'failed', executionSnapshot }) });
+      mockDevSessionFindFirst.mockResolvedValue(session({ project: 'Apex', workItemId: null }));
+      const deps = makeDeps({
+        getCloudAgentRun: jest.fn().mockResolvedValue(observation({ status: 'finished', noChanges: !prUrl, prUrl })),
+      });
+
+      await reconcileRunningCloudAgentRuns(deps);
+
+      expect(mockMarkTerminal).toHaveBeenCalledWith(RUN_ID, expect.objectContaining({ status: 'failed', detail: expect.stringContaining('acme/Apex') }));
+      expect(deps.findWorkItemPullRequest).not.toHaveBeenCalled();
+      expect(deps.openCloudAgentPullRequest).not.toHaveBeenCalled();
+      expect(deps.linkWorkItemToPullRequest).not.toHaveBeenCalled();
+      expect(deps.writeLeftoverWorkToAdo).not.toHaveBeenCalled();
+      expect(deps.transitionWorkItemForPullRequest).not.toHaveBeenCalled();
+    },
+  );
 
   it('completes a finished run when Azure DevOps already has the pull request', async () => {
     mockLiveRows([liveExecution({

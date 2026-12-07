@@ -12,12 +12,15 @@
  * A skill with no kind keeps only the loose check.
  */
 import { isInteractiveTaskDraft } from '../../../shared/utils/playbookAgentTask';
+import { GITHUB_ISSUES_KIND, parseGitHubIssueProposal } from '../githubIssueProposal';
 import { splitProposalMarker } from './proposalMarker';
 
 /** What a suspended interactive Agent task remembers between turns. */
 export interface InteractiveStepDraft {
   threadId: string;
   assigneeUserId: string;
+  handoffToGate?: string;
+  awaitingFirstReply?: boolean;
   turnCount: number;
   rejectedRevisions: number;
   proposalText: string | null;
@@ -45,14 +48,14 @@ export function draftAfterTurn(input: {
   // Only a reply that ends with the marker line is a proposal. Any other reply is the agent asking
   // or talking, so there is nothing to approve until a later turn carries the marker.
   const { marked, text } = splitProposalMarker(input.reply?.text ?? '');
-  if (!marked) {
+  if (!marked || input.draft.awaitingFirstReply) {
     return {
       ...input.draft,
       turnCount: input.draft.turnCount + 1,
       proposalText: null,
       proposalOutcome: null,
       proposalOk: false,
-      proposalReason: null,
+      proposalReason: marked && input.draft.awaitingFirstReply ? 'Describe your requirement in the chat before sending a proposal for review.' : null,
       lastTurnError: null,
     };
   }
@@ -76,12 +79,18 @@ export function draftAfterTurn(input: {
 
 export type InteractiveProposalCheck = { ok: true } | { ok: false; reason: string };
 
-const JSON_KIND_OUTPUT = new Set(['scorecard@1', 'decision@1']);
+const JSON_KIND_OUTPUT = new Set(['scorecard@1', 'decision@1', GITHUB_ISSUES_KIND]);
 
 /** The last fenced json block in the text, or null when there is none. */
 function lastJsonBlock(text: string): string | null {
   const blocks = [...text.matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
   return blocks.length > 0 ? blocks[blocks.length - 1][1] : null;
+}
+
+/** Keep the proposal readable at the gate and pass its validated JSON text to a connector. */
+export function handoffProposalOutput(text: string, kind: string | null): { output: string; reportMd?: string } {
+  const json = kind && JSON_KIND_OUTPUT.has(kind) ? lastJsonBlock(text) : null;
+  return json === null ? { output: text } : { output: json.trim(), reportMd: text };
 }
 
 /**
@@ -113,6 +122,14 @@ export function checkInteractiveProposal(input: {
     const block = lastJsonBlock(input.text);
     if (block === null) {
       return { ok: false, reason: `A ${input.kind} proposal needs a final json block.` };
+    }
+    if (input.kind === GITHUB_ISSUES_KIND) {
+      try {
+        parseGitHubIssueProposal(block);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
     }
     let parsed: unknown;
     try {

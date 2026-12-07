@@ -38,6 +38,19 @@
       "requiredPermissions": ["playbooks:author", "builds:run"],
       "installPolicy": "one-per-project",
       "estimatedCostBand": "medium"
+    },
+    {
+      "templateKey": "agent-skills-to-pr",
+      "templateVersion": 2,
+      "displayName": "Agent Skills: Requirement to PR",
+      "summary": "Describe a requirement in chat. Review the proposed GitHub issues once, then let Apex file them, write the spec and test plan, and open a linked pull request.",
+      "category": "build",
+      "tags": ["agent-skills", "github", "development", "pull-request"],
+      "graphFile": "agent-skills-to-pr.json",
+      "requiredFlags": [],
+      "requiredPermissions": ["playbooks:author", "playbooks:run"],
+      "installPolicy": "one-per-project",
+      "estimatedCostBand": "high"
     }
   ]
 }

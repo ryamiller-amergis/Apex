@@ -99,7 +99,8 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   // Skill; the schema alone does not.
   deadlineMs: z.number().positive().max(INTERVIEW_MAX_DEADLINE_MS).optional(),
   threadId: z.string().min(1).optional(),
-  // Used only when the Skill is interactive. Publish refuses an interactive task without one.
+  handoffToGate: z.string().min(1).optional().describe('Immediate approval gate for a proposal drafted with the run initiator.'),
+  // An interactive task without a gate handoff needs a named assignee.
   assigneeUserId: z.string().min(1).optional(),
   assigneeEmail: z.string().email().optional(),
   outcomes: z
@@ -151,6 +152,9 @@ const CONNECTOR_INPUT_SCHEMA = z.object({
 });
 
 const CONNECTOR_OUTPUT_SCHEMA = z.object({
+  issueNumber: z.number().int().positive().optional(),
+  issueUrl: z.string().optional(),
+  issueLinks: z.string().min(1).optional(),
   integration: z.string(),
   operation: z.string(),
   parameters: z.record(z.string(), z.string()).optional(),
@@ -280,6 +284,9 @@ const CLOUD_AGENT_DEADLINE_MS = 6 * HOUR_MS;
 const BINDING_STRING = z.string().regex(
   /^\$\{(?:input\.[A-Za-z][A-Za-z0-9_]*|steps\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_]*)\}$/,
 );
+const JOIN_ARM_BINDING_STRING = z.string().regex(
+  /^\$\{steps\.[A-Za-z][A-Za-z0-9_-]*\.arms\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_]*\}$/,
+);
 
 /**
  * Every work item field is optional. Without `workItemId` the step uses the nearest earlier step
@@ -287,6 +294,9 @@ const BINDING_STRING = z.string().regex(
  * type or state the step reads them from Azure DevOps.
  */
 const CLOUD_AGENT_INPUT_SCHEMA = z.object({
+  source: z.literal('github-issue').optional(),
+  issueNumber: z.union([z.number().int().positive(), BINDING_STRING, JOIN_ARM_BINDING_STRING]).optional(),
+  issueUrl: z.string().min(1).optional().describe('Issue URL returned by the GitHub connector. When set it must match the delivery repository and issue number.'),
   workItemId: z.union([z.number().int().positive(), BINDING_STRING]).optional(),
   /** Set when the author asked for a specific id. Absent means the step may infer one. */
   workItemSource: z.enum(['automatic', 'manual']).optional(),
@@ -296,6 +306,22 @@ const CLOUD_AGENT_INPUT_SCHEMA = z.object({
   prompt: z.string().optional(),
   model: z.string().min(1).optional(),
   deadlineMs: z.number().positive().optional(),
+}).superRefine((config, ctx) => {
+  if (config.source !== 'github-issue') {
+    if (config.issueNumber !== undefined || config.issueUrl !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['source'], message: 'Set source to github-issue to use an issue number.' });
+    }
+    return;
+  }
+  if (config.issueNumber === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['issueNumber'], message: 'Provide a GitHub issue number or binding.' });
+  }
+  if (!config.prompt?.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['prompt'], message: 'Provide the specification and implementation plan.' });
+  }
+  for (const key of ['workItemId', 'workItemSource', 'workItemType', 'state', 'tags'] as const) {
+    if (config[key] !== undefined) ctx.addIssue({ code: 'custom', path: [key], message: 'GitHub issue steps do not use Azure DevOps work items.' });
+  }
 });
 
 const CLOUD_AGENT_OUTPUT_SCHEMA = z.object({

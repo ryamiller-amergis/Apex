@@ -16,6 +16,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { playbookRuns, playbookStepRuns } from '../../db/schema';
+import { executeIssueSetOnce, isIssueSet, issueSetOwnerWhere } from './issueSetExecution';
 import { assertSuspendedRunCapacity } from '../playbookGuardService';
 import { notifyPlaybookRunChanged } from '../playbookRunNotifyService';
 import { emitSkillSignalLater, type SkillSignalInput } from '../skillSignalService';
@@ -149,6 +150,16 @@ export async function beginStepRun(input: {
     })
     .returning();
 
+  if (!row && ((input.stepType === 'cloud-agent' && input.inputInline?.source === 'github-issue')
+      || isIssueSet(input.stepType, input.inputInline))) {
+    // The engine can replay its step body after the insert or the suspension committed.
+    // The conditional upsert returns nothing in either case. Keep the original stepRunId.
+    const prior = await db.query.playbookStepRuns.findFirst({
+      where: and(eq(playbookStepRuns.runId, input.runId), eq(playbookStepRuns.stepId, input.stepId)),
+    });
+    if (!prior) throw new Error(`Step "${input.stepId}" no longer exists on run ${input.runId}.`);
+    return prior as unknown as PlaybookStepRun;
+  }
   return row as unknown as PlaybookStepRun;
 }
 
@@ -187,12 +198,14 @@ export async function prepareStepRun(input: {
  * nothing to end because its index is over `expires_at`. Making the caller pass one means the rule
  * cannot be forgotten at the one call site that matters.
  */
-export async function suspendStepRun(input: {
+interface StepSuspension {
   stepRunId: string;
   expiresAt: string;
   agentRunId?: string;
   resumeToken?: string;
-}): Promise<void> {
+}
+
+export async function suspendStepRun(input: StepSuspension): Promise<void> {
   /*
    * The run is loaded first because two things here need it: TBI-023's suspended-run ceiling is
    * per project, and the run's own status has to follow the step's. A parked step whose run still
@@ -218,7 +231,12 @@ export async function suspendStepRun(input: {
   // Admission, before any write: a refused suspension must leave the step exactly as it was.
   await assertSuspendedRunCapacity(context.project, context.runId);
 
-  const updated = await db
+  await writeSuspension(db, input, context.runId);
+  signalRunChanged(context.runId);
+}
+
+async function writeSuspension(executor: Pick<typeof db, 'update'>, input: StepSuspension, runId: string): Promise<void> {
+  const updated = await executor
     .update(playbookStepRuns)
     .set({
       status: 'suspended',
@@ -241,12 +259,37 @@ export async function suspendStepRun(input: {
     throw new PlaybookStepRunNotFoundError(input.stepRunId);
   }
 
-  await db
+  await executor
     .update(playbookRuns)
     .set({ status: 'suspended', updatedAt: nowIso() })
-    .where(and(eq(playbookRuns.id, context.runId), eq(playbookRuns.status, 'running')));
+    .where(and(eq(playbookRuns.id, runId), eq(playbookRuns.status, 'running')));
+}
 
-  signalRunChanged(context.runId);
+type StepTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** The queue pump cannot see the job until its waiting step commits. Replays use that same row. */
+export async function suspendStepRunWithQueuedAgent(
+  input: Pick<StepSuspension, 'stepRunId' | 'expiresAt'> & { runId: string; project: string },
+  enqueueAgent: (tx: StepTransaction) => Promise<{ runId: string; sessionId: string }>,
+): Promise<PlaybookStepOutcome> {
+  const outcome = await db.transaction(async (tx): Promise<PlaybookStepOutcome> => {
+    const [step] = await tx.select({
+      status: playbookStepRuns.status, agentRunId: playbookStepRuns.agentRunId, expiresAt: playbookStepRuns.expiresAt,
+    }).from(playbookStepRuns)
+      .where(and(eq(playbookStepRuns.id, input.stepRunId), eq(playbookStepRuns.runId, input.runId)))
+      .for('update');
+    if (step?.status === 'completed') return { kind: 'completed' };
+    if (step?.status === 'suspended' && step.agentRunId && step.expiresAt) {
+      return { kind: 'suspended', agentRunId: step.agentRunId, expiresAt: new Date(step.expiresAt).toISOString() };
+    }
+    if (step?.status !== 'running') throw new PlaybookStepRunNotFoundError(input.stepRunId);
+    await assertSuspendedRunCapacity(input.project, input.runId, tx);
+    const agent = await enqueueAgent(tx);
+    await writeSuspension(tx, { ...input, agentRunId: agent.runId, resumeToken: agent.sessionId }, input.runId);
+    return { kind: 'suspended', agentRunId: agent.runId, expiresAt: input.expiresAt };
+  });
+  signalRunChanged(input.runId);
+  return outcome;
 }
 
 /**
@@ -260,40 +303,36 @@ export async function suspendStepRun(input: {
 export async function resumeStepRun(input: {
   stepRunId: string;
   output?: Record<string, unknown>;
+  /** Complete only this chat turn and remove its correlation in the same update. */
+  expectedTurnRunId?: string;
 }): Promise<boolean> {
   const completedAt = nowIso();
   const stored = await persistOutput(input.stepRunId, input.output, completedAt);
-  const moved = await db
-    .update(playbookStepRuns)
-    .set({
+  // The sweep retries a suspended step, or advances a running run. Commit both transitions
+  // together so a restart cannot strand a completed step on a still-suspended run.
+  const runId = await db.transaction(async tx => {
+    const [moved] = await tx.update(playbookStepRuns).set({
       status: 'completed',
-      ...(stored
-        ? { outputInline: stored.outputInline, outputBlobRef: stored.outputBlobRef }
-        : {}),
+      ...(input.expectedTurnRunId ? { agentRunId: null } : {}),
+      ...(stored ? { outputInline: stored.outputInline, outputBlobRef: stored.outputBlobRef } : {}),
       completedAt,
-      updatedAt: nowIso(),
-    })
-    .where(
-      and(eq(playbookStepRuns.id, input.stepRunId), eq(playbookStepRuns.status, 'suspended'))
-    )
-    .returning({ id: playbookStepRuns.id, runId: playbookStepRuns.runId });
-
-  if (moved.length === 0) {
+      updatedAt: completedAt,
+    }).where(and(
+      eq(playbookStepRuns.id, input.stepRunId),
+      eq(playbookStepRuns.status, 'suspended'),
+      input.expectedTurnRunId ? eq(playbookStepRuns.agentRunId, input.expectedTurnRunId) : undefined,
+    )).returning({ runId: playbookStepRuns.runId });
+    if (!moved) return null;
+    await tx.update(playbookRuns)
+      .set({ status: 'running', updatedAt: completedAt })
+      .where(and(eq(playbookRuns.id, moved.runId), eq(playbookRuns.status, 'suspended')));
+    return moved.runId;
+  });
+  if (!runId) {
     await deleteUnreferencedOutput(input.stepRunId, stored);
     return false;
   }
-
-  /*
-   * Only the caller that actually moved the step puts the run back to running, which is what keeps
-   * a redelivered event from reviving a run that has since been cancelled or expired: the second
-   * delivery returns above without reaching this.
-   */
-  await db
-    .update(playbookRuns)
-    .set({ status: 'running', updatedAt: nowIso() })
-    .where(and(eq(playbookRuns.id, moved[0].runId), eq(playbookRuns.status, 'suspended')));
-
-  signalRunChanged(moved[0].runId);
+  signalRunChanged(runId);
   return true;
 }
 
@@ -317,6 +356,7 @@ export async function completeStepRun(input: {
     .where(
       and(
         eq(playbookStepRuns.id, input.stepRunId),
+        issueSetOwnerWhere(input.stepRunId),
         inArray(playbookStepRuns.status, ['pending', 'running'])
       )
     )
@@ -396,6 +436,7 @@ export async function failStepRun(input: {
     .where(
       and(
         eq(playbookStepRuns.id, input.stepRunId),
+        issueSetOwnerWhere(input.stepRunId),
         inArray(playbookStepRuns.status, ['pending', 'running', 'suspended'])
       )
     )
@@ -459,6 +500,7 @@ export async function failStepRunForHuman(input: {
       .where(
         and(
           eq(playbookStepRuns.id, input.stepRunId),
+          issueSetOwnerWhere(input.stepRunId),
           inArray(playbookStepRuns.status, ['pending', 'running', 'suspended'])
         )
       )
@@ -487,6 +529,24 @@ export async function getStepRun(stepRunId: string): Promise<PlaybookStepRun | n
     where: eq(playbookStepRuns.id, stepRunId),
   });
   return (row as unknown as PlaybookStepRun) ?? null;
+}
+
+/** An old/incomplete engine snapshot cannot establish where to continue. Don't keep sweeping a
+ * running row forever or replay another connector to reach it. A live publisher retains its claim. */
+export async function parkIssueSetWithoutCheckpoint(runId: string, stepId: string): Promise<void> {
+  const step = await db.query.playbookStepRuns.findFirst({
+    where: and(eq(playbookStepRuns.runId, runId), eq(playbookStepRuns.stepId, stepId),
+      eq(playbookStepRuns.stepType, 'connector'), eq(playbookStepRuns.status, 'running')),
+    columns: { id: true, inputInline: true },
+  });
+  if (!step || !isIssueSet('connector', step.inputInline)) return;
+  await executeIssueSetOnce(step.id, async completed => {
+    if (!completed) await failStepRunForHuman({
+      stepRunId: step.id,
+      reason: 'Issue publication has no saved workflow checkpoint. Apex did not resend any issues. ' +
+        'Verify the approved issues in GitHub before cancelling this run and continuing with any missing work.',
+    });
+  });
 }
 
 /** Turns a deadline in milliseconds into the absolute instant the sweep will compare against. */

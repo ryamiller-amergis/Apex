@@ -1,0 +1,108 @@
+{
+  "templateKey": "agent-skills-to-pr",
+  "templateVersion": 2,
+  "name": "Agent Skills: Requirement to PR",
+  "description": "Describe a requirement and approve the proposed GitHub issues. The skill kit then writes a spec and test plan, implements and reviews the change, and opens one linked PR.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "intake",
+        "stepType": "cursor-agent",
+        "title": "Describe the requirement",
+        "config": {
+          "skillPath": "agent-skills/apex/requirement-issue-intake/SKILL.md",
+          "mcpProfile": "repository-read-only",
+          "handoffToGate": "approve",
+          "prompt": "Ask me what I want to build. After I describe the requirement, clarify only decisions that affect scope. Prepare the issue proposal using the intake skill; a separate approval step will show me exactly what will be filed."
+        }
+      },
+      {
+        "id": "approve",
+        "stepType": "approval-gate",
+        "title": "Review the proposed issues",
+        "config": {
+          "subject": "Create these GitHub issues and implement the requirement in one pull request?",
+          "notifyApprovers": true
+        }
+      },
+      {
+        "id": "decision",
+        "stepType": "branch",
+        "config": {
+          "condition": { "sourceStepId": "approve", "field": "decision", "operator": "eq", "value": "approved" },
+          "whenTrue": "file",
+          "whenFalse": "stop"
+        }
+      },
+      {
+        "id": "declined",
+        "stepType": "notify",
+        "title": "Stop without filing issues",
+        "config": {
+          "title": "Requirement not approved",
+          "body": "No GitHub issues or pull request were created."
+        }
+      },
+      {
+        "id": "issues",
+        "stepType": "connector",
+        "title": "Create the approved GitHub issues",
+        "config": {
+          "integration": "github",
+          "operation": "create-issue-set",
+          "parameters": { "proposal": "${steps.intake.output}" }
+        }
+      },
+      {
+        "id": "spec",
+        "stepType": "cursor-agent",
+        "title": "Define the change",
+        "config": {
+          "skillPath": "agent-skills/skills/spec-driven-development/SKILL.md",
+          "mcpProfile": "repository-read-only",
+          "prompt": "Write a concise specification for the approved requirement. Ground it in the repository and cite the created issues for traceability. Capture scope, exclusions, behavior and testable acceptance criteria. Use the approved issue bodies as source material and distinguish assumptions from decisions. Return the spec in your reply; do not edit files.\n\nApproved issue bodies:\n${steps.intake.output}\n\nFiled issues:\n${steps.issues.issueLinks}\n\nReviewer note (if any): ${steps.approve.note}"
+        }
+      },
+      {
+        "id": "plan",
+        "stepType": "cursor-agent",
+        "title": "Plan the implementation and tests",
+        "config": {
+          "skillPath": "agent-skills/skills/planning-and-task-breakdown/SKILL.md",
+          "mcpProfile": "repository-read-only",
+          "prompt": "Write an implementation plan and a test plan for one coherent PR. Map each acceptance criterion to an issue and a verification: name the setup, action and expected result, including failure and regression cases that matter. Order the implementation tasks, cite relevant paths, and identify the repository checks to run. Return the plans in your reply; do not edit files.\n\nSpecification:\n${steps.spec.output}\n\nFiled issues:\n${steps.issues.issueLinks}"
+        }
+      },
+      {
+        "id": "deliver",
+        "stepType": "cloud-agent",
+        "title": "Build, test, review, and open the PR",
+        "config": {
+          "source": "github-issue",
+          "issueNumber": "${steps.issues.issueNumber}",
+          "issueUrl": "${steps.issues.issueUrl}",
+          "prompt": "Deliver the approved requirement in one PR. In this checkout read agent-skills/skills/incremental-implementation/SKILL.md and agent-skills/skills/test-driven-development/SKILL.md. Implement and verify the planned slices. Review the diff with agent-skills/skills/code-review-and-quality/SKILL.md, fix findings, and rerun affected checks. Use agent-skills/skills/git-workflow-and-versioning/SKILL.md for the handoff. In the PR link the primary issue and every related issue, explain the change, and report test commands, results, and limitations. Do not claim checks or skills were run if they were unavailable. Do not merge or deploy.\n\nFiled issues:\n${steps.issues.issueLinks}\n\nSpecification:\n${steps.spec.output}\n\nImplementation and test plans:\n${steps.plan.output}\n\nReviewer note (if any):\n${steps.approve.note}"
+        }
+      },
+      {
+        "id": "report",
+        "stepType": "notify",
+        "title": "Return the pull request",
+        "config": {
+          "title": "Pull request for requirement #${steps.issues.issueNumber}",
+          "body": "Pull request: ${steps.deliver.pullRequestUrl}\n\n${steps.issues.issueLinks}"
+        }
+      }
+    ],
+    "edges": [
+      { "from": "intake", "to": "approve" },
+      { "from": "approve", "to": "decision" },
+      { "from": "decision", "to": "issues", "condition": "file" },
+      { "from": "decision", "to": "declined", "condition": "stop" },
+      { "from": "issues", "to": "spec" },
+      { "from": "spec", "to": "plan" },
+      { "from": "plan", "to": "deliver" },
+      { "from": "deliver", "to": "report" }
+    ]
+  }
+}

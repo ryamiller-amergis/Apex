@@ -2,7 +2,7 @@
  * An Agent task is one step type (`cursor-agent`). The Skill it runs decides how it behaves:
  *
  * - `interactive` in the Skill's frontmatter: the step chats with an assignee and resumes only
- *   when that person approves a result.
+ *   when that person approves a result, or hands it to a named approval gate.
  * - anything else, including no declaration and no Skill: the agent runs on its own and the step
  *   resumes when the run ends.
  *
@@ -44,10 +44,17 @@ export function assertAgentTaskConfigForMode(
   mode: AgentTaskMode,
 ): void {
   const deadline = config?.deadlineMs;
+  const handoff = config?.handoffToGate !== undefined;
+  if (handoff && mode !== 'interactive') {
+    throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" needs an interactive Skill to hand off a proposal.`);
+  }
   if (mode === 'interactive') {
     const hasAssignee = [config?.assigneeUserId, config?.assigneeEmail]
       .some((value) => typeof value === 'string' && value.trim().length > 0);
-    if (!hasAssignee) {
+    if (handoff && (config?.assigneeUserId !== undefined || config?.assigneeEmail !== undefined)) {
+      throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" chats with the run initiator. Remove the static assignee.`);
+    }
+    if (!handoff && !hasAssignee) {
       throw new PlaybookGraphNodeRuleError(
         nodeId,
         `Agent task "${nodeId}" uses an interactive Skill, so it needs an assignee to chat with the agent and approve its result.`,
@@ -73,6 +80,14 @@ export function assertAgentTaskConfigForMode(
   }
 }
 
+export function assertAgentTaskHandoffTarget(graph: PlaybookGraph | undefined, nodeId: string, gateId: unknown): void {
+  const edges = graph?.edges.filter(edge => edge.from === nodeId);
+  if (edges?.length !== 1 || edges[0].condition !== undefined || edges[0].to !== gateId
+    || !graph?.nodes.some(target => target.id === gateId && target.stepType === 'approval-gate')) {
+    throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" must have one unconditional connection directly to its specified approval gate.`);
+  }
+}
+
 /** Publish check: every Agent task's config fits the mode its pinned Skill selects. */
 export function assertAgentTasksFitTheirSkills(
   graph: PlaybookGraph,
@@ -80,7 +95,12 @@ export function assertAgentTasksFitTheirSkills(
 ): void {
   const modeByNode = new Map(modes.map(({ nodeId, mode }) => [nodeId, mode]));
   for (const node of graph.nodes) {
-    if (node.stepType !== 'cursor-agent') continue;
+    const gateId = node.config?.handoffToGate;
+    if (node.stepType !== 'cursor-agent') {
+      if (gateId !== undefined) throw new PlaybookGraphNodeRuleError(node.id, 'Only an interactive Agent task can use handoffToGate.');
+      continue;
+    }
     assertAgentTaskConfigForMode(node.id, node.config, modeByNode.get(node.id) ?? 'autonomous');
+    if (gateId !== undefined) assertAgentTaskHandoffTarget(graph, node.id, gateId);
   }
 }

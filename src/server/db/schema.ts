@@ -3881,6 +3881,10 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
   agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'set null' }),
   resumeToken: text('resume_token'),
   inputInline: jsonb('input_inline').$type<Record<string, unknown>>(),
+  githubIssueReceipts: jsonb('github_issue_receipts').$type<{
+    fingerprint: string;
+    items: Record<string, { marker: string; since: string; number?: number }>;
+  }>(),
   gatePoolKey: text('gate_pool_key').$type<ReviewerDocumentType>(),
   gateApprovalMode: text('gate_approval_mode').$type<ApprovalMode>(),
   outputInline: jsonb('output_inline').$type<Record<string, unknown>>(),

@@ -334,16 +334,20 @@ export async function listBranches(
   const resolvedOrg = org || getDefaultOrg();
   if (!resolvedOrg) throw new Error('GitHub org is required');
 
-  const branches = await ghFetch<Array<{ name: string }>>(
-    `/repos/${encodeURIComponent(resolvedOrg)}/${encodeURIComponent(repo)}/branches?per_page=100`
-  );
+  const pageSize = 100;
+  const endpoint = `/repos/${encodeURIComponent(resolvedOrg)}/${encodeURIComponent(repo)}/branches?per_page=${pageSize}`;
+  const names = new Set<string>();
+  for (let page = 1; ; page++) {
+    const branches = await ghFetch<Array<{ name: string }>>(`${endpoint}&page=${page}`);
+    for (const branch of branches) names.add(branch.name);
+    if (branches.length < pageSize) break;
+  }
 
   const repos = await listRepos(resolvedOrg);
   const repoObj = repos.find((r) => r.name === repo);
   const defaultBranch = repoObj?.defaultBranch ?? 'main';
 
-  return branches
-    .map((b) => b.name)
+  return [...names]
     .sort((a, b) => {
       if (a === defaultBranch) return -1;
       if (b === defaultBranch) return 1;

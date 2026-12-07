@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { projectCloudAgentDelivery } from '../db/schema';
+import { resolveDevelopmentSettings } from '../../shared/utils/developmentKickoff';
 import { parseReviewerList } from './implementationDelivery';
 import { getSkillConfig } from './projectSettingsService';
 
@@ -45,13 +46,37 @@ export async function getCloudAgentDelivery(
 export const CLOUD_AGENT_SETUP_REASON =
   'Set the cloud agent merge branch and required reviewers in Project Settings first.';
 
+/** Pin the exact default repository (including the owner for repo-only settings) at enqueue. */
+export async function getGitHubIssueCloudTarget(project: string) {
+  const config = await getSkillConfig(project);
+  const slug = config?.skillRepo?.trim() ?? '';
+  const parts = slug.includes('/') ? slug.split('/') : [process.env.GITHUB_ORG?.trim(), slug];
+  if (config?.skillProvider !== 'github' || parts.length !== 2 ||
+      !parts.every((part) => part && /^[\w.-]+$/.test(part) && part !== '.' && part !== '..')) {
+    return { error: 'Set the project’s default GitHub repository (owner/repo) in Project Settings.' } as const;
+  }
+  const { targetBranch, requiredReviewers } = await getCloudAgentDelivery(config.id);
+  if (!targetBranch) {
+    return { error: 'Set the cloud agent merge branch for the default GitHub repository in Project Settings.' } as const;
+  }
+  // The setting names Azure DevOps groups, not GitHub identities. Our GitHub launch does not assign them.
+  return { repository: parts.join('/'), targetBranch, requiredReviewers, development: resolveDevelopmentSettings(config) } as const;
+}
+
 /**
  * Why this project cannot use a Playbook Cloud agent step yet, or null when it can.
  * A Playbook PR needs a branch to merge into and people to review it.
  */
-export async function cloudAgentPlaybookSetupGap(project: string): Promise<string | null> {
+export async function cloudAgentPlaybookSetupGap(project: string, source?: 'github-issue' | 'palette'): Promise<string | null> {
+  if (source === 'github-issue') {
+    const target = await getGitHubIssueCloudTarget(project);
+    return target.error ?? null;
+  }
   const config = await getSkillConfig(project);
   const delivery = await getCloudAgentDelivery(config?.id);
+  if (source === 'palette' && config?.skillProvider === 'github') {
+    return delivery.targetBranch ? null : 'Set the cloud agent merge branch for the default GitHub repository in Project Settings.';
+  }
   return delivery.targetBranch && delivery.requiredReviewers.length ? null : CLOUD_AGENT_SETUP_REASON;
 }
 

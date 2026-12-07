@@ -397,7 +397,7 @@ async function pullRequestForRun(
  * request. My Work runs set delivery. Playbook runs leave it unset.
  */
 function pullRequestAuthorFallbackNotice(
-  delivery: 'implementation' | 'guided' | undefined,
+  delivery: NonNullable<ExecutionSnapshot['cloudAgent']>['delivery'],
 ): { title: string; body: string; link: string } {
   const feature = delivery === 'implementation' || delivery === 'guided' ? 'My Work' : 'Playbook';
   return {
@@ -533,6 +533,33 @@ function mapObservedStatus(status: string): AgentRunStatus | null {
   if (normalized === 'error' || normalized === 'failed') return 'failed';
   if (normalized === 'cancelled' || normalized === 'canceled') return 'cancelled';
   return null;
+}
+
+type CloudTerminalStatus = Extract<AgentRunStatus, 'completed' | 'failed' | 'cancelled'>;
+
+function deliveryStatus(snapshot: ExecutionSnapshot | null, observed: CloudAgentRunObservation, prUrl: string | null) {
+  // A GitHub App PR can exist while the agent is still running tests or reviewing its diff.
+  if (prUrl && snapshot?.cloudAgent?.delivery !== 'github-issue') return 'completed';
+  return mapObservedStatus(observed.status);
+}
+
+/** Issue delivery only succeeds when Cursor reports a PR in the repository we sent it. */
+function terminalCloudDelivery(
+  snapshot: ExecutionSnapshot | null,
+  status: CloudTerminalStatus,
+  prUrl: string | null,
+  observed: CloudAgentRunObservation,
+): { status: CloudTerminalStatus; prUrl: string | null; detail?: string; branchName?: string } {
+  const result = { status, prUrl, detail: status === 'failed' ? observed.resultText ?? undefined : undefined };
+  if (snapshot?.cloudAgent?.delivery !== 'github-issue') return result;
+  const branchName = observed.branchName ?? undefined;
+  if (status === 'completed') {
+    const repository = /^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)\/pull\/[1-9]\d*\/?$/i.exec(prUrl ?? '')?.[1];
+    if (!repository || repository.toLowerCase() !== snapshot.repository?.toLowerCase()) {
+      return { status: 'failed', prUrl: null, branchName, detail: `Cursor did not report a pull request in ${snapshot.repository}.` };
+    }
+  }
+  return { ...result, branchName };
 }
 
 export interface CloudAgentServiceDeps {
@@ -2056,7 +2083,7 @@ async function launchClaimedCloudAgentRun(
   });
   const snapshot = backgroundSnapshot(run?.executionSnapshot);
   const cloud = snapshot?.cloudAgent;
-  const unattended = cloud?.delivery === 'guided';
+  const unattended = cloud?.delivery === 'guided' || cloud?.delivery === 'github-issue';
   const sessionId = run?.devSessionId ?? snapshot?.threadId ?? null;
   if (!run || run.status !== 'queued' || run.cloudAgentIdentity) {
     pendingCloudAgentUserTokens.delete(runId);
@@ -2352,7 +2379,7 @@ export async function reconcileRunningCloudAgentRuns(
             executionSnapshot: row.executionSnapshot,
           }, observed, deps);
         }
-        const mapped = prUrl ? 'completed' : mapObservedStatus(observed.status);
+        const mapped = deliveryStatus(snapshot, observed, prUrl);
         if (!mapped || !isAgentRunTerminalStatus(mapped)) continue;
         const skipPullRequest = guidedSkipsPullRequest(row.executionSnapshot);
         if (
@@ -2371,10 +2398,8 @@ export async function reconcileRunningCloudAgentRuns(
           runId: row.id,
           sessionId,
           project: row.projectId,
-          status: mapped,
-          prUrl,
+          ...terminalCloudDelivery(snapshot, mapped, prUrl, observed),
           dispatchMessageId: row.dispatchMessageId,
-          detail: mapped === 'failed' ? (observed.resultText ?? undefined) : undefined,
           usage: usageFromObservation(observed),
           analysisOnly: skipPullRequest,
         }, deps);
@@ -2641,6 +2666,8 @@ export async function applyCloudAgentCompletion(input: {
   project: string;
   status: Extract<AgentRunStatus, 'completed' | 'failed' | 'cancelled'>;
   prUrl: string | null;
+  /** Source branch reported by Cursor for a GitHub issue run. */
+  branchName?: string;
   terminalReason?: AgentRunTerminalReason;
   detail?: string;
   dispatchMessageId?: string;
@@ -2657,10 +2684,14 @@ export async function applyCloudAgentCompletion(input: {
   // The Playbook step copies cloudPrUrl when this run is marked terminal.
   // The column has to be set first, or the step stores a null pull request.
   const knownPrUrl = input.prUrl?.trim() || null;
-  if (knownPrUrl) {
+  if (knownPrUrl || input.branchName) {
     await db
       .update(agentRuns)
-      .set({ cloudPrUrl: knownPrUrl, updatedAt: new Date().toISOString() })
+      .set({
+        ...(knownPrUrl ? { cloudPrUrl: knownPrUrl } : {}),
+        ...(input.branchName ? { cloudBranchName: input.branchName } : {}),
+        updatedAt: new Date().toISOString(),
+      })
       .where(eq(agentRuns.id, input.runId));
   }
   const terminal = await markTerminal(input.runId, {
@@ -2741,7 +2772,7 @@ export async function applyCloudAgentCompletion(input: {
   const handoff = session.currentRunId === input.runId
     ? buildRunHandoff({
       status: input.status,
-      branchName: session.branchName,
+      branchName: input.branchName ?? session.branchName,
       prUrl,
       prStatus,
       replyText: input.usage?.resultText ?? null,
@@ -2753,12 +2784,13 @@ export async function applyCloudAgentCompletion(input: {
     .set({
       currentRunPrUrl: prUrl,
       currentRunPrStatus: prStatus,
+      ...(input.branchName ? { branchName: input.branchName } : {}),
       ...(session.currentRunId === input.runId ? { lastRunHandoff: handoff } : {}),
       updatedAt: nowIso,
     })
     .where(eq(devSessions.id, sessionId));
 
-  if (input.analysisOnly) {
+  if (input.analysisOnly || terminalSnapshot?.cloudAgent?.delivery === 'github-issue') {
     emitTerminal(
       { sessionId, runId: input.runId },
       input.project,
@@ -2884,7 +2916,7 @@ export async function getCloudAgentRunStatus(
           executionSnapshot: run.executionSnapshot,
         }, observed, deps);
       }
-      const mapped = prUrl ? 'completed' : mapObservedStatus(observed.status);
+      const mapped = deliveryStatus(statusSnapshot, observed, prUrl);
       const canonicalBranch = metaBranchName(run.executionSnapshot);
       const pushedBranch = observed.noChanges ? null : observed.branchName ?? run.cloudBranchName;
       if (canonicalBranch && pushedBranch && pushedBranch !== canonicalBranch) {
@@ -2905,31 +2937,30 @@ export async function getCloudAgentRunStatus(
         ),
       }) && !(await cloudAgentPullRequestWaitExpired(run));
       if (mapped && isAgentRunTerminalStatus(mapped) && !waitingForPullRequest) {
+        const delivery = terminalCloudDelivery(statusSnapshot, mapped, prUrl, observed);
         await applyCloudAgentCompletion({
           runId: run.id,
           sessionId,
           project: session.project,
-          status: mapped,
-          prUrl,
+          ...delivery,
           dispatchMessageId: run.dispatchMessageId,
-          detail: mapped === 'failed' ? (observed.resultText ?? undefined) : undefined,
           usage: usageFromObservation(observed),
           analysisOnly: skipPullRequest,
         }, deps);
         return toRunSummary(
           {
             id: run.id,
-            status: mapped,
+            status: delivery.status,
             terminalReason: run.terminalReason as AgentRunTerminalReason | null,
             checkResults: run.checkResults ?? null,
-            lastError: mapped === 'failed' ? observed.resultText : run.lastError,
+            lastError: delivery.status === 'failed' ? delivery.detail : run.lastError,
             cloudAgentIdentity: run.cloudAgentIdentity,
-            cloudBranchName: run.cloudBranchName,
+            cloudBranchName: delivery.branchName ?? run.cloudBranchName,
             executionSnapshot: run.executionSnapshot,
             createdAt: run.createdAt,
           },
-          prUrl,
-          cachedPullRequestStatus(prUrl, null),
+          delivery.prUrl,
+          cachedPullRequestStatus(delivery.prUrl, null),
           !skipPullRequest,
         );
       }

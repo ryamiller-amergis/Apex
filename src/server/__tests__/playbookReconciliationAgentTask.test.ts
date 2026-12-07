@@ -112,7 +112,7 @@ beforeEach(() => {
   updateReturning.mockReset();
   updateReturning.mockResolvedValue([]);
   advanceStalledRuns.mockResolvedValue(0);
-  recordInteractiveTurnFinished.mockResolvedValue(true);
+  recordInteractiveTurnFinished.mockResolvedValue('recorded');
   warnInteractiveExpiring.mockResolvedValue(undefined);
   resumeStepRun.mockResolvedValue(true);
   failStepRun.mockResolvedValue(undefined);
@@ -152,10 +152,19 @@ describe('a finished agent run found by the sweep', () => {
   });
 
   it('does not count a chat turn that was already recorded', async () => {
-    recordInteractiveTurnFinished.mockResolvedValue(false);
+    recordInteractiveTurnFinished.mockResolvedValue('stale');
     sweepFinds([stranded({ outputInline: draft })]);
 
     await expect(runReconciliationPass({ clock: () => NOW })).resolves.toMatchObject({ resumed: 0 });
+  });
+
+  it('recovers a missed handoff through the regular advance pass', async () => {
+    recordInteractiveTurnFinished.mockResolvedValue('handed-off');
+    advanceStalledRuns.mockResolvedValue(1);
+    sweepFinds([stranded({ outputInline: { ...draft, handoffToGate: 'approve' } })]);
+    await expect(runReconciliationPass({ clock: () => NOW })).resolves.toMatchObject({ resumed: 1, advanced: 1 });
+    expect(advanceStalledRuns).toHaveBeenCalledTimes(1);
+    expect(resumeStepRun).not.toHaveBeenCalled();
   });
 
   it('resumes an autonomous Agent task with its completion output', async () => {

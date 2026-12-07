@@ -42,7 +42,8 @@ import {
   loadStoredProjectSkill,
   projectSkillVersionIdFromPath,
 } from '../playbookProjectSkillService';
-import { agentTaskModeOfSkill } from '../playbookAgentTaskMode';
+import { agentTaskModeOfSkill, assertAgentTaskConfigForMode, assertAgentTaskHandoffTarget } from '../playbookAgentTaskMode';
+import { iterationIndex } from '../playbookLoopCursor';
 import { startAgentTaskChat } from './agentTaskChat';
 import { parseStepInput } from './descriptorValidation';
 import { promptWithOutcomes } from './agentOutcome';
@@ -200,6 +201,7 @@ export async function executeCursorAgentStep(
     skillPath,
     skillContent,
     mcpProfile: config.mcpProfile,
+    readOnlyHandoff: Boolean(config.handoffToGate),
     repository: skillConfig?.skillRepo ?? context.project,
     provider: skillConfig?.skillProvider,
     enforce: true,
@@ -207,8 +209,9 @@ export async function executeCursorAgentStep(
       ? { bundle: { skillVersionId: versionId, companions: stored.companions } }
       : {}),
   });
+  const graphNodeId = config.handoffToGate ? iterationIndex(context.stepId).baseId : context.stepId;
   const frozenPolicy = context.graph?.nodes.find(
-    (node) => node.id === context.stepId
+    (node) => node.id === graphNodeId
   )?.agentPolicy;
   if (
     frozenPolicy
@@ -232,7 +235,12 @@ export async function executeCursorAgentStep(
   // The Skill decides how an Agent task runs. An interactive Skill opens a chat with the assignee
   // and waits for approval; any other Skill, or none, runs the agent on its own below. Each chat
   // turn adds the outcome instruction itself, so the opening context carries the bare prompt.
-  if (agentTaskModeOfSkill(skillContent) === 'interactive') {
+  const mode = agentTaskModeOfSkill(skillContent);
+  if (config.handoffToGate) {
+    assertAgentTaskConfigForMode(context.stepId, context.config, mode);
+    assertAgentTaskHandoffTarget(context.graph, graphNodeId, config.handoffToGate);
+  }
+  if (mode === 'interactive') {
     return startAgentTaskChat({
       context,
       config,

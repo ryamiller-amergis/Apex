@@ -3,15 +3,15 @@
  *
  * An Agent task whose Skill declares `skill-type: interactive` does not run on its own. The step
  * opens one thread, parks, and stays parked while the assignee chats. Each turn is its own agent
- * run on that thread. A finished turn updates the proposal and does not resume the Playbook. The
- * step completes only when the assignee approves a proposal that passes both checks.
+ * run on that thread. Normally the assignee approves a checked proposal here. A task with
+ * `handoffToGate` completes on a checked proposal and leaves the decision to the next gate.
  *
  * `executeCursorAgentStep` decides the mode from the pinned Skill and calls `startAgentTaskChat`.
  * Every later call here finds its step by the draft kept on the row, so an autonomous task that
  * shares the step type is never touched.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { playbookRuns, playbookStepRuns } from '../../db/schema';
 import { enqueue } from '../agentRunLifecycleService';
@@ -44,6 +44,7 @@ import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import {
   checkInteractiveProposal,
   draftAfterTurn,
+  handoffProposalOutput,
   isInteractiveStepDraft,
   type InteractiveStepDraft,
 } from './interactiveProposal';
@@ -136,13 +137,15 @@ async function routeTurnThroughV2(input: {
   return decision.route === 'worker' ? decision.runId : null;
 }
 
-async function lastReply(threadId: string): Promise<{ text: string; outcome?: string } | null> {
+async function lastReply(threadId: string, currentTurnOnly: boolean): Promise<{ text: string; outcome?: string } | null> {
   const thread = await getThread(threadId);
-  const reply = [...(thread?.messages ?? [])]
-    .reverse()
-    .find((message) => message.role === 'agent' && !message.hidden && message.text.trim());
-  if (!reply) return null;
-  return extractOutcome(reply.text);
+  for (const message of [...(thread?.messages ?? [])].reverse()) {
+    if (message.hidden) continue;
+    if (currentTurnOnly && message.role === 'user') break;
+    if (currentTurnOnly && message.toolName) continue;
+    if (message.role === 'agent' && message.text.trim()) return extractOutcome(message.text);
+  }
+  return null;
 }
 
 /**
@@ -185,11 +188,13 @@ async function recordThreadMessage(
 async function turnReply(
   agentRunId: string,
   threadId: string,
+  handoff: boolean,
 ): Promise<{ text: string; outcome?: string } | null> {
   let files: Awaited<ReturnType<typeof readV2ScorecardFiles>>;
   try {
     files = await readV2ScorecardFiles(agentRunId);
   } catch (error) {
+    if (handoff) throw error; // Retry the same turn; never substitute an earlier proposal.
     console.warn(`[playbook] could not read the reply artifact of run ${agentRunId}:`, error);
   }
   const artifact = files?.reply?.trim();
@@ -202,7 +207,12 @@ async function turnReply(
     });
     return extractOutcome(artifact);
   }
-  return lastReply(threadId);
+  if (handoff && files) {
+    // The terminal event can precede the manifest. Leave the correlation for the sweep.
+    if (files.reply === undefined) throw new AgentTaskChatError('The reply artifact is not available yet.');
+    return null; // V2 writes the reply to its own artifact, not the thread.
+  }
+  return lastReply(threadId, handoff);
 }
 
 /**
@@ -218,7 +228,7 @@ export async function startAgentTaskChat(input: {
   prompt: string;
 }): Promise<PlaybookStepOutcome> {
   const { context, config, skillConfig } = input;
-  const assigneeUserId = await resolveAssigneeUserId(config);
+  const assigneeUserId = config.handoffToGate ? context.initiatorUserId : await resolveAssigneeUserId(config);
   if (!(await assigneeCanRun(assigneeUserId, context.project))) {
     throw new AgentTaskChatError(
       `${config.assigneeEmail ?? `Assignee ${assigneeUserId}`} cannot run Playbooks in ${context.project}.`,
@@ -252,6 +262,7 @@ export async function startAgentTaskChat(input: {
     threadId: thread.id,
     assigneeUserId,
     turnCount: 0,
+    ...(config.handoffToGate ? { handoffToGate: config.handoffToGate, awaitingFirstReply: true } : {}),
     rejectedRevisions: 0,
     proposalText: null,
     proposalOutcome: null,
@@ -263,7 +274,7 @@ export async function startAgentTaskChat(input: {
   };
   await db.update(playbookStepRuns)
     .set({ outputInline: draftRecord(draft), updatedAt: nowIso() })
-    .where(eq(playbookStepRuns.id, context.stepRunId));
+    .where(and(eq(playbookStepRuns.id, context.stepRunId), eq(playbookStepRuns.status, 'suspended')));
 
   // The step's own prompt is the assignee's opening message, so the agent starts without waiting.
   // A turn that cannot start must not fail the step: the assignee sees why and sends a message.
@@ -288,7 +299,10 @@ export async function startAgentTaskChat(input: {
         }),
         updatedAt: nowIso(),
       })
-      .where(eq(playbookStepRuns.id, context.stepRunId));
+      .where(and(
+        eq(playbookStepRuns.id, context.stepRunId), eq(playbookStepRuns.status, 'suspended'),
+        isNull(playbookStepRuns.agentRunId), eq(playbookStepRuns.outputInline, draftRecord(draft)),
+      ));
   }
 
   const node = context.graph?.nodes.find((candidate) => candidate.id === context.stepId);
@@ -297,7 +311,9 @@ export async function startAgentTaskChat(input: {
     {
       type: 'user-action',
       title: `Chat needed: ${node?.title?.trim() || 'An interactive Agent task'}`,
-      body: 'A Playbook run is waiting for you to chat with an agent and approve its result.',
+      body: config.handoffToGate
+        ? 'Chat with the agent to prepare a proposal for the next approval gate.'
+        : 'A Playbook run is waiting for you to chat with an agent and approve its result.',
       link: `/playbooks/runs/${context.runId}`,
     },
     { dedupeKey: `playbook-interactive-open:${context.stepRunId}` },
@@ -373,6 +389,7 @@ export async function sendInteractiveTurn(input: {
     threadId: row.resumeToken || draft.threadId,
     userId: input.userId,
     message,
+    requesterReply: Boolean(draft.awaitingFirstReply),
     config: parseStepInput<CursorAgentStepConfig>(STEP_TYPE, (row.inputInline ?? {}) as Record<string, unknown>),
   });
 }
@@ -388,6 +405,7 @@ async function launchInteractiveTurn(input: {
   threadId: string;
   userId: string;
   message: string;
+  requesterReply?: boolean;
   config: CursorAgentStepConfig;
 }): Promise<void> {
   const { config, message, threadId } = input;
@@ -405,6 +423,7 @@ async function launchInteractiveTurn(input: {
     skillPath,
     skillContent,
     mcpProfile: config.mcpProfile,
+    readOnlyHandoff: Boolean(config.handoffToGate),
     repository: skillConfig?.skillRepo ?? row.project,
     provider: skillConfig?.skillProvider,
     enforce: true,
@@ -455,7 +474,10 @@ async function launchInteractiveTurn(input: {
   }
 
   const claimed = await db.update(playbookStepRuns)
-    .set({ agentRunId, updatedAt: nowIso() })
+    .set({
+      agentRunId, updatedAt: nowIso(),
+      ...(input.requesterReply ? { outputInline: sql`${playbookStepRuns.outputInline} - 'awaitingFirstReply'` } : {}),
+    })
     .where(and(
       eq(playbookStepRuns.id, row.id),
       eq(playbookStepRuns.status, 'suspended'),
@@ -471,13 +493,13 @@ async function launchInteractiveTurn(input: {
   }
 }
 
-/** A finished turn stays on the step. The Playbook resumes only when the assignee approves. */
+/** Only a checked proposal on a handoff task completes the step. Other turns update the draft. */
 export async function recordInteractiveTurnFinished(input: {
   stepRunId: string;
   agentRunId: string;
   threadId?: string | null;
   failedReason?: string;
-}): Promise<boolean> {
+}): Promise<'recorded' | 'handed-off' | 'stale'> {
   const [row] = await db
     .select({
       outputInline: playbookStepRuns.outputInline,
@@ -490,9 +512,9 @@ export async function recordInteractiveTurnFinished(input: {
       eq(playbookStepRuns.agentRunId, input.agentRunId),
     ))
     .limit(1);
-  if (!row || !isInteractiveStepDraft(row.outputInline)) return false;
+  if (!row || !isInteractiveStepDraft(row.outputInline)) return 'stale';
   const threadId = input.threadId || row.resumeToken || row.outputInline.threadId;
-  const reply = input.failedReason ? null : await turnReply(input.agentRunId, threadId);
+  const reply = input.failedReason ? null : await turnReply(input.agentRunId, threadId, Boolean(row.outputInline.handoffToGate));
   // A turn that ends without any text is a failed turn. Recording it as an empty proposal would
   // hide that an agent ran at all.
   const failedReason = input.failedReason
@@ -502,6 +524,16 @@ export async function recordInteractiveTurnFinished(input: {
     reply,
     failedReason,
   });
+  if (!failedReason && next.handoffToGate && next.proposalOk && next.proposalText) {
+    const output = parseStepOutput(STEP_TYPE, {
+      threadId: next.threadId,
+      completedAt: nowIso(),
+      ...handoffProposalOutput(next.proposalText, next.kind),
+      ...(next.proposalOutcome ? { outcome: next.proposalOutcome } : {}),
+    });
+    const moved = await resumeStepRun({ stepRunId: input.stepRunId, expectedTurnRunId: input.agentRunId, output });
+    return moved ? 'handed-off' : 'stale';
+  }
   const updated = await db.update(playbookStepRuns)
     .set({ agentRunId: null, outputInline: draftRecord(next), updatedAt: nowIso() })
     .where(and(
@@ -510,7 +542,7 @@ export async function recordInteractiveTurnFinished(input: {
       eq(playbookStepRuns.agentRunId, input.agentRunId),
     ))
     .returning({ id: playbookStepRuns.id });
-  return updated.length > 0;
+  return updated.length > 0 ? 'recorded' : 'stale';
 }
 
 /**
@@ -532,6 +564,9 @@ export async function decideInteractiveProposal(input: {
   const draft = draftOf(row.outputInline);
   if (draft.assigneeUserId !== input.userId) {
     throw new AgentTaskChatError('Only the assignee can decide this proposal.');
+  }
+  if (draft.handoffToGate) {
+    throw new AgentTaskChatError('Decide this proposal at the next approval gate.');
   }
   if (!(await assigneeCanRun(input.userId, row.project))) {
     await failStepRun({
@@ -647,7 +682,9 @@ export async function warnInteractiveExpiring(now: Date): Promise<void> {
       {
         type: 'user-action',
         title: 'An interactive Agent task expires within a day',
-        body: 'Approve a result or cancel the run before the deadline.',
+        body: row.outputInline.handoffToGate
+          ? 'Finish drafting the proposal or cancel the run before the deadline.'
+          : 'Approve a result or cancel the run before the deadline.',
         link: `/playbooks/runs/${row.runId}`,
       },
       { dedupeKey: `playbook-interactive-expiry:${row.id}` },

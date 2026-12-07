@@ -121,7 +121,7 @@ async function resumeMissedTerminalEvent(row: {
   completedAt: string;
 }): Promise<boolean> {
   if (isInteractiveAgentTaskRow(row.stepType, row.outputInline)) {
-    return recordInteractiveTurnFinished({
+    const turn = await recordInteractiveTurnFinished({
       stepRunId: row.stepRunId,
       agentRunId: row.agentRunId,
       threadId: row.threadId,
@@ -129,6 +129,8 @@ async function resumeMissedTerminalEvent(row: {
         ? undefined
         : `Agent run ended as ${row.agentRunStatus}; found by the reconciliation sweep.`,
     });
+    // A handoff is already durable. advanceStalledRuns drives the next gate in this same pass.
+    return turn !== 'stale';
   }
   if (row.agentRunStatus !== 'completed') {
     await failStepRun({

@@ -108,10 +108,10 @@ export interface ExecutionSnapshot {
     /** Configured development skill, invoked as `/name` by the container CLI. */
     skillName?: string;
     /**
-     * `guided` jobs have no Azure DevOps work item and do not add the ai-code tag.
+     * `guided` jobs and GitHub issue Playbook steps have no Azure DevOps work item.
      * Omitted on older runs, which stay implementation runs.
      */
-    delivery?: 'implementation' | 'guided';
+    delivery?: 'implementation' | 'guided' | 'github-issue';
     /**
      * Guided site reports set this so Cursor opens a pull request.
      * Older guided runs omit it and stay analysis-only.

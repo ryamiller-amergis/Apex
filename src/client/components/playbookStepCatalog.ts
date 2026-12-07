@@ -82,7 +82,7 @@ const KNOWN_STEPS: Record<string, Omit<PlaybookStepMeta, 'stepType'>> = {
   },
   'cloud-agent': {
     title: 'Cloud agent',
-    description: 'Have the Cloud Agent work a work item and open a pull request.',
+    description: 'Implement an Azure DevOps work item or a GitHub issue and open a pull request.',
     group: 'AI',
     icon: Cloud,
   },

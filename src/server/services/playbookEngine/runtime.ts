@@ -19,6 +19,7 @@ import {
   executeStep,
   failStepRun,
   failStepRunForHuman,
+  parkIssueSetWithoutCheckpoint,
   PlaybookRunTerminatedError,
 } from '../playbookSteps';
 import {
@@ -26,6 +27,7 @@ import {
   PlaybookGuardViolationError,
 } from '../playbookGuardService';
 import { isBranchStepType } from '../playbookSteps/registry';
+import { executeIssueSetOnce, isIssueSet } from '../playbookSteps/issueSetExecution';
 import { resolveRunStepConfig } from '../playbookStepBindings';
 import {
   exposeForeachItem,
@@ -547,6 +549,9 @@ export function translate(
         }
         await exposeForeachItem(context.runId, graph, engineStepId);
         const stepConfig = engineUntilConfig(graph, node, engineStepId);
+        // Checkpoint before creating a running row or contacting GitHub. resume() requires an
+        // actual suspended engine snapshot; a process killed during an ordinary step has none.
+        if (isIssueSet(node.stepType, stepConfig)) return suspend({ stepId: engineStepId });
         const boundConfig = await resolveRunStepConfig(
           context.runId,
           stepConfig
@@ -717,19 +722,71 @@ async function workflowFor(
 }
 
 /** Reads the parked step out of an engine result, whatever shape it reports it in. */
-function suspendedStepFrom(result: any): string | undefined {
+interface WorkflowResult {
+  status?: string;
+  suspended?: Array<string | string[]>;
+  error?: unknown;
+}
+
+function suspendedStepFrom(result: WorkflowResult): string | undefined {
   const suspended = result?.suspended;
   if (!Array.isArray(suspended) || suspended.length === 0) return undefined;
   const first = suspended[0];
   return Array.isArray(first) ? first[first.length - 1] : first;
 }
 
-function endFrom(result: any): EngineOutcome {
+function endFrom(result: WorkflowResult): EngineOutcome {
   if (result?.status === 'suspended') {
     return { endedAs: 'suspended', suspendedStepId: suspendedStepFrom(result) };
   }
   if (result?.status === 'success') return { endedAs: 'completed' };
   return { endedAs: 'failed', error: result?.error ?? new Error(`Run ended as "${result?.status}"`) };
+}
+
+function issueSetNode(graph: PlaybookGraph, id: string) {
+  const node = graph.nodes.find(n => n.id === iterationIndex(id).baseId);
+  return node && isIssueSet(node.stepType, node.config) ? node : undefined;
+}
+
+/** Drive only an issue-set checkpoint. Keep it parked while a publisher is live or needs a human. */
+async function drainIssueCheckpoints(
+  graph: PlaybookGraph, context: EngineRunContext,
+  run: { resume(args: { step: string | string[]; resumeData: { stepId: string } }): Promise<WorkflowResult> },
+  result: WorkflowResult,
+): Promise<EngineOutcome> {
+  while (result?.status === 'suspended') {
+    const paths: (string | string[])[] = result.suspended ?? [];
+    const path = paths.find(p => issueSetNode(graph, typeof p === 'string' ? p : p[p.length - 1]));
+    if (!path) break;
+    const id = typeof path === 'string' ? path : path[path.length - 1];
+    const node = issueSetNode(graph, id)!;
+    const config = node.config ?? {};
+    const row = await beginStepRun({ runId: context.runId, stepId: id, stepType: node.stepType,
+      inputInline: await resolveRunStepConfig(context.runId, config) });
+    const next = await executeIssueSetOnce(row.id, async (completed, stillOwns) => {
+      try {
+        if (!completed) {
+          assertStepGateSatisfied(graph, node.id);
+          const outcome = await executeStep({ ...context, stepRunId: row.id, stepId: id, stepType: node.stepType, config, graph });
+          if (outcome.kind === 'suspended') return null;
+        }
+      } catch (error) {
+        if (!(await stillOwns())) return null;
+        const reason = error instanceof Error ? error.message : String(error);
+        if (error instanceof PlaybookGuardViolationError && error.violation.kind === 'ungated-leaves-apex') {
+          await failStepRunForHuman({ stepRunId: row.id, reason });
+          return null;
+        }
+        await failStepRun({ stepRunId: row.id, reason });
+        throw error;
+      }
+      if (!(await stillOwns())) return null;
+      return run.resume({ step: path, resumeData: { stepId: id } });
+    });
+    if (!next) return { endedAs: 'suspended', suspendedStepId: id };
+    result = next;
+  }
+  return endFrom(result);
 }
 
 /**
@@ -747,7 +804,7 @@ export async function startRunOnEngine(
   const run = await workflow.createRun({ runId: context.runId });
 
   try {
-    return endFrom(await run.start({ inputData: {} }));
+    return await drainIssueCheckpoints(graph, context, run, await run.start({ inputData: {} }));
   } catch (error) {
     if (error instanceof Error && error.name === 'PlaybookRunTerminatedError') {
       return { endedAs: 'completed' };
@@ -773,7 +830,28 @@ export async function resumeRunOnEngine(
   const run = await workflow.createRun({ runId: context.runId });
 
   try {
-    return endFrom(await run.resume({
+    if (graph.nodes.some(n => isIssueSet(n.stepType, n.config))) {
+      // The process may have stopped after the engine checkpoint but before beginStepRun.
+      // In that case the sweep knows only the preceding completed step. Trust the stored cursor.
+      const state = await workflow.getWorkflowRunById(context.runId);
+      if (state?.status === 'success') return { endedAs: 'completed' };
+      const parkedPaths: string[][] = Object.keys(state?.suspendedPaths ?? {}).map(top =>
+        [top, ...(state.steps?.[top]?.suspendPayload?.__workflow_meta?.path ?? [])]);
+      const requested = parkedPaths.find(p => p[p.length - 1] === stepId);
+      const candidates = requested ? [requested] : issueSetNode(graph, stepId) ? [] : parkedPaths;
+      const issuePath = candidates.find(p => issueSetNode(graph, p[p.length - 1]));
+      if (state?.status === 'suspended' && issuePath) {
+        return await drainIssueCheckpoints(graph, context, run, { status: 'suspended', suspended: [issuePath] });
+      }
+      if (issueSetNode(graph, stepId)) {
+        // A concurrent publisher already resumed this checkpoint. Never resume its successor.
+        // If the step itself is still running without an owner (e.g. a lost engine snapshot),
+        // leave a specific human action instead of returning "suspended" on every sweep.
+        await parkIssueSetWithoutCheckpoint(context.runId, stepId);
+        return { endedAs: 'suspended', suspendedStepId: stepId };
+      }
+    }
+    return await drainIssueCheckpoints(graph, context, run, await run.resume({
       step: engineResumeStep(graph, context.runId, stepId),
       resumeData: { stepId },
     }));
@@ -807,6 +885,7 @@ export async function retryStepRunOnEngine(
       error: new Error(`No graph node "${stepId}" to retry.`),
     };
   }
+  if (isIssueSet(node.stepType, node.config)) return resumeRunOnEngine(graph, context, stepId);
 
   try {
     // BR-013: this is deliberately re-evaluated on every attempt.

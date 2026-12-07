@@ -26,6 +26,7 @@ jest.mock('../services/playbookSteps/stepRuns', () => ({
 }));
 
 import { executeCloudAgentStep } from '../services/playbookSteps/cloudAgentAdapter';
+import { getStepTypeDescriptor } from '../services/playbookSteps/registry';
 import type { PlaybookStepExecutionContext } from '../services/playbookSteps/stepRuns';
 import {
   PLAYBOOK_CLOUD_AGENT_PROMPT_MAX_CHARS,
@@ -79,5 +80,24 @@ describe('playbookCloudAgentPrompt', () => {
 
   it('treats blank text as no prompt', () => {
     expect(playbookCloudAgentPrompt('   ')).toBeNull();
+  });
+});
+
+describe('GitHub issue cloud-agent config', () => {
+  const schema = getStepTypeDescriptor('cloud-agent').inputSchema;
+  const config = { source: 'github-issue', prompt: 'Spec: ${steps.spec.output}\nPlan: ${steps.plan.output}' };
+  it.each([23, '${input.issueNumber}', '${steps.intake.issueNumber}', '${steps.join.arms.intake.issueNumber}'])('accepts issue %s', (issueNumber) => {
+    expect(schema.safeParse({ ...config, issueNumber }).success).toBe(true);
+  });
+  it.each([undefined, null, 0, -1, 0.5, '23', '${input.issueNumber}-suffix'])('rejects invalid issue %s', (issueNumber) => {
+    expect(schema.safeParse({ ...config, issueNumber }).success).toBe(false);
+  });
+  it('requires an implementation prompt and does not mix in ADO work-item fields', () => {
+    expect(schema.safeParse({ ...config, issueNumber: 23, prompt: ' ' }).success).toBe(false);
+    expect(schema.safeParse({ ...config, issueNumber: 23, workItemId: 7 }).success).toBe(false);
+  });
+  it('never sends node-supplied repository or branch overrides to the adapter', () => {
+    expect(schema.parse({ ...config, issueNumber: 23, repository: 'another/repo', targetBranch: 'override' }))
+      .toEqual({ ...config, issueNumber: 23 });
   });
 });

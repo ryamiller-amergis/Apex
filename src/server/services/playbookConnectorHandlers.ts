@@ -14,6 +14,8 @@ export interface PlaybookConnectorCall {
   project: string;
   initiatorUserId: string;
   parameters: Record<string, string>;
+  /** Stable across retries of this execution, never supplied by a graph parameter. */
+  stepRunId?: string;
 }
 
 /** Returns the system's response as text. The adapter caps its size. */
@@ -29,7 +31,7 @@ const HANDLERS: Readonly<Record<string, Readonly<Record<string, PlaybookConnecto
   github: Object.fromEntries(
     Object.entries({ ...GITHUB_OPERATIONS, ...GITHUB_WRITE_OPERATIONS }).map(([operation, run]) => [
       operation,
-      (call: PlaybookConnectorCall) => run({ project: call.project, parameters: call.parameters }),
+      (call: PlaybookConnectorCall) => run(call),
     ]),
   ),
 };

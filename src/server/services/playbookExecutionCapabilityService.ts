@@ -16,6 +16,7 @@ import {
 import { bundleHashV1, type SkillBundleCompanion } from './playbookSkillBundle';
 import type { AgentTaskMode } from '../../shared/utils/playbookAgentTask';
 import { agentTaskModeOfSkill } from './playbookAgentTaskMode';
+import { playbookStepNeedsAzureCli } from './cursorExecutionSpecification';
 import {
   loadStoredProjectSkill,
   projectSkillVersionIdFromPath,
@@ -175,6 +176,7 @@ export interface ResolvePlaybookAgentRunPolicyInput {
   skillPath: string;
   skillContent: string;
   mcpProfile: string | undefined;
+  readOnlyHandoff?: boolean;
   repository?: string;
   provider?: SkillProvider;
   groundedSha?: string;
@@ -209,7 +211,7 @@ export function resolvePlaybookAgentRunPolicy(
         ? 'github'
         : undefined;
 
-  return {
+  const policy: PlaybookAgentRunPolicy = {
     schemaVersion: 1,
     resolverVersion: RESOLVER_VERSION,
     executionProfile,
@@ -247,6 +249,13 @@ export function resolvePlaybookAgentRunPolicy(
         }
       : {}),
   };
+  if (input.readOnlyHandoff && (
+    policy.capabilities.some(cap => cap !== 'repository-read' && cap !== 'network-read')
+    || playbookStepNeedsAzureCli({ skillPath: input.skillPath, playbookAgentPolicy: policy })
+  )) {
+    throw new PlaybookExecutionCapabilityError(`Agent task "${input.nodeId}" hands off to an approval gate and may only use read-only tools.`);
+  }
+  return policy;
 }
 
 export async function resolvePlaybookGraphAgentPolicies(input: {
@@ -274,6 +283,7 @@ export async function resolvePlaybookGraphAgentPolicies(input: {
         skillContent,
         mcpProfile:
           typeof node.config?.mcpProfile === 'string' ? node.config.mcpProfile : undefined,
+        readOnlyHandoff: node.config?.handoffToGate !== undefined,
         repository: input.repository,
         provider: input.provider,
         enforce: input.enforce,

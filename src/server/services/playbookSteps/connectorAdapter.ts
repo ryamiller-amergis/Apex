@@ -9,10 +9,15 @@ import {
   playbookConnectorOperation,
 } from '../../../shared/types/playbookConnectors';
 import { playbookConnectorHandler } from '../playbookConnectorHandlers';
+import { gitHubIssueSetOutput, RetryableIssueSetError } from '../githubIssueSet';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
+import { APPROVAL_GATE_DEADLINE_MS } from './registry';
 import {
   completeStepRun,
+  deadlineFromNow,
   failStepRun,
+  failStepRunForHuman,
+  getStepRun,
   type PlaybookStepExecutionContext,
   type PlaybookStepOutcome,
 } from './stepRuns';
@@ -31,6 +36,16 @@ interface ConnectorStepConfig {
 async function failWith(context: PlaybookStepExecutionContext, reason: string): Promise<never> {
   await failStepRun({ stepRunId: context.stepRunId, reason });
   throw new Error(reason);
+}
+
+async function parkIssuePublish(stepRunId: string, reason: string): Promise<PlaybookStepOutcome> {
+  if (!(await failStepRunForHuman({ stepRunId, reason }))) {
+    // The final step-row update itself can have succeeded before its response was lost.
+    const step = await getStepRun(stepRunId);
+    if (step?.status === 'completed') return { kind: 'completed' };
+    if (step?.status !== 'failed_retryable') throw new Error(reason);
+  }
+  return { kind: 'suspended', expiresAt: deadlineFromNow(APPROVAL_GATE_DEADLINE_MS) };
 }
 
 function capResult(text: string): { result: string; truncated: boolean } {
@@ -58,6 +73,8 @@ export async function executeConnectorStep(
   let response: { result: string; truncated: boolean } | undefined;
 
   const handler = operation.recordsOnly ? undefined : playbookConnectorHandler(config.integration, config.operation);
+  const publishesIssues = config.integration === 'github' && config.operation === 'create-issue-set';
+  let issueFields: ReturnType<typeof gitHubIssueSetOutput.parse> | undefined;
   if (!operation.recordsOnly && !handler) {
     return failWith(
       context,
@@ -73,10 +90,18 @@ export async function executeConnectorStep(
       return failWith(context, `Connector "${context.stepId}" needs ${missing.join(', ')}.`);
     }
     try {
-      response = capResult(
-        await handler({ project: context.project, initiatorUserId: context.initiatorUserId, parameters }),
-      );
+      const text = await handler({
+        project: context.project, initiatorUserId: context.initiatorUserId, parameters,
+        ...(publishesIssues ? { stepRunId: context.stepRunId } : {}),
+      });
+      if (publishesIssues) {
+        issueFields = gitHubIssueSetOutput.parse(JSON.parse(text));
+      }
+      response = capResult(text);
     } catch (error) {
+      if (publishesIssues && error instanceof RetryableIssueSetError) {
+        return parkIssuePublish(context.stepRunId, error.message);
+      }
       return failWith(
         context,
         `Connector "${context.stepId}" failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -88,9 +113,15 @@ export async function executeConnectorStep(
     integration: config.integration,
     operation: config.operation,
     ...(config.parameters ? { parameters: config.parameters } : {}),
+    ...issueFields,
     ...(response ? { result: response.result, ...(response.truncated ? { truncated: true } : {}) } : {}),
     recordedAt: new Date().toISOString(),
   });
-  await completeStepRun({ stepRunId: context.stepRunId, output });
+  try {
+    await completeStepRun({ stepRunId: context.stepRunId, output });
+  } catch (error) {
+    if (!publishesIssues) throw error;
+    return parkIssuePublish(context.stepRunId, `Could not save published issue links: ${error instanceof Error ? error.message : String(error)}`);
+  }
   return { kind: 'completed', output };
 }
