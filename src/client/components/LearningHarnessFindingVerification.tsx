@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -216,6 +216,7 @@ interface MissedFindingFormProps {
   files: HarnessSourceFileMeta[];
   onAdd: (finding: HarnessMissedFinding) => void;
   onCancel: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   'data-testid': string;
 }
 
@@ -223,6 +224,7 @@ export const MissedFindingForm: React.FC<MissedFindingFormProps> = ({
   files,
   onAdd,
   onCancel,
+  onDirtyChange,
   'data-testid': testId,
 }) => {
   const {
@@ -230,7 +232,7 @@ export const MissedFindingForm: React.FC<MissedFindingFormProps> = ({
     watch,
     handleSubmit,
     setError,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<z.infer<typeof missedFindingSchema>>({
     resolver: zodResolver(missedFindingSchema),
     defaultValues: {
@@ -243,6 +245,10 @@ export const MissedFindingForm: React.FC<MissedFindingFormProps> = ({
       excerpt: '',
     },
   });
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const source = watch('source');
   return (
     <form

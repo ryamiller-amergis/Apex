@@ -214,6 +214,8 @@ const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSu
   const [decisionDrafts, setDecisionDrafts] = useState<HarnessFindingDecision[]>([]);
   const [missedDrafts, setMissedDrafts] = useState<HarnessMissedFinding[]>([]);
   const [addingMissed, setAddingMissed] = useState(false);
+  const [missedDraftDirty, setMissedDraftDirty] = useState(false);
+  const hasUnsavedMissedDraft = addingMissed && missedDraftDirty;
   const findingDecisions = isDecided
     ? (review.finalizedPayload?.findingDecisions ?? [])
     : decisionDrafts.filter((d) =>
@@ -276,6 +278,7 @@ const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSu
       : [];
   const selectedFinding = findings.find((f) => f.findingId === selectedId) ?? findings[0];
   const openView = (id: string) => {
+    if (id !== '__missed' && !missedDraftDirty) setAddingMissed(false);
     setActiveViewId(id);
     setSelectedId(null);
   };
@@ -622,7 +625,7 @@ const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSu
   };
 
   const handleDecision = async (decision: 'approved' | 'rejected') => {
-    if (!editable || addingMissed) return;
+    if (!editable || hasUnsavedMissedDraft) return;
     setErrorMsg(null);
     setBannerMsg(null);
     const corrections: HarnessFieldCorrectionInput[] = allFields.map(({ viewId, field }) => {
@@ -1375,11 +1378,16 @@ const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSu
                   <MissedFindingForm
                     data-testid="review-missed-finding-form"
                     files={pkg.sourceFiles}
-                    onCancel={() => setAddingMissed(false)}
+                    onDirtyChange={setMissedDraftDirty}
+                    onCancel={() => {
+                      setAddingMissed(false);
+                      setMissedDraftDirty(false);
+                    }}
                     onAdd={(item) => {
                       setSelectedId(String(missedDrafts.length));
                       setMissedDrafts((prev) => [...prev, item]);
                       setAddingMissed(false);
+                      setMissedDraftDirty(false);
                     }}
                   />
                 ) : (
@@ -1514,7 +1522,7 @@ const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSu
 
           {!isDecided && canSubmit && (
             <div className={styles.cardFooter}>
-              {addingMissed && (
+              {hasUnsavedMissedDraft && (
                 <span className={styles.fieldGroupHint}>
                   Save or cancel the missed finding before submitting.
                 </span>
@@ -1522,7 +1530,7 @@ const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSu
               <button
                 type="button"
                 className={styles.dangerBtn}
-                disabled={submitMutation.isPending || addingMissed}
+                disabled={submitMutation.isPending || hasUnsavedMissedDraft}
                 onClick={() => handleDecision('rejected')}
                 data-testid="review-reject-btn"
               >
@@ -1531,7 +1539,7 @@ const ReviewWorkbench: React.FC<Props> = ({ project, review: serverReview, canSu
               <button
                 type="button"
                 className={styles.primaryBtn}
-                disabled={submitMutation.isPending || isAwaitingPreGate || addingMissed}
+                disabled={submitMutation.isPending || isAwaitingPreGate || hasUnsavedMissedDraft}
                 onClick={() => handleDecision('approved')}
                 data-testid="review-approve-btn"
               >

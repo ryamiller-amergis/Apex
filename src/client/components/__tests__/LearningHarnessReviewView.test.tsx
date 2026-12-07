@@ -518,6 +518,43 @@ describe('LearningHarnessReviewView', () => {
     expect(await screen.findByText(/Marked rejected/)).toBeVisible();
   });
 
+  it('only blocks submission when the missed-finding form has unsaved input', () => {
+    const review = buildReview();
+    renderWithQuery(
+      <LearningHarnessReviewView
+        project={review.project}
+        review={review}
+        canSubmit
+        onBack={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add missed finding' }));
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Approve review' })).toBeEnabled();
+    expect(
+      screen.queryByText('Save or cancel the missed finding before submitting.'),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Executive Brief' }));
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Approve review' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add missed finding' }));
+    fireEvent.change(screen.getByLabelText('Missed finding'), {
+      target: { value: 'Draft finding' },
+    });
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Approve review' })).toBeDisabled();
+    expect(
+      screen.getByText('Save or cancel the missed finding before submitting.'),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Approve review' })).toBeEnabled();
+  });
+
   it('uses the refreshed server decision and keeps older reviews and unauthorized sessions read-only', () => {
     const review = withFindings();
     const qc = new QueryClient();

@@ -160,8 +160,13 @@ export function resolveGitRemote(
   if (!orgUrl || !secret) {
     throw new Error('ADO_ORG and ADO_PAT must be set for repo checkout');
   }
+  const slash = repo.indexOf('/');
+  const explicitProject = slash > 0 ? repo.slice(0, slash).trim() : '';
+  const explicitRepo = slash > 0 ? repo.slice(slash + 1).trim() : '';
+  const adoProject = explicitProject && explicitRepo ? explicitProject : project;
+  const adoRepo = explicitProject && explicitRepo ? explicitRepo : repo;
   return {
-    url: `${orgUrl}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}`,
+    url: `${orgUrl}/${encodeURIComponent(adoProject)}/_git/${encodeURIComponent(adoRepo)}`,
     env: authEnvironment('pat', secret),
     secret,
   };
