@@ -4,15 +4,18 @@ import type {
   AgentUsage,
   InteractionUpdate,
   LocalAgentOptions,
+  LocalSendOptions,
   LocalSubagentInherit,
   McpServerConfig,
   ModelSelection,
   Run,
   RunResult,
   SDKAgent,
+  SDKConnectionState,
   SDKCustomTool,
   SDKJsonValue,
   SDKMessage,
+  SDKReconnectTrigger,
   SendOptions,
   SettingSource,
   SteerAckOutcome,
@@ -27,15 +30,18 @@ export type {
   AgentUsage,
   InteractionUpdate,
   LocalAgentOptions,
+  LocalSendOptions,
   LocalSubagentInherit,
   McpServerConfig,
   ModelSelection,
   Run,
   RunResult,
   SDKAgent,
+  SDKConnectionState,
   SDKCustomTool,
   SDKJsonValue,
   SDKMessage,
+  SDKReconnectTrigger,
   SendOptions,
   SettingSource,
   SteerAckOutcome,
@@ -80,8 +86,22 @@ export type AdapterAcquireInput = Readonly<{
   onProgress?: (label: string) => void;
 }>;
 
+export type AdapterReconnectTrigger = Readonly<{
+  errorClass?: string;
+  stallAborted?: boolean;
+}>;
+
+export type AdapterConnectionStateEvent =
+  | Readonly<{ state: 'connected' }>
+  | Readonly<{
+      state: 'reconnecting';
+      attempt: number;
+      trigger?: AdapterReconnectTrigger;
+    }>;
+
 export type AdapterSendOptions = Readonly<{
   onDelta?: (update: unknown) => Promise<void> | void;
+  onConnectionState?: (event: AdapterConnectionStateEvent) => void;
   mcpServers?: Readonly<Record<string, AdapterMcpServer>>;
   requestId?: string;
 }>;
@@ -143,3 +163,18 @@ export class AdapterResumeStalledError extends Error {
     }
   }
 }
+
+export type AdapterClassifiedError =
+  | Readonly<{
+      kind: 'rate_limited';
+      failureCategory: 'rate_limited';
+      retryAfterSeconds?: number;
+      detail: string;
+    }>
+  | Readonly<{
+      kind: 'mcp_server_blocked';
+      failureCategory: 'mcp_server_blocked';
+      detail: string;
+      blockedServerNames: readonly string[];
+      policyReason: string;
+    }>;

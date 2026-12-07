@@ -198,6 +198,7 @@ function makeDurableBootstrap(
       firstEventMs: 30_000,
       toolCallMs: 60_000,
     },
+    reconnectGraceMs: 60_000,
     cursorAgentId: null,
     mcpServers: {},
     projectId: 'proj-1',

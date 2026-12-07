@@ -1,10 +1,15 @@
-import { createChatHarnessStore } from '../store';
+import { createChatHarnessStore, phaseProgressLabel } from '../store';
 import {
   MAX_SEEN_EVENT_IDS,
   durableTokenKey,
   sortChatMessagesByTs,
 } from '../reducers/eventReducer';
+import type { AiRunV2FailureCategory } from '../../../shared/types/aiRunV2';
 import type { ChatMessage, SseEvent } from '../../../shared/types/chat';
+import {
+  isHarnessAgentPhase,
+  type HarnessAgentPhase,
+} from '../../../shared/types/chatHarness';
 import {
   FIXTURE_CMD_ID_1,
   FIXTURE_CMD_ID_2,
@@ -1143,6 +1148,258 @@ describe('S3 chatHarness store and eventReducer', () => {
       expect(store.getState().status).toBe('idle');
       expect(store.getState().thinkingText).toBe('');
       expect(store.getState().activity).toEqual([]);
+    });
+  });
+
+  describe('VT-02 (TBI-012 DoD-3): sdk-reconnecting phase label and unknown phase guard', () => {
+    it('maps phaseProgressLabel("sdk-reconnecting") to "Reconnecting…" and updates store on state/snapshot frames', () => {
+      expect(phaseProgressLabel('sdk-reconnecting', null)).toBe('Reconnecting…');
+      expect(phaseProgressLabel('sdk-reconnecting', 'Thinking…')).toBe('Reconnecting…');
+
+      const store = createChatHarnessStore(FIXTURE_THREAD_ID);
+      store.applyStateFrame(
+        makeThreadState({
+          threadStatus: 'running',
+          activeRunId: FIXTURE_RUN_ID,
+          phase: 'sdk-reconnecting',
+        }),
+      );
+      expect(store.getState().phase).toBe('sdk-reconnecting');
+      expect(store.getState().progressLabel).toBe('Reconnecting…');
+
+      const snapStore = createChatHarnessStore(FIXTURE_THREAD_ID);
+      snapStore.applySnapshot(
+        makeSnapshot({
+          state: makeThreadState({
+            threadStatus: 'running',
+            activeRunId: FIXTURE_RUN_ID,
+            phase: 'sdk-reconnecting',
+          }),
+        }),
+      );
+      expect(snapStore.getState().phase).toBe('sdk-reconnecting');
+      expect(snapStore.getState().progressLabel).toBe('Reconnecting…');
+    });
+
+    it('safely ignores unknown phase strings in guard, store frames, and event reducer without throwing', () => {
+      const unknownPhase = 'future-unknown-phase' as unknown as HarnessAgentPhase;
+      expect(isHarnessAgentPhase(unknownPhase)).toBe(false);
+      expect(() => phaseProgressLabel(unknownPhase, 'Thinking…')).not.toThrow();
+      expect(phaseProgressLabel(unknownPhase, 'Thinking…')).toBe('Thinking…');
+
+      const store = createChatHarnessStore(FIXTURE_THREAD_ID);
+      store.applyStateFrame(
+        makeThreadState({
+          threadStatus: 'running',
+          activeRunId: FIXTURE_RUN_ID,
+          phase: 'running',
+        }),
+      );
+      expect(store.getState().phase).toBe('running');
+      expect(store.getState().progressLabel).toBe('Thinking…');
+
+      expect(() =>
+        store.applyStateFrame(
+          makeThreadState({
+            threadStatus: 'running',
+            activeRunId: FIXTURE_RUN_ID,
+            phase: unknownPhase,
+          }),
+        ),
+      ).not.toThrow();
+      expect(store.getState().phase).toBe('running');
+      expect(store.getState().progressLabel).toBe('Thinking…');
+
+      expect(() =>
+        store.applySnapshot(
+          makeSnapshot({
+            state: makeThreadState({
+              threadStatus: 'running',
+              activeRunId: FIXTURE_RUN_ID,
+              phase: unknownPhase,
+            }),
+          }),
+        ),
+      ).not.toThrow();
+      expect(store.getState().phase).toBe('running');
+
+      expect(() =>
+        store.applyEvent(
+          {
+            type: 'phase',
+            phase: 'unknown-sse-phase' as unknown as 'analysis',
+            status: 'running',
+            runId: FIXTURE_RUN_ID,
+          },
+          'ev-unknown-phase',
+        ),
+      ).not.toThrow();
+      expect(store.getState().phaseEvents).toHaveLength(0);
+    });
+  });
+
+  describe('VT-13 (PBI-009 AC-0/1/2, TBI-017 DoD-0/2): rate_limited terminal errors, sdk-reconnecting retry, and legacy rate_limit', () => {
+    it('formats sdk-reconnecting retrying events for attempt <= 1 and attempt > 1', () => {
+      const store = createChatHarnessStore(FIXTURE_THREAD_ID);
+
+      store.applyEvent(
+        {
+          type: 'retrying',
+          attempt: 1,
+          maxAttempts: 3,
+          reason: 'sdk-reconnecting',
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-sdk-reconn-1',
+      );
+      expect(store.getState().isRetrying).toBe(true);
+      expect(store.getState().retryReason).toBe('Reconnecting…');
+
+      store.applyEvent(
+        {
+          type: 'retrying',
+          attempt: 2,
+          maxAttempts: 3,
+          reason: 'sdk-reconnecting',
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-sdk-reconn-2',
+      );
+      expect(store.getState().isRetrying).toBe(true);
+      expect(store.getState().retryReason).toBe('Reconnecting… (attempt 2)');
+    });
+
+    it('maps terminal rate_limited error with retryAfterSeconds to countdown copy, persists metadata, and keeps retryableRunId', () => {
+      const store = createChatHarnessStore(FIXTURE_THREAD_ID);
+      store.applyEvent(
+        {
+          type: 'error',
+          error: '429 Too Many Requests',
+          errorCode: 'fatal',
+          failureCategory: 'rate_limited',
+          retryAfterSeconds: 30,
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-rate-limited-30',
+      );
+
+      const state = store.getState();
+      expect(state.status).toBe('error');
+      expect(state.retryableRunId).toBe(FIXTURE_RUN_ID);
+      expect(state.lastFailure).toMatchObject({
+        runId: FIXTURE_RUN_ID,
+        reason: 'The AI service is busy. Try again in 30 seconds.',
+        failureCategory: 'rate_limited',
+        retryAfterSeconds: 30,
+      });
+    });
+
+    it('maps terminal rate_limited error without retryAfterSeconds (or non-positive) to "Try again shortly." and keeps retryableRunId', () => {
+      const store = createChatHarnessStore(FIXTURE_THREAD_ID);
+      store.applyEvent(
+        {
+          type: 'error',
+          error: '429 Too Many Requests',
+          errorCode: 'fatal',
+          failureCategory: 'rate_limited',
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-rate-limited-none',
+      );
+
+      const state = store.getState();
+      expect(state.status).toBe('error');
+      expect(state.retryableRunId).toBe(FIXTURE_RUN_ID);
+      expect(state.lastFailure).toMatchObject({
+        runId: FIXTURE_RUN_ID,
+        reason: 'The AI service is busy. Try again shortly.',
+        failureCategory: 'rate_limited',
+      });
+      expect(state.lastFailure?.retryAfterSeconds).toBeUndefined();
+    });
+
+    it('keeps legacy non-terminal errorCode "rate_limit" retrying behavior unchanged', () => {
+      const store = createChatHarnessStore(FIXTURE_THREAD_ID);
+      const revBefore = store.getState().terminalRevision;
+      store.applyEvent(
+        {
+          type: 'error',
+          error: 'Rate limited upstream',
+          errorCode: 'rate_limit',
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-legacy-rate-limit',
+      );
+
+      const state = store.getState();
+      expect(state.isRetrying).toBe(true);
+      expect(state.retryReason).toBe('Rate limited, retrying…');
+      expect(state.status).not.toBe('error');
+      expect(state.lastFailure).toBeNull();
+      expect(state.terminalRevision).toBe(revBefore);
+    });
+  });
+
+  describe('VT-14 (PBI-010 AC-0/3, TBI-017 DoD-1/3): mcp_server_blocked disables retry while other categories remain retryable', () => {
+    it('maps mcp_server_blocked to policy copy, persists failureCategory, and sets retryableRunId to null', () => {
+      const store = createChatHarnessStore(FIXTURE_THREAD_ID);
+      store.applyEvent(
+        {
+          type: 'error',
+          error: 'MCP blocked',
+          errorCode: 'fatal',
+          failureCategory: 'mcp_server_blocked',
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-mcp-blocked',
+      );
+
+      const state = store.getState();
+      expect(state.status).toBe('error');
+      expect(state.retryableRunId).toBeNull();
+      expect(state.lastFailure).toMatchObject({
+        runId: FIXTURE_RUN_ID,
+        reason: 'This MCP server is blocked by team policy. Ask an admin.',
+        failureCategory: 'mcp_server_blocked',
+      });
+    });
+
+    it('falls back to friendly generic copy and preserves retryableRunId for validation_failed and unknown failureCategory', () => {
+      const validationStore = createChatHarnessStore(FIXTURE_THREAD_ID);
+      validationStore.applyEvent(
+        {
+          type: 'error',
+          error: 'Interactive turn failed: schema mismatch',
+          errorCode: 'fatal',
+          failureCategory: 'validation_failed',
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-validation-failed',
+      );
+      expect(validationStore.getState().retryableRunId).toBe(FIXTURE_RUN_ID);
+      expect(validationStore.getState().lastFailure).toMatchObject({
+        runId: FIXTURE_RUN_ID,
+        reason: 'Something went wrong while answering. Please retry.',
+        failureCategory: 'validation_failed',
+      });
+
+      const unknownStore = createChatHarnessStore(FIXTURE_THREAD_ID);
+      unknownStore.applyEvent(
+        {
+          type: 'error',
+          error: 'Interactive turn failed: brand new reason',
+          errorCode: 'fatal',
+          failureCategory: 'future_unknown_category' as unknown as AiRunV2FailureCategory,
+          runId: FIXTURE_RUN_ID,
+        },
+        'ev-unknown-category',
+      );
+      expect(unknownStore.getState().retryableRunId).toBe(FIXTURE_RUN_ID);
+      expect(unknownStore.getState().lastFailure).toMatchObject({
+        runId: FIXTURE_RUN_ID,
+        reason: 'Something went wrong while answering. Please retry.',
+        failureCategory: 'future_unknown_category',
+      });
     });
   });
 });

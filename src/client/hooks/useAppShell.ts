@@ -286,7 +286,11 @@ export function useAppShell(options?: { workItemsEnabled?: boolean }) {
   const handleDueDateChange = useCallback((id: number, newDueDate: string | null, reason?: string) => {
     const item = workItems.find(i => i.id === id);
     if (!item) return;
-    const usesTargetDate = item.workItemType === 'Epic' || item.workItemType === 'Feature' || item.workItemType === 'Bug';
+    const usesTargetDate =
+      item.workItemType === 'Epic'
+      || item.workItemType === 'Feature'
+      || item.workItemType === 'Bug'
+      || item.workItemType === 'Production Issue';
     if (usesTargetDate) return;
     const oldDueDate = item.dueDate || null;
     if (oldDueDate === newDueDate) return;

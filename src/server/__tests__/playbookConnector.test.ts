@@ -3,15 +3,12 @@ jest.mock('../services/playbookSteps/stepRuns', () => ({
   failStepRun: jest.fn(),
 }));
 
-const assertWriteAllowed = jest.fn();
-jest.mock('../services/playbookConnectorWriteAllowListService', () => ({
-  assertConnectorWriteAllowed: (...args: unknown[]) => assertWriteAllowed(...args),
-}));
-
 const handler = jest.fn();
 jest.mock('../services/playbookConnectorHandlers', () => ({
   playbookConnectorHandler: (integration: string, operation: string) =>
-    integration === 'azure-devops' && operation !== 'rest-get' ? handler : undefined,
+    (integration === 'azure-devops' || integration === 'github') && operation !== 'rest-get'
+      ? handler
+      : undefined,
 }));
 
 import {
@@ -77,8 +74,6 @@ describe('playbook connector', () => {
   describe('an operation with a handler', () => {
     beforeEach(() => {
       jest.clearAllMocks();
-      assertWriteAllowed.mockReset();
-      assertWriteAllowed.mockResolvedValue(undefined);
     });
 
     it('calls the system for the run project and keeps the response in result', async () => {
@@ -100,24 +95,43 @@ describe('playbook connector', () => {
       }));
     });
 
+    it('runs write operations directly without requiring a per-project allow-list', async () => {
+      handler.mockResolvedValue('{"number":42}');
+
+      await executeConnectorStep(context({
+        integration: 'github',
+        operation: 'create-issue',
+        parameters: { repository: 'Apex', title: 'Broken build' },
+      }));
+
+      expect(handler).toHaveBeenCalledWith({
+        project: 'Apex',
+        initiatorUserId: 'user-1',
+        parameters: { repository: 'Apex', title: 'Broken build' },
+      });
+      expect(completeStepRun).toHaveBeenCalledWith(expect.objectContaining({
+        output: expect.objectContaining({ result: '{"number":42}' }),
+      }));
+    });
+
     it('fails before the call when a required field is empty', async () => {
       await expect(executeConnectorStep(context({
-        integration: 'azure-devops',
-        operation: 'list-branches',
-        parameters: { repository: '  ' },
-      }))).rejects.toThrow(/needs Repository/);
+        integration: 'github',
+        operation: 'get-file',
+        parameters: { repository: 'Apex', path: '   ' },
+      }))).rejects.toThrow(/needs Path/);
 
       expect(handler).not.toHaveBeenCalled();
       expect(failStepRun).toHaveBeenCalled();
     });
 
     it('fails the step with the handler error', async () => {
-      handler.mockRejectedValue(new Error('Azure DevOps answered 404'));
+      handler.mockRejectedValue(new Error('GitHub answered 404'));
 
       await expect(executeConnectorStep(context({
-        integration: 'azure-devops',
+        integration: 'github',
         operation: 'list-repositories',
-      }))).rejects.toThrow(/failed: Azure DevOps answered 404/);
+      }))).rejects.toThrow(/failed: GitHub answered 404/);
 
       expect(completeStepRun).not.toHaveBeenCalled();
     });
@@ -139,38 +153,11 @@ describe('playbook connector', () => {
       expect(output.result).toContain('Result cut to the size limit');
     });
 
-    it('asks the allow-list before it runs, for the run project and step', async () => {
-      handler.mockResolvedValue('{"id":1}');
-
-      await executeConnectorStep(context({
-        integration: 'azure-devops',
-        operation: 'create-work-item',
-        parameters: { workItemType: 'Bug', title: 'Broken' },
-      }));
-
-      expect(assertWriteAllowed).toHaveBeenCalledWith('Apex', 'azure-devops', 'create-work-item', 'teams-link');
-      expect(handler).toHaveBeenCalled();
-    });
-
-    it('does not call the system when the project has not allowed the write', async () => {
-      assertWriteAllowed.mockRejectedValue(new Error('Apex has not allowed "Azure DevOps · Create a work item" in playbooks.'));
-
-      await expect(executeConnectorStep(context({
-        integration: 'azure-devops',
-        operation: 'create-work-item',
-        parameters: { workItemType: 'Bug', title: 'Broken' },
-      }))).rejects.toThrow(/has not allowed/);
-
-      expect(handler).not.toHaveBeenCalled();
-      expect(completeStepRun).not.toHaveBeenCalled();
-      expect(failStepRun).toHaveBeenCalled();
-    });
-
     it('fails an operation that is not recordsOnly and has no handler', async () => {
       await expect(executeConnectorStep(context({
-        integration: 'azure-devops',
+        integration: 'github',
         operation: 'rest-get',
-        parameters: { path: '_apis/projects' },
+        parameters: { path: 'repos/acme/Apex/pulls' },
       }))).rejects.toThrow(/no handler/);
     });
   });

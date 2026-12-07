@@ -12,10 +12,19 @@ import {
 } from '../../shared/utils/playbookTriggerMapping';
 import { assertNoTemplateLanguage } from '../../shared/utils/playbookTriggerMapping';
 
-const adoWorkItemFilterSchema = z.object({
-  eventType: z.literal('workitem.created'),
-  workItemType: z.string().trim().min(1).max(128),
-});
+/** A comment trigger needs a tag, so ordinary discussion on a work item does not start runs. */
+const adoWorkItemFilterSchema = z.discriminatedUnion('eventType', [
+  z.object({
+    eventType: z.literal('workitem.created'),
+    workItemType: z.string().trim().min(1).max(128),
+  }),
+  z.object({
+    eventType: z.literal('workitem.commented'),
+    workItemType: z.string().trim().min(1).max(128),
+    tag: z.string().trim().min(1, 'A comment trigger needs a tag.').max(100)
+      .regex(/^[^;,]*$/, 'A tag cannot contain ; or ,'),
+  }),
+]);
 
 /**
  * A work item, webhook, or Apex event is its own piece of work, so each delivery starts its own run
@@ -162,6 +171,17 @@ export async function updatePlaybookTrigger(input: {
   body: unknown;
 }) {
   const draft = parseSubscription(input.body);
+  const [existing] = await db.select({ kind: playbookTriggerSubscriptions.kind })
+    .from(playbookTriggerSubscriptions)
+    .where(and(
+      eq(playbookTriggerSubscriptions.id, input.triggerId),
+      eq(playbookTriggerSubscriptions.project, input.project),
+    ));
+  if (!existing) throw new PlaybookTriggerValidationError('Trigger not found.');
+  // Only webhook and Azure DevOps triggers get a URL and password, and only when created.
+  if (existing.kind !== draft.kind) {
+    throw new PlaybookTriggerValidationError('A trigger cannot change type. Delete it and add a new one.');
+  }
   const [row] = await db.update(playbookTriggerSubscriptions).set({
     name: draft.name,
     enabled: draft.enabled,

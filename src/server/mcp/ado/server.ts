@@ -874,7 +874,7 @@ export function createAdoMcpServer(options?: {
 
   const workItemSpec = z.object({
     type: z
-      .enum(['Epic', 'Feature', 'Product Backlog Item', 'Task', 'Bug'])
+      .enum(['Epic', 'Feature', 'Product Backlog Item', 'Task', 'Bug', 'Production Issue'])
       .describe('ADO work item type'),
     title: z.string().describe('Work item title'),
     description: z

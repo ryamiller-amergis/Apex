@@ -376,6 +376,7 @@ describe('interactive actor host dispatch endpoint', () => {
         primaryReader,
         remotePrimaryReader: null,
         bootstrap: {
+          reconnectGraceMs: 60_000,
           specification: {
             workflowClass: 'brainstorm',
             grounding: { provider: 'github', project: 'Apex', repository: 'Apex', sha: 'a'.repeat(40), profileId: 'p1' },
@@ -473,6 +474,7 @@ describe('interactive actor host dispatch endpoint', () => {
         primaryReader,
         remotePrimaryReader: null,
         bootstrap: {
+          reconnectGraceMs: 60_000,
           specification: {
             workflowClass: 'interview',
             grounding: { provider: 'ado', project: 'ATS', repository: 'ats', sha: 'a'.repeat(40), profileId: 'p1' },

@@ -306,6 +306,14 @@
   color: var(--error-color);
 }
 
+.decisionNote {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 .decision textarea {
   width: 100%;
   min-height: 72px;
@@ -331,6 +339,30 @@
   font-family: inherit;
   font-size: 0.8rem;
   line-height: 1.4;
+}
+
+.decisionSubject {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.decisionReportRendered {
+  max-height: 18rem;
+  padding: 0.8rem 1rem;
+  white-space: normal;
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.decisionReportRendered p {
+  margin: 0 0 0.6rem;
+}
+
+.decisionReportRendered p:last-child {
+  margin-bottom: 0;
 }
 
 .decisionActions {

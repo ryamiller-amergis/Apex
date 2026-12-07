@@ -23,6 +23,15 @@ const locales = {
   'en-US': enUSLocale,
 };
 
+function workItemUsesTargetDate(workItemType: string): boolean {
+  return (
+    workItemType === 'Epic'
+    || workItemType === 'Feature'
+    || workItemType === 'Bug'
+    || workItemType === 'Production Issue'
+  );
+}
+
 const localizer = dateFnsLocalizer({
   format,
   parse,
@@ -148,8 +157,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
         if (isTestState && item.qaCompleteDate) {
           // For items in test states, use qaCompleteDate
           dateString = item.qaCompleteDate;
-        } else if (item.workItemType === 'Epic' || item.workItemType === 'Feature' || item.workItemType === 'Bug') {
-          // For Epics, Features, and Bugs, use targetDate
+        } else if (workItemUsesTargetDate(item.workItemType)) {
           dateString = item.targetDate;
         } else {
           // For all other items (PBI, TBI), use dueDate
@@ -211,7 +219,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
       if (!overdueStates.includes(item.state)) return false;
 
       let dateToCheck: string | undefined;
-      if (item.workItemType === 'Epic' || item.workItemType === 'Feature' || item.workItemType === 'Bug') {
+      if (workItemUsesTargetDate(item.workItemType)) {
         dateToCheck = item.targetDate;
       } else {
         dateToCheck = item.dueDate;
@@ -286,12 +294,10 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
     const workItemState = event.resource.state;
     const workItemType = event.resource.workItemType;
     const isTestOrBlockedState = workItemState === 'Ready For Test' || workItemState === 'In Test' || workItemState === 'Blocked';
-    const usesTargetDate = workItemType === 'Epic' || workItemType === 'Feature' || workItemType === 'Bug';
-    
     let currentDate;
     if (isTestOrBlockedState) {
       currentDate = event.resource.qaCompleteDate;
-    } else if (usesTargetDate) {
+    } else if (workItemUsesTargetDate(workItemType)) {
       currentDate = event.resource.targetDate;
     } else {
       currentDate = event.resource.dueDate;
@@ -311,7 +317,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
     updateTimeoutRef.current = setTimeout(() => {
       if (isTestOrBlockedState && onUpdateField) {
         onUpdateField(event.resource.id, 'qaCompleteDate', newDate);
-      } else if (usesTargetDate && onUpdateField) {
+      } else if (workItemUsesTargetDate(workItemType) && onUpdateField) {
         onUpdateField(event.resource.id, 'targetDate', newDate);
       } else {
         onUpdateDueDate(event.resource.id, newDate);
@@ -352,11 +358,9 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
     const workItemState = draggedItem.state;
     const workItemType = draggedItem.workItemType;
     const isTestOrBlockedState = workItemState === 'Ready For Test' || workItemState === 'In Test' || workItemState === 'Blocked';
-    const usesTargetDate = workItemType === 'Epic' || workItemType === 'Feature' || workItemType === 'Bug';
-    
     if (isTestOrBlockedState && onUpdateField) {
       onUpdateField(draggedItem.id, 'qaCompleteDate', newDate);
-    } else if (usesTargetDate && onUpdateField) {
+    } else if (workItemUsesTargetDate(workItemType) && onUpdateField) {
       onUpdateField(draggedItem.id, 'targetDate', newDate);
     } else {
       onUpdateDueDate(draggedItem.id, newDate);
@@ -381,7 +385,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
     
     if (isTestState && item.qaCompleteDate) {
       dateToCheck = item.qaCompleteDate;
-    } else if (item.workItemType === 'Epic' || item.workItemType === 'Feature' || item.workItemType === 'Bug') {
+    } else if (workItemUsesTargetDate(item.workItemType)) {
       dateToCheck = item.targetDate;
     } else {
       dateToCheck = item.dueDate;
@@ -405,6 +409,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
     const isEpic = event.resource.workItemType === 'Epic';
     const isFeature = event.resource.workItemType === 'Feature';
     const isBug = event.resource.workItemType === 'Bug';
+    const isProdIssue = event.resource.workItemType === 'Production Issue';
     const isPBI = event.resource.workItemType === 'Product Backlog Item';
     const isTBI = event.resource.workItemType === 'Technical Backlog Item';
     const overdue = isItemOverdue(event.resource);
@@ -426,6 +431,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
           {isEpic && <span style={{ marginRight: '4px' }}>👑</span>}
           {isFeature && <span style={{ marginRight: '4px' }}>⭐</span>}
           {isBug && <span style={{ marginRight: '4px' }}>🐛</span>}
+          {isProdIssue && <span style={{ marginRight: '4px' }}>🚨</span>}
           {isPBI && <span style={{ marginRight: '4px' }}>📋</span>}
           {isTBI && <span style={{ marginRight: '4px' }}>🔧</span>}
           {event.title}
@@ -480,8 +486,8 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
         <div style={{ fontSize: '0.85em', color: colors.text }}>
           <strong>Assigned To:</strong> {event.resource.assignedTo || 'Unassigned'}
         </div>
-        {(isEpic || isFeature || isBug) && event.resource.targetDate && (
-          <div style={{ fontSize: '0.85em', color: isEpic ? '#7B68EE' : isFeature ? '#FFA500' : '#DC143C', marginTop: '4px' }}>
+        {(isEpic || isFeature || isBug || isProdIssue) && event.resource.targetDate && (
+          <div style={{ fontSize: '0.85em', color: isEpic ? '#7B68EE' : isFeature ? '#FFA500' : isProdIssue ? '#B45309' : '#DC143C', marginTop: '4px' }}>
             <strong>Target Date:</strong> {event.resource.targetDate}
           </div>
         )}
@@ -531,6 +537,8 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
         {isFeature && <span style={{ marginRight: '3px', fontSize: '0.9em' }}>⭐</span>}
         {isPBI && <span style={{ marginRight: '3px', fontSize: '0.9em' }}>📋</span>}
         {isTBI && <span style={{ marginRight: '3px', fontSize: '0.9em' }}>🔧</span>}
+        {event.resource.workItemType === 'Bug' && <span style={{ marginRight: '3px', fontSize: '0.9em' }}>🐛</span>}
+        {event.resource.workItemType === 'Production Issue' && <span style={{ marginRight: '3px', fontSize: '0.9em' }}>🚨</span>}
         #{event.resource.id} {event.resource.title}
         <span style={{ 
           marginLeft: '4px',
@@ -567,7 +575,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
                 <span className="overdue-col-state">State</span>
               </div>
               {overdueItems.map((item) => {
-                const dueDate = (item.workItemType === 'Epic' || item.workItemType === 'Feature' || item.workItemType === 'Bug')
+                const dueDate = workItemUsesTargetDate(item.workItemType)
                   ? item.targetDate
                   : item.dueDate;
                 const now = new Date();
@@ -628,6 +636,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
                  type === 'Epic' ? '👑 Epic' :
                  type === 'Feature' ? '⭐ Feature' :
                  type === 'Bug' ? '🐛 Bug' :
+                 type === 'Production Issue' ? '🚨 Production Issue' :
                  type}
               </option>
             ))}
@@ -717,6 +726,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
               const isEpic = item.workItemType === 'Epic';
               const isFeature = item.workItemType === 'Feature';
               const isBug = item.workItemType === 'Bug';
+              const isProdIssue = item.workItemType === 'Production Issue';
               const isPBI = item.workItemType === 'Product Backlog Item';
               const isTBI = item.workItemType === 'Technical Backlog Item';
               const colors = getAssigneeColor(item.assignedTo);
@@ -733,6 +743,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
                       {isEpic && <span style={{ marginRight: '4px' }}>👑</span>}
                       {isFeature && <span style={{ marginRight: '4px' }}>⭐</span>}
                       {isBug && <span style={{ marginRight: '4px' }}>🐛</span>}
+                      {isProdIssue && <span style={{ marginRight: '4px' }}>🚨</span>}
                       {isPBI && <span style={{ marginRight: '4px' }}>📋</span>}
                       {isTBI && <span style={{ marginRight: '4px' }}>🔧</span>}
                       <span className="unscheduled-item-title">#{item.id}: {item.title}</span>
@@ -740,6 +751,7 @@ export const ScrumCalendar: React.FC<ScrumCalendarProps> = ({
                     <div className="unscheduled-item-badges">
                       {isEpic && <span className="type-badge epic-badge">EPIC</span>}
                       {isFeature && <span className="type-badge feature-badge">FEATURE</span>}
+                      {isProdIssue && <span className="type-badge prod-issue-badge">PROD ISSUE</span>}
                       <span className="status-badge">{item.state}</span>
                       {item.tags && item.tags.split(';').map((tag, idx) => (
                         <span key={idx} className="tag-badge">{tag.trim()}</span>

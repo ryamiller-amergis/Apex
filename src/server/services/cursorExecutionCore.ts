@@ -22,6 +22,8 @@ export type CursorAssistantBlock =
 
 export const HEARTBEAT_SILENCE_MS = 1_500;
 export const HEARTBEAT_STATUS_DETAIL = 'Still working';
+export const HEARTBEAT_THINKING_DETAIL = 'Thinking…';
+export const INTERACTIVE_THINKING_DETAIL = HEARTBEAT_THINKING_DETAIL;
 
 export type CursorStreamEvent =
   | {
@@ -698,8 +700,13 @@ export interface ExecuteCursorExecutionCoreInput {
    * `wait()` pending forever.
    */
   failIfStreamEndsBeforeTurnEnd?: boolean;
-  /** Silence threshold in ms for synthetic Still working phase events (defaults to 1500 ms). */
+  /** Silence threshold in ms for synthetic phase heartbeat events (defaults to 1500 ms). */
   heartbeatSilenceMs?: number;
+  /**
+   * Optional predicate checked on each heartbeat tick; when it returns `true`,
+   * the synthetic phase heartbeat is skipped.
+   */
+  shouldSuppressHeartbeat?: () => boolean;
 }
 
 export class CursorStreamClosedBeforeTurnEndError extends Error {
@@ -825,12 +832,17 @@ export async function executeCursorExecutionCore(
     for await (const event of stream) {
       await hooks.beforeStreamEvent?.();
       if (event.type === 'apex_heartbeat') {
+        if (input.shouldSuppressHeartbeat?.()) {
+          continue;
+        }
         await publish(
           {
             type: 'phase',
             phase: currentPhase,
             status: 'running',
-            detail: HEARTBEAT_STATUS_DETAIL,
+            detail: firstStreamEventSeen
+              ? HEARTBEAT_STATUS_DETAIL
+              : HEARTBEAT_THINKING_DETAIL,
           },
           currentPhase,
           true,

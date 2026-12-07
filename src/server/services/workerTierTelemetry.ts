@@ -35,6 +35,10 @@ export const SAFE_PROPERTY_KEYS: ReadonlySet<WorkerTierSafePropertyKey> =
     'area',
     'acquisitionMode',
     'recreateReason',
+    'failureCode',
+    'retryAfterSeconds',
+    'blockedServerNames',
+    'policyReason',
   ]);
 
 const MAX_PROPERTY_LENGTH = 256;
@@ -57,7 +61,7 @@ function containsSensitiveValue(value: string): boolean {
       value,
     ) ||
     /(?:prompt|snapshot|workspace(?:Dir|Path|Content)?)\s*[=:]/i.test(value) ||
-    /https?:\/\/[^/\s:@]+:[^/\s@]+@/i.test(value) ||
+    /https?:\/\//i.test(value) ||
     /^(?:sk|pk)[-_][A-Za-z0-9_-]{16,}$/i.test(value) ||
     /^[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}$/.test(
       value,

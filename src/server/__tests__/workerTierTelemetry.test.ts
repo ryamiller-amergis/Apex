@@ -87,8 +87,8 @@ describe('TBI-008 DoD-2 / VT-09 worker-tier telemetry vocabulary', () => {
   });
 });
 
-describe('TBI-008 DoD-3 / security NFR / VT-09 sanitizer', () => {
-  it('allowlists exactly the nine approved structured property keys (including area, acquisitionMode, recreateReason)', () => {
+describe('TBI-008 DoD-3 / TBI-012 / security NFR / VT-09 sanitizer', () => {
+  it('allowlists the 13 approved structured property keys (including SDK 1.5.3 failure & MCP policy keys)', () => {
     expect([...SAFE_PROPERTY_KEYS]).toEqual([
       'runId',
       'dispatchMessageId',
@@ -99,10 +99,14 @@ describe('TBI-008 DoD-3 / security NFR / VT-09 sanitizer', () => {
       'area',
       'acquisitionMode',
       'recreateReason',
+      'failureCode',
+      'retryAfterSeconds',
+      'blockedServerNames',
+      'policyReason',
     ]);
   });
 
-  it('retains safe identifiers and terminalReason while dropping unsafe properties', () => {
+  it('retains safe identifiers, terminalReason, and SDK 1.5.3 failure/policy keys while dropping unsafe properties and MCP URLs', () => {
     const sanitized = sanitizeWorkerTierTelemetryProperties({
       runId: 'run-1',
       dispatchMessageId: 'dispatch-1',
@@ -113,6 +117,12 @@ describe('TBI-008 DoD-3 / security NFR / VT-09 sanitizer', () => {
       area: 'agent-home',
       acquisitionMode: 'recreated',
       recreateReason: 'deploy',
+      failureCode: 'mcp_server_blocked',
+      retryAfterSeconds: '30',
+      blockedServerNames: 'ado-skills,jira-mcp',
+      policyReason: 'host_not_allowlisted',
+      mcpUrl: 'https://mcp.internal.example/sse?token=secret',
+      token: 'secret-token',
       prompt: 'private prompt content',
       executionSnapshot: '{"prompt":"private"}',
       snapshot: 'private snapshot content',
@@ -133,7 +143,21 @@ describe('TBI-008 DoD-3 / security NFR / VT-09 sanitizer', () => {
       area: 'agent-home',
       acquisitionMode: 'recreated',
       recreateReason: 'deploy',
+      failureCode: 'mcp_server_blocked',
+      retryAfterSeconds: '30',
+      blockedServerNames: 'ado-skills,jira-mcp',
+      policyReason: 'host_not_allowlisted',
     });
+  });
+
+  it('drops HTTP/HTTPS URLs and token-bearing values even inside allowlisted keys', () => {
+    expect(
+      sanitizeWorkerTierTelemetryProperties({
+        blockedServerNames: 'https://mcp.internal.example/sse?token=abc',
+        policyReason: 'http://169.254.169.254/metadata',
+        failureCode: 'Bearer top-secret-token',
+      }),
+    ).toEqual({});
   });
 
   it('drops free-form stage values outside the interactive stage allowlist', () => {

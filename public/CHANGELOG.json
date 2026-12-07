@@ -1,5 +1,20 @@
 [
   {
+    "version": "1.44.1",
+    "date": "2026-12-02",
+    "title": "Chat Reliability and Usage Accuracy",
+    "changes": [
+      {
+        "type": "improvement",
+        "description": "AI Cost Analytics usage totals now include completed model calls from cancelled and failed runs, so reported totals may rise slightly after this release"
+      },
+      {
+        "type": "improvement",
+        "description": "Interactive chat sessions reconnect more reliably across upgrades and stream live responses with fewer stalls"
+      }
+    ]
+  },
+  {
     "version": "1.44.0",
     "date": "2026-11-30",
     "title": "Remove Load Testing Module",

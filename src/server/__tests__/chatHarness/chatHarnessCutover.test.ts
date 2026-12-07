@@ -772,7 +772,15 @@ describe('W5-A / S11 — Per-area cutover, inferHarnessArea, and Standup Facilit
       expect(capturedSpec!.model).toEqual({ id: 'claude-sonnet-4-6' });
       expect(capturedSpec!.sessionKey).toBe('standup-facilitator:standup-session-99');
       expect(capturedSpec!.settingSources).toEqual([]);
-      expect(capturedSpec!.disallowedTools).toContain('Shell');
+      expect(capturedSpec!.disallowedTools).toContain('shell');
+      expect(capturedSpec!.disallowedTools).toEqual([
+        'shell',
+        'read',
+        'grep',
+        'glob',
+        'ls',
+        'semSearch',
+      ]);
       expect(capturedSpec!.mcpServers['ado-skills']).toBeDefined();
 
       // Sends facilitator prompt referencing the session and awaits completion

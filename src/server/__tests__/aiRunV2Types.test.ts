@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'fs';
+import path from 'path';
 import {
   AI_RUN_V2_MAX_PROGRESS_TEXT_BYTES,
   AI_CONTROL_PLANE_LEASE_KEYS,
@@ -91,6 +93,8 @@ describe('AI-run V2 shared types', () => {
       'tool_timeout',
       'worker_start_failed',
       'validation_failed',
+      'rate_limited',
+      'mcp_server_blocked',
     ]);
     expect(AI_CONTROL_PLANE_LEASE_KEYS).toEqual([
       'admission',
@@ -111,9 +115,33 @@ describe('AI-run V2 shared types', () => {
     expect(isAiRunArtifactStatus('verified')).toBe(true);
     expect(isAiRunArtifactStatus('done')).toBe(false);
     expect(isAiRunV2FailureCategory('artifact_verification_failed')).toBe(true);
+    expect(isAiRunV2FailureCategory('rate_limited')).toBe(true);
+    expect(isAiRunV2FailureCategory('mcp_server_blocked')).toBe(true);
     expect(isAiRunV2FailureCategory('unknown')).toBe(false);
     expect(isAiControlPlaneLeaseKey('outbox')).toBe(true);
     expect(isAiControlPlaneLeaseKey('watcher')).toBe(false);
+  });
+
+  it('VT-01 / TBI-012 DoD-3: migration drops and re-adds ai_run_attempts_failure_category_check with all 15 categories', () => {
+    const migrationPath = path.resolve(
+      __dirname,
+      '../../../migrations/20261202155232_ai-run-attempts-failure-categories-153.sql',
+    );
+    expect(existsSync(migrationPath)).toBe(true);
+    const sqlText = readFileSync(migrationPath, 'utf8');
+    expect(sqlText).toContain('-- Up Migration');
+    expect(sqlText).toContain('-- Down Migration');
+    const [upSection, downSection] = sqlText.split('-- Down Migration');
+    expect(upSection).toContain('DROP CONSTRAINT IF EXISTS ai_run_attempts_failure_category_check');
+    expect(upSection).toContain('ADD CONSTRAINT ai_run_attempts_failure_category_check');
+    expect(AI_RUN_V2_FAILURE_CATEGORIES).toHaveLength(15);
+    for (const category of AI_RUN_V2_FAILURE_CATEGORIES) {
+      expect(upSection).toContain(`'${category}'`);
+    }
+    expect(downSection).toContain('DROP CONSTRAINT IF EXISTS ai_run_attempts_failure_category_check');
+    expect(downSection).toContain('ADD CONSTRAINT ai_run_attempts_failure_category_check');
+    expect(downSection).not.toContain("'rate_limited'");
+    expect(downSection).not.toContain("'mcp_server_blocked'");
   });
 
   it('accepts a valid dispatch command with an immutable spec reference', () => {

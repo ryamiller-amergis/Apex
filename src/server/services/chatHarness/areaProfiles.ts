@@ -18,12 +18,13 @@ import {
   BRAINSTORM_ARTIFACT_MAX_BYTES,
   BRAINSTORM_UPDATE_ARTIFACT_TOOL,
 } from '../../../shared/types/brainstormArtifact';
+import { isSdkToolName } from '../cursorToolNames';
 
 /**
  * Environment variables that must be removed from any agent process when
  * `safety.shell === 'scrubbed'`. `@cursor/sdk@1.4.0` `LocalAgentOptions` has
  * no `env` field yet, so every profile currently sets `shell: 'none'` and
- * disallows `'Shell'`.
+ * disallows `'shell'`.
  */
 export const SCRUBBED_SHELL_ENV_KEYS = [
   'CURSOR_API_KEY',
@@ -39,11 +40,11 @@ export const SCRUBBED_SHELL_ENV_KEYS = [
 
 /** Repository read/search tools excluded whenever `safety.repositoryCode === 'none'`. */
 export const REPOSITORY_CODE_TOOLS = [
-  'Read',
-  'Grep',
-  'Glob',
-  'LS',
-  'SemanticSearch',
+  'read',
+  'grep',
+  'glob',
+  'ls',
+  'semSearch',
 ] as const;
 
 export const AREA_SETTINGS_LANES = [
@@ -130,17 +131,17 @@ const SKILL_SIGNALS_RATING: AreaProfileRating = {
 };
 
 const FULL_REPO_READ_TOOLS = [
-  'Read',
-  'Grep',
-  'Glob',
-  'LS',
-  'SemanticSearch',
+  'read',
+  'grep',
+  'glob',
+  'ls',
+  'semSearch',
 ] as const;
 
-const SCOPED_REPO_READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS'] as const;
+const SCOPED_REPO_READ_TOOLS = ['read', 'grep', 'glob', 'ls'] as const;
 
-const NO_REPO_DISALLOWED_TOOLS = ['Shell', ...REPOSITORY_CODE_TOOLS] as const;
-const SHELL_ONLY_DISALLOWED_TOOLS = ['Shell'] as const;
+const NO_REPO_DISALLOWED_TOOLS = ['shell', ...REPOSITORY_CODE_TOOLS] as const;
+const SHELL_ONLY_DISALLOWED_TOOLS = ['shell'] as const;
 
 const SAFETY_READ_ONLY: AreaProfileSafety = {
   repositoryCode: 'read',
@@ -782,6 +783,16 @@ export function assertAreaProfile(profile: unknown): asserts profile is AreaProf
     );
   }
 
+  for (const tool of profile.toolAllowlist) {
+    if (!isSdkToolName(tool)) {
+      throw new HarnessProfileError(
+        'invalid-profile',
+        `Area profile "${area}" lists unknown tool "${tool}" in toolAllowlist`,
+        'toolAllowlist',
+      );
+    }
+  }
+
   if (
     !Array.isArray(profile.disallowedTools) ||
     !profile.disallowedTools.every(isNonEmptyString)
@@ -791,6 +802,16 @@ export function assertAreaProfile(profile: unknown): asserts profile is AreaProf
       `Area profile "${area}" requires a disallowedTools array of tool names`,
       'disallowedTools',
     );
+  }
+
+  for (const tool of profile.disallowedTools) {
+    if (!isSdkToolName(tool)) {
+      throw new HarnessProfileError(
+        'invalid-profile',
+        `Area profile "${area}" lists unknown tool "${tool}" in disallowedTools`,
+        'disallowedTools',
+      );
+    }
   }
 
   if (!Array.isArray(profile.customTools)) {
@@ -898,10 +919,10 @@ export function assertAreaProfile(profile: unknown): asserts profile is AreaProf
   const disallowedTools = profile.disallowedTools as ReadonlyArray<string>;
 
   if (shell === 'none') {
-    if (!disallowedTools.includes('Shell') || toolAllowlist.includes('Shell')) {
+    if (!disallowedTools.includes('shell') || toolAllowlist.includes('shell')) {
       throw new HarnessProfileError(
         'invalid-profile',
-        `Area profile "${area}" with safety.shell "none" must disallow "Shell"`,
+        `Area profile "${area}" with safety.shell "none" must disallow "shell"`,
         'disallowedTools',
       );
     }

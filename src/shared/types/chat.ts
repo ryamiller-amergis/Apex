@@ -1,3 +1,4 @@
+import type { AiRunV2FailureCategory } from './aiRunV2';
 import type {
   AgentActivityItem,
   HarnessAreaId,
@@ -268,6 +269,8 @@ export interface SseErrorEvent {
   error: string;
   errorCode?: SseErrorCode;
   runId?: string;
+  failureCategory?: AiRunV2FailureCategory;
+  retryAfterSeconds?: number;
 }
 
 export interface SseRetryingEvent {
@@ -276,10 +279,10 @@ export interface SseRetryingEvent {
   maxAttempts: number;
   /**
    * Optional retry cause. `reconnecting` is emitted when an event-driven run
-   * produced no first stream event and is being transparently recreated, so the
-   * client can show "Reconnecting…" instead of a generic "Retrying…" message.
+   * produced no first stream event and is being transparently recreated;
+   * `sdk-reconnecting` is emitted when the SDK transport reconnects mid-turn.
    */
-  reason?: 'reconnecting';
+  reason?: 'reconnecting' | 'sdk-reconnecting';
 }
 
 export interface SseDoneEvent {

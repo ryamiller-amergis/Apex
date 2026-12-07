@@ -24,12 +24,14 @@ import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { agentRuns, interviews, playbookRuns, playbookStepRuns } from '../db/schema';
 import { advanceStalledRuns } from './playbookAdvanceService';
+import { cloudAgentCompletionOutput } from './playbookSteps/cloudAgentCompletion';
 import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompletion';
 import { recordInteractiveTurnFinished, warnInteractiveExpiring } from './playbookSteps/agentTaskChat';
 import { isInteractiveAgentTaskRow } from './playbookSteps/registry';
 import { failStepRun, resumeStepRun } from './playbookSteps/stepRuns';
 import type { PlaybookSweepOutcome } from '../../shared/types/playbook';
 import { failGatesWithEmptyCurrentPools } from './playbookGateService';
+import { notifyPlaybookRunExpired } from './playbookExpiryNotifyService';
 import { createDesignDocValidationAdapter, getDesignDoc } from './designDocService';
 import { ingestValidationScorecard } from './documentValidationService';
 import { VALIDATION_TIMEOUT_REASON } from '../../shared/utils/validationReport';
@@ -95,45 +97,61 @@ async function resumeMissedTerminalEvents(): Promise<number> {
 
   let moved = 0;
   for (const row of stranded) {
-    if (isInteractiveAgentTaskRow(row.stepType, row.outputInline)) {
-      const recorded = await recordInteractiveTurnFinished({
-        stepRunId: row.stepRunId,
-        agentRunId: row.agentRunId,
-        threadId: row.threadId,
-        failedReason: row.agentRunStatus === 'completed'
-          ? undefined
-          : `Agent run ended as ${row.agentRunStatus}; found by the reconciliation sweep.`,
-      });
-      if (recorded) moved += 1;
-      continue;
-    }
-    if (row.agentRunStatus === 'completed') {
-      // Same output and conditional update the event path uses, so a missed NOTIFY still
-      // hands ingest-artifact a scorecard instead of an empty payload.
-      const output = await cursorAgentCompletionOutput({
-        stepType: row.stepType,
-        agentRunId: row.agentRunId,
-        completedAt: row.completedAt,
-        threadId: row.threadId,
-      });
-      // Unreadable here means this instance does not have the workspace. Leave the row
-      // suspended so the instance that does, or a later pass, can record the scorecard.
-      if (!output) continue;
-      if (await resumeStepRun({
-        stepRunId: row.stepRunId,
-        output,
-      })) moved += 1;
-    } else {
-      await failStepRun({
-        stepRunId: row.stepRunId,
-        retryable: true,
-        reason: `Agent run ended as ${row.agentRunStatus}; found by the reconciliation sweep.`,
-      });
-      moved += 1;
+    // One step that cannot be recorded must not stop the rest of the pass.
+    try {
+      if (await resumeMissedTerminalEvent(row)) moved += 1;
+    } catch (error) {
+      console.warn(
+        `[playbook] reconciliation could not record step run ${row.stepRunId}:`,
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 
   return moved;
+}
+
+async function resumeMissedTerminalEvent(row: {
+  stepRunId: string;
+  stepType: string;
+  outputInline: unknown;
+  agentRunStatus: string;
+  agentRunId: string;
+  threadId: string | null;
+  completedAt: string;
+}): Promise<boolean> {
+  if (isInteractiveAgentTaskRow(row.stepType, row.outputInline)) {
+    return recordInteractiveTurnFinished({
+      stepRunId: row.stepRunId,
+      agentRunId: row.agentRunId,
+      threadId: row.threadId,
+      failedReason: row.agentRunStatus === 'completed'
+        ? undefined
+        : `Agent run ended as ${row.agentRunStatus}; found by the reconciliation sweep.`,
+    });
+  }
+  if (row.agentRunStatus !== 'completed') {
+    await failStepRun({
+      stepRunId: row.stepRunId,
+      retryable: true,
+      reason: `Agent run ended as ${row.agentRunStatus}; found by the reconciliation sweep.`,
+    });
+    return true;
+  }
+  // Same output and conditional update the event path uses, so a missed NOTIFY still
+  // hands ingest-artifact a scorecard instead of an empty payload.
+  const output = row.stepType === 'cloud-agent'
+    ? await cloudAgentCompletionOutput(row.agentRunId)
+    : await cursorAgentCompletionOutput({
+      stepType: row.stepType,
+      agentRunId: row.agentRunId,
+      completedAt: row.completedAt,
+      threadId: row.threadId,
+    });
+  // Unreadable here means this instance does not have the workspace. Leave the row
+  // suspended so the instance that does, or a later pass, can record the scorecard.
+  if (!output) return false;
+  return resumeStepRun({ stepRunId: row.stepRunId, output });
 }
 
 /**
@@ -163,10 +181,12 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
     .returning({
       id: playbookStepRuns.id,
       runId: playbookStepRuns.runId,
+      stepId: playbookStepRuns.stepId,
       stepType: playbookStepRuns.stepType,
       outputInline: playbookStepRuns.outputInline,
     });
 
+  const runsEndedThisPass = new Set<string>();
   for (const step of expiredSteps) {
     // A chat with an assignee has no validation thread to score; only an autonomous task does.
     if (step.stepType === 'cursor-agent' && !isInteractiveAgentTaskRow(step.stepType, step.outputInline)) {
@@ -181,7 +201,7 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
           eq(interviews.status, 'in_progress'),
         ));
     }
-    await db
+    const endedRuns = await db
       .update(playbookRuns)
       .set({ status: 'expired', completedAt: now.toISOString(), updatedAt: now.toISOString() })
       .where(
@@ -190,7 +210,24 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
           // Never overwrite a run that already reached a terminal state.
           inArray(playbookRuns.status, ['running', 'suspended'])
         )
-      );
+      )
+      .returning({ id: playbookRuns.id });
+    // A run that had already ended was cancelled, failed, or sent its expiry notice when it ended,
+    // so a step left over on it tells no one.
+    if (endedRuns.length > 0) runsEndedThisPass.add(step.runId);
+    if (runsEndedThisPass.has(step.runId)) {
+      await notifyPlaybookRunExpired({
+        runId: step.runId,
+        stepRunId: step.id,
+        stepId: step.stepId,
+        isGate: step.stepType === 'approval-gate',
+      }).catch((error: unknown) => {
+        console.warn(
+          `[playbook] expiry notification failed for run ${step.runId}:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      });
+    }
   }
 
   return expiredSteps.length;

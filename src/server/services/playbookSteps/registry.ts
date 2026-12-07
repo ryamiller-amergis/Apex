@@ -22,6 +22,7 @@ import { z } from 'zod';
 import { PLAYBOOK_CONNECTOR_IDS } from '../../../shared/types/playbookConnectors';
 import { isInteractiveTaskDraft } from '../../../shared/utils/playbookAgentTask';
 import {
+  PLAYBOOK_GATE_NOTE_MAX,
   PLAYBOOK_MAX_OUTCOMES,
   PLAYBOOK_OUTCOME_PATTERN,
   PLAYBOOK_STEP_SIDE_EFFECTS,
@@ -139,6 +140,8 @@ const APPROVAL_GATE_INPUT_SCHEMA = z.object({
 const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
   decision: z.enum(['approved', 'rejected']),
   decidedBy: z.string(),
+  /** What the decider wrote for the steps after the gate, for example which fix option to take. */
+  note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
 });
 
 const CONNECTOR_INPUT_SCHEMA = z.object({
@@ -159,7 +162,7 @@ const CONNECTOR_OUTPUT_SCHEMA = z.object({
 });
 
 const NOTIFY_INPUT_SCHEMA = z.object({
-  title: z.string().min(1),
+  title: z.string({ error: 'Give the notification a title.' }).min(1, 'Give the notification a title.'),
   body: z.string().optional(),
   link: z.string().optional(),
   recipientUserId: z.string().optional(),
@@ -360,6 +363,14 @@ export function apexActionParameterSchema(operation: string): z.ZodTypeAny {
     return z.object({
       workItemId: z.union([z.number().int().positive(), BINDING_STRING]),
       text: z.string().min(1),
+      /** `markdown` converts the text to Azure DevOps HTML first. The default posts it as written. */
+      format: z.enum(['html', 'markdown']).optional(),
+      /** Added to the work item after the comment is posted. */
+      tag: z.string().trim().max(100).regex(/^[^;,]*$/, 'A tag cannot contain ; or ,').optional(),
+      /** Mentions whoever created the work item, so Azure DevOps notifies them. */
+      mentionCreator: z.boolean().optional(),
+      /** Azure DevOps team, group, or user display names, separated by commas. Each one is mentioned. */
+      mentions: z.string().trim().max(500).optional(),
     });
   }
   if (operation === 'set-document-status') {
