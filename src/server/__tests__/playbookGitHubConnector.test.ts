@@ -396,6 +396,84 @@ describe('GitHub read and write operations', () => {
     }));
   });
 
+  describe('get PR review input', () => {
+    const url = 'https://github.com/acme/api/pull/9';
+    const baseSha = 'a'.repeat(40);
+    const headSha = 'b'.repeat(40);
+    const metadata = { number: 9, head: { sha: headSha }, base: { sha: baseSha }, body: 'Author says Playwright passed.' };
+    const read = (pullRequestUrl = url) => GITHUB_OPERATIONS['get-pull-request-review-input']({
+      project: 'Apex', scope: SCOPE, parameters: { pullRequestUrl },
+    });
+
+    it('gets the diff and checks for the same immutable revision', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond('diff --git a/file.ts b/file.ts\n+test();', { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({
+          total_count: 2,
+          check_runs: [
+            { name: 'lint', status: 'completed', conclusion: 'success' },
+            { name: 'Playwright', status: 'in_progress' },
+          ],
+        }));
+
+      expect(JSON.parse(await read())).toMatchObject({
+        pullRequestUrl: url, baseSha, headSha, diff: expect.stringContaining('+test();'),
+        body: metadata.body, diffStatus: 'complete',
+        checksSummary: { total: 2, passed: 1, pending: 1 },
+      });
+      expect(fetchMock.mock.calls.map(([target, init]) => [String(target), init?.method])).toEqual([
+        ['https://api.github.com/repos/acme/api/pulls/9', 'GET'],
+        [`https://api.github.com/repos/acme/api/compare/${baseSha}...${headSha}`, 'GET'],
+        [`https://api.github.com/repos/acme/api/commits/${headSha}/check-runs?per_page=100`, 'GET'],
+      ]);
+      expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('accept')).toBe('application/vnd.github.diff');
+    });
+
+    it.each([
+      'https://other.example/acme/api/pull/9',
+      'https://github.com/other-org/api/pull/9',
+      'https://github.com/acme/api/issues/9',
+    ])('refuses an invalid or out-of-project URL before reading it: %s', async (invalidUrl) => {
+      await expect(read(invalidUrl)).rejects.toThrow();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('marks a capped diff and unavailable checks', async () => {
+      const largeDiff = 'diff --git a/file.ts b/file.ts\n' + '+line\n'.repeat(12_000);
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond(largeDiff, { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({ message: 'Not authorized' }, { status: 403 }));
+      const input = JSON.parse(await read());
+      expect(input).toMatchObject({ diffStatus: 'truncated', checksSummary: null, headSha });
+      expect(largeDiff.startsWith(input.diff)).toBe(true);
+      expect(input.diff.length).toBeLessThan(largeDiff.length);
+    });
+
+    it('does not present a missing file as a complete diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond({ ...metadata, changed_files: 2 }))
+        .mockResolvedValueOnce(respond('diff --git a/file.ts b/file.ts\n+test();', { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }));
+      expect(JSON.parse(await read())).toMatchObject({
+        diffStatus: 'truncated', reason: 'The diff file count does not match the pull request.',
+      });
+    });
+
+    it('preserves the PR link and reports when GitHub cannot supply a diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond({ message: 'Not found' }, { status: 404 }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }));
+      expect(JSON.parse(await read())).toMatchObject({
+        pullRequestUrl: url, headSha, diffStatus: 'unavailable', diff: '',
+        reason: expect.stringContaining('GitHub answered 404'),
+        checksSummary: { total: 0 },
+      });
+    });
+  });
+
   it('lists repository issues without pull requests and supports org-wide issue search', async () => {
     fetchMock.mockResolvedValueOnce(respond([
       { number: 3, title: 'Real bug', state: 'open', user: { login: 'ada' }, labels: [{ name: 'bug' }], assignees: [], html_url: 'u1' },

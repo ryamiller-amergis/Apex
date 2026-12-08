@@ -505,6 +505,97 @@ function repoBasePath(owner: string, repo: string): string {
 
 type GitHubOperation = (context: GitHubOperationContext) => Promise<string>;
 
+async function getPullRequestChecks(base: string, headSha: string) {
+  if (!headSha) return null;
+  try {
+    const checks = (await githubApiGet(
+      `${base}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`,
+    )) as { total_count?: unknown; check_runs?: unknown };
+    const runs = Array.isArray(checks.check_runs) ? (checks.check_runs as Record<string, unknown>[]) : [];
+    const failedConclusions = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
+    return {
+      total: typeof checks.total_count === 'number' ? checks.total_count : runs.length,
+      passed: runs.filter((run) => run.conclusion === 'success').length,
+      failed: runs.filter((run) => failedConclusions.has(String(run.conclusion ?? ''))).length,
+      pending: runs.filter((run) => run.status !== 'completed').length,
+      runs: runs.map((run) => ({
+        name: run.name,
+        status: run.status,
+        conclusion: run.conclusion ?? null,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const REVIEW_DIFF_MAX_CHARS = 64_000;
+const REVIEW_BODY_MAX_CHARS = 8_000;
+const GITHUB_COMMIT_SHA = /^[a-f0-9]{40}$/i;
+
+async function getPullRequestReviewInput(context: GitHubOperationContext): Promise<string> {
+  const rawUrl = required(context.parameters, 'pullRequestUrl', 'Pull request URL');
+  const match = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/([1-9]\d*)\/?$/.exec(rawUrl);
+  if (!match || !Number.isSafeInteger(Number(match[3]))) {
+    throw new GitHubConnectorError('Use a GitHub pull request URL: https://github.com/owner/repo/pull/123.');
+  }
+  const scope = await getScope(context);
+  const { owner, repo } = resolveRepository(scope, `${match[1]}/${match[2]}`);
+  const base = repoBasePath(owner, repo);
+  const pullRequestUrl = `https://github.com/${owner}/${repo}/pull/${match[3]}`;
+  let pr: Record<string, unknown>;
+  try {
+    pr = (await githubApiGet(`${base}/pulls/${match[3]}`)) as Record<string, unknown>;
+    if (!pr || typeof pr !== 'object') throw new GitHubConnectorError('Missing pull request metadata.');
+  } catch (error) {
+    return json({
+      pullRequestUrl,
+      diffStatus: 'unavailable',
+      reason: `Could not read the pull request: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  }
+
+  const metadata = summarizePullRequest(pr);
+  const baseSha = (pr.base as { sha?: unknown } | undefined)?.sha;
+  const headSha = metadata.headSha;
+  const body = typeof pr.body === 'string' ? pr.body : '';
+  const summary = {
+    ...metadata,
+    pullRequestUrl,
+    body: body.slice(0, REVIEW_BODY_MAX_CHARS),
+    bodyTruncated: body.length > REVIEW_BODY_MAX_CHARS,
+  };
+  if (typeof baseSha !== 'string' || !GITHUB_COMMIT_SHA.test(baseSha)
+    || typeof headSha !== 'string' || !GITHUB_COMMIT_SHA.test(headSha)) {
+    return json({ ...summary, diffStatus: 'unavailable', reason: 'GitHub did not return valid base and head commit IDs.' });
+  }
+
+  // Compare immutable commits so the diff and check results describe the same PR revision.
+  const diffUrl = new URL(`${base}/compare/${baseSha}...${headSha}`, GITHUB_API_ORIGIN);
+  const [diffResult, checksSummary] = await Promise.all([
+    githubRequestUrl(diffUrl, { accept: 'application/vnd.github.diff', rawText: true, redirect: 'error' })
+      .then((text) => ({ diff: String(text), reason: '' }))
+      .catch((error: unknown) => ({ diff: '', reason: error instanceof Error ? error.message : String(error) })),
+    getPullRequestChecks(base, headSha),
+  ]);
+  const { diff } = diffResult;
+  const nonDiffResponse = Boolean(diff.trim()) && !diff.startsWith('diff --git ');
+  const unavailable = Boolean(diffResult.reason) || nonDiffResponse;
+  const fileCount = (diff.match(/^diff --git /gm) ?? []).length;
+  const fileCountMismatch = typeof pr.changed_files === 'number' && pr.changed_files !== fileCount;
+  const exceedsLimit = diff.length > REVIEW_DIFF_MAX_CHARS;
+  const diffStatus = unavailable ? 'unavailable' : exceedsLimit || fileCountMismatch ? 'truncated' : 'complete';
+  const reason = diffResult.reason
+    || (nonDiffResponse && 'GitHub did not return a unified diff.')
+    || (exceedsLimit && 'The diff exceeds the review input limit.')
+    || (fileCountMismatch && 'The diff file count does not match the pull request.')
+    || '';
+  return json({
+    ...summary, baseSha, checksSummary, diffStatus, reason,
+    diff: unavailable ? '' : diff.slice(0, REVIEW_DIFF_MAX_CHARS),
+  });
+}
+
 export const GITHUB_OPERATIONS: Readonly<Record<string, GitHubOperation>> = {
   'list-repositories': async (context) => {
     const scope = await getScope(context);
@@ -740,32 +831,6 @@ export const GITHUB_OPERATIONS: Readonly<Record<string, GitHubOperation>> = {
       reviews = [];
     }
 
-    let checksSummary: Record<string, unknown> | null = null;
-    if (headSha) {
-      try {
-        const checks = (await githubApiGet(
-          `${base}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`,
-        )) as { total_count?: unknown; check_runs?: unknown };
-        const runs = Array.isArray(checks.check_runs)
-          ? (checks.check_runs as Record<string, unknown>[])
-          : [];
-        const failedConclusions = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
-        checksSummary = {
-          total: typeof checks.total_count === 'number' ? checks.total_count : runs.length,
-          passed: runs.filter((run) => run.conclusion === 'success').length,
-          failed: runs.filter((run) => failedConclusions.has(String(run.conclusion ?? ''))).length,
-          pending: runs.filter((run) => run.status !== 'completed').length,
-          runs: runs.map((run) => ({
-            name: run.name,
-            status: run.status,
-            conclusion: run.conclusion ?? null,
-          })),
-        };
-      } catch {
-        checksSummary = null;
-      }
-    }
-
     const requestedReviewers = Array.isArray(pr.requested_reviewers)
       ? pr.requested_reviewers.map(userLogin).filter((login): login is string => Boolean(login))
       : [];
@@ -777,9 +842,11 @@ export const GITHUB_OPERATIONS: Readonly<Record<string, GitHubOperation>> = {
       labels: labelNames(pr.labels),
       requestedReviewers,
       reviews,
-      checksSummary,
+      checksSummary: await getPullRequestChecks(base, headSha),
     });
   },
+
+  'get-pull-request-review-input': getPullRequestReviewInput,
 
   'list-issues': async (context) => {
     const scope = await getScope(context);

@@ -36,6 +36,10 @@ const qa = 'QA plan: use Playwright to check matching releases and an empty expo
 const specNote = 'Preserve the current sort order.';
 const issueUrl = (number: number) => `https://github.com/${repo}/issues/${number}`;
 const prUrl = `https://github.com/${repo}/pull/503`;
+const baseSha = 'a'.repeat(40);
+const headSha = 'b'.repeat(40);
+const diff = 'diff --git a/export.ts b/export.ts\n+exportFilteredReleases();';
+const review = `Reviewed ${prUrl} at ${headSha}. Playwright reported passed; CI is still running.`;
 
 let scratch: ScratchDatabase;
 let client: pg.Client;
@@ -87,7 +91,7 @@ beforeAll(async () => {
   // Installing an editable draft does not launch a cloud agent or require a delivery repository.
   await client.query(`UPDATE feature_flags SET enabled=false WHERE key='my-work-cloud-agent'`);
   const installed = await post('/templates/agent-skills-to-pr/install', {}, 201);
-  expect(installed.definition.templateVersion).toBe(3);
+  expect(installed.definition.templateVersion).toBe(4);
   definitionId = installed.definition.id;
   const settings = await client.query(`INSERT INTO project_skill_settings
     (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)
@@ -179,9 +183,21 @@ async function readyForSpecDecision(runId: string) {
     post(`/runs/${runId}/steps/${gate.id}/decision`, { decision, comment }, 200);
 }
 
+function mockPullRequestEvidence() {
+  github
+    .mockResolvedValueOnce(Response.json({
+      number: 503, body: 'Playwright: passed', html_url: prUrl,
+      head: { sha: headSha }, base: { sha: baseSha },
+    }))
+    .mockResolvedValueOnce(new Response(diff))
+    .mockResolvedValueOnce(Response.json({
+      total_count: 1, check_runs: [{ name: 'CI', status: 'in_progress' }],
+    }));
+}
+
 async function expectNoPlanning(runId: string) {
   expect((await client.query(`SELECT step_id FROM playbook_step_runs
-    WHERE run_id=$1 AND step_id IN ('plan','qa','deliver','report')`, [runId])).rows).toEqual([]);
+    WHERE run_id=$1 AND step_id IN ('plan','qa','deliver','pr-evidence','pr-review','report')`, [runId])).rows).toEqual([]);
   expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
 }
 
@@ -250,21 +266,40 @@ it.each([
   expect(delivery).toMatchObject({ skillRepo: repo, skillBranch: 'main', autoCreatePr: true, workItemTitle: `${repo}#${numbers[0]}` });
   for (const text of [spec, plan, qa, specNote, ...links]) expect(delivery.prompt).toContain(text);
   expect(delivery.prompt).toMatch(/in the PR link the primary issue and every related issue/i);
+  expect(delivery.prompt).toContain('write and run the focused Playwright test');
+  mockPullRequestEvidence();
   cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/requirement', prUrl });
   await cloud.reconcileRunningCloudAgentRuns();
   await finishTurn(runId, 'deliver');
   expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
+  const { result } = (await step(runId, 'pr-evidence')).output_inline;
+  expect(JSON.parse(result)).toMatchObject({
+    headSha, baseSha, diff, body: 'Playwright: passed', diffStatus: 'complete',
+    checksSummary: { pending: 1 },
+  });
+  const reviewStep = await step(runId, 'pr-review');
+  expect(reviewStep.status).toBe('suspended');
+  for (const text of [spec, qa, prUrl, result]) expect(reviewStep.input_inline.prompt).toContain(text);
+  await finishTurn(runId, 'pr-review', review);
+  expect((await step(runId, 'pr-review')).output_inline.output).toBe(review);
   const report = await step(runId, 'report');
   const notice = await client.query('SELECT title,body FROM notifications WHERE id=$1 AND user_id=$2', [report.output_inline.notificationId, user]);
   expect(notice.rows[0].title).toContain(`#${numbers[0]}`);
   expect(notice.rows[0].body.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/g)).toEqual([prUrl]);
   for (const link of links) expect(notice.rows[0].body).toContain(link);
   const completed = await client.query('SELECT step_id,status FROM playbook_step_runs WHERE run_id=$1 ORDER BY created_at', [runId]);
-  expect(completed.rows).toEqual(['intake', 'approve', 'decision', 'issues', 'spec', 'spec-review', 'spec-decision', 'plan', 'qa', 'deliver', 'report']
+  expect(completed.rows).toEqual([
+    'intake', 'approve', 'decision', 'issues', 'spec', 'spec-review', 'spec-decision', 'plan', 'qa', 'deliver',
+    'pr-created', 'pr-evidence', 'pr-review', 'report',
+  ]
     .map(step_id => ({ step_id, status: 'completed' })));
   expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
-  expect(github).toHaveBeenCalledTimes(numbers.length);
+  expect(github.mock.calls.slice(numbers.length).map(([url, opts]) => [String(url), opts?.method])).toEqual([
+    [`https://api.github.com/repos/${repo}/pulls/503`, 'GET'],
+    [`https://api.github.com/repos/${repo}/compare/${baseSha}...${headSha}`, 'GET'],
+    [`https://api.github.com/repos/${repo}/commits/${headSha}/check-runs?per_page=100`, 'GET'],
+  ]);
 }, 60_000);
 
 it('retries delivery after the service key is configured without filing the issue again', async () => {
@@ -308,10 +343,12 @@ it('retries delivery after the service key is configured without filing the issu
     pump.mockRestore();
   }
 
+  mockPullRequestEvidence();
   cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/retry', prUrl });
   await cloud.reconcileRunningCloudAgentRuns();
   await finishTurn(runId, 'deliver');
   expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
+  await finishTurn(runId, 'pr-review', review);
 }, 60_000);
 
 it('skips an overlapping plan resume and recovers delivery from the saved QA plan once', async () => {
@@ -387,6 +424,13 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
   expect(delivery.status).toBe('suspended');
   expect(delivery.input_inline.prompt).toContain(qa);
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
+  expect(github).toHaveBeenCalledTimes(1);
+  // A completed delivery with no PR link cannot supply a diff for review.
+  await client.query(`UPDATE agent_runs SET status='completed' WHERE id=$1`, [delivery.agent_run_id]);
+  await finishTurn(runId, 'deliver');
+  expect((await step(runId, 'no-pr')).status).toBe('completed');
+  expect((await client.query(`SELECT step_id FROM playbook_step_runs
+    WHERE run_id=$1 AND step_id IN ('pr-evidence','pr-review','report')`, [runId])).rows).toEqual([]);
   expect(github).toHaveBeenCalledTimes(1);
 }, 60_000);
 

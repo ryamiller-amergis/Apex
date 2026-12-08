@@ -8,9 +8,10 @@ Apex includes the 26 engineering skills from [Addy Osmani's Agent Skills](https:
 2. Select **Run now** and describe the requirement in the run chat. For example: “Let release managers export the releases matching their active filters to CSV.” No GitHub issue or launch parameters are needed.
 3. Review the proposed issue titles, bodies and acceptance criteria. A small requirement gets one issue; a larger one can have a tracking issue and up to five related issues. **Reject** ends the run without creating issues. **Approve** files the displayed issues and starts drafting the spec. An optional note guides the spec; it does not rewrite the issue bodies.
 4. Read the output of **Define the change**, then decide at **Review the specification before planning**. Rejection stops delivery and leaves the filed issues open. Approval starts implementation planning and a separate QA review. The QA plan selects test coverage based on the change, including Playwright or real-database checks where needed.
-5. The cloud agent implements the plan and commits the reviewed spec with the code. The PR links the spec and issues. It reports checks that passed, failed, or could not run. The playbook does not merge or deploy.
+5. The cloud agent implements the plan, runs the required checks, and reviews its diff. It commits the reviewed spec with the code. The PR links the spec and issues, and reports checks that passed, failed, or could not run.
+6. After the PR opens, **Independently review the pull request** checks the recorded diff, spec, QA plan, and available GitHub check results. Read its findings in Apex. Review covers the recorded revision and can finish before CI completes. The playbook does not post a GitHub review, approve, merge, or deploy.
 
-On an existing definition, use **Template update → Apply to draft** for version 3. This replaces the draft graph, so compare it with local customizations first. Publish the draft and start a new run to test the flow. Existing runs stay on their published version.
+On an existing definition, use **Template update → Apply to draft** for version 4. This replaces the draft graph, so compare it with local customizations first. Publish the draft and start a new run to test the flow. Existing runs stay on their published version.
 
 **Project setup:** Enable Playbooks and Cloud Development (`my-work-cloud-agent`). Select the default GitHub repository, skill branch, and Cloud agent merge branch in Project Settings. The target branch must contain the upstream `agent-skills/skills/` files. Apply the included `20261207120000_playbook-github-issue-receipts.sql` migration with the release. It lets Apex resume a partial issue set without creating duplicate issues. Use **Retry** on the failed step; starting a new run is a new request.
 
@@ -23,7 +24,7 @@ The Agent task picker lists the 26 upstream skills and the Apex [requirement int
 3. Store separate keys in the dev and production Key Vaults. Set `CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY` on each Apex App Service to a Key Vault reference for its key.
 4. In dev, verify that the service key can start a checkout of the configured merge branch with PR creation off. Then use **Retry** on the failed delivery step. Apex reuses the saved issue, spec, and test plan.
 
-Only newly queued GitHub issue delivery runs use this key. Older runs without the saved credential setting still use `CURSOR_USER_LEVEL_API_KEY`. Leave that setting in place for other cloud agent workflows, including Azure DevOps. For routine rotation, update the key for the same service account so Apex can still read its existing runs. The separate GitHub issue connector still needs issue read/write access through `GITHUB_TOKEN` or `GITHUB_PAT`.
+Only newly queued GitHub issue delivery runs use this key. Older runs without the saved credential setting still use `CURSOR_USER_LEVEL_API_KEY`. Leave that setting in place for other cloud agent workflows, including Azure DevOps. For routine rotation, update the key for the same service account so Apex can still read its existing runs. The GitHub connector uses `GITHUB_TOKEN` or `GITHUB_PAT` to file issues and read the PR, repository contents, and check results.
 
 ## Updating the kit
 

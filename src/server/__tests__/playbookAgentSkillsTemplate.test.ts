@@ -26,6 +26,7 @@ const context = {
     approve: { decision: 'approved', note: 'Keep existing URLs' },
     'spec-review': { decision: 'approved', note: 'Preserve the current filters' },
     deliver: { pullRequestUrl: 'https://github.com/acme/apex/pull/42' },
+    'pr-evidence': { result: '{"headSha":"reviewed-commit","diff":"actual-diff"}', truncated: true },
   },
 };
 
@@ -36,7 +37,7 @@ function bind(id: string, data = context) {
 
 describe('Agent Skills: Requirement to PR', () => {
   it('needs no launch form and gates external writes on approval, not just a completed review', () => {
-    expect(template.templateVersion).toBe(3);
+    expect(template.templateVersion).toBe(4);
     expect(template.runInputSchema).toBeUndefined();
     expect(JSON.stringify(graph)).not.toContain('${input.');
     expect(collectGraphIssues(graph)).toEqual([]);
@@ -44,7 +45,9 @@ describe('Agent Skills: Requirement to PR', () => {
     expect(graph.edges.map(({ from, to }) => `${from}:${to}`)).toEqual([
       'intake:approve', 'approve:decision', 'decision:issues', 'decision:declined',
       'issues:spec', 'spec:spec-review', 'spec-review:spec-decision',
-      'spec-decision:plan', 'spec-decision:spec-declined', 'plan:qa', 'qa:deliver', 'deliver:report',
+      'spec-decision:plan', 'spec-decision:spec-declined', 'plan:qa', 'qa:deliver',
+      'deliver:pr-created', 'pr-created:pr-evidence', 'pr-created:no-pr',
+      'pr-evidence:pr-review', 'pr-review:report',
     ]);
     expect(bind('decision')).toMatchObject({
       condition: { sourceStepId: 'approve', field: 'decision', operator: 'eq', value: 'approved' },
@@ -78,10 +81,30 @@ describe('Agent Skills: Requirement to PR', () => {
       context.steps.spec.output, context.steps.plan.output, context.steps.qa.output,
       context.steps.approve.note, context.steps['spec-review'].note, context.steps.issues.issueLinks,
       'Commit the reviewed specification as Markdown', 'link the committed spec', 'PR merge checklist',
+      'write and run the focused Playwright test', 'Review the diff',
     ]) {
       expect(delivery.prompt).toContain(text);
     }
     expect(bind('report').body).toContain(context.steps.deliver.pullRequestUrl);
+  });
+
+  it('passes revision-specific evidence to a separate read-only PR review', () => {
+    expect(bind('pr-created')).toMatchObject({
+      condition: { sourceStepId: 'deliver', field: 'pullRequestUrl', operator: 'exists' },
+      whenTrue: 'review', whenFalse: 'no-pr',
+    });
+    expect(bind('pr-evidence')).toEqual({
+      integration: 'github', operation: 'get-pull-request-review-input',
+      parameters: { pullRequestUrl: context.steps.deliver.pullRequestUrl },
+    });
+    const review = bind('pr-review');
+    expect(review.skillPath).toBe('agent-skills/skills/code-review-and-quality/SKILL.md');
+    expect(review.mcpProfile).toBe('repository-read-only');
+    for (const text of [
+      context.steps.deliver.pullRequestUrl, context.steps['pr-evidence'].result,
+      'connector truncated: true', context.steps.spec.output, context.steps.qa.output,
+      'Do not edit code, post to GitHub, approve, or merge.',
+    ]) expect(review.prompt).toContain(text);
   });
 
   it('publishes with the packaged interactive intake and actual upstream skills', async () => {

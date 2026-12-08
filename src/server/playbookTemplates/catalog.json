@@ -41,9 +41,9 @@
     },
     {
       "templateKey": "agent-skills-to-pr",
-      "templateVersion": 3,
+      "templateVersion": 4,
       "displayName": "Agent Skills: Requirement to PR",
-      "summary": "Approve the proposed GitHub issues and review the spec before planning. Apex runs a separate QA pass and opens one PR with the spec, code, tests, and verification results.",
+      "summary": "Approve the proposed issues and spec. QA plans test coverage, delivery builds and tests the change, and a separate read-only review checks the open PR.",
       "category": "build",
       "tags": ["agent-skills", "github", "development", "pull-request"],
       "graphFile": "agent-skills-to-pr.json",

@@ -296,6 +296,15 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         ],
       },
       {
+        id: 'get-pull-request-review-input',
+        label: 'Get pull request review input',
+        description: 'The description, diff, and available checks for a GitHub pull request revision.',
+        access: 'read',
+        fields: [
+          { key: 'pullRequestUrl', label: 'Pull request URL', required: true, hint: 'https://github.com/owner/repo/pull/123' },
+        ],
+      },
+      {
         id: 'list-issues',
         label: 'List or search issues',
         description: 'Issues in a repository or across the organization, filtered by state, labels, or search query.',
