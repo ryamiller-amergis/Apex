@@ -1,30 +1,17 @@
-jest.mock('../../shared/types/playbookConnectors', () => {
-  const actual = jest.requireActual('../../shared/types/playbookConnectors');
-  return {
-    ...actual,
-    // The catalog has no write operation yet. Stand one in for the guard.
-    connectorConfigWrites: (config: Record<string, unknown> | undefined) =>
-      config?.operation === 'create-thing',
-  };
-});
-
 import { findUngatedLeavesApexSteps } from '../services/playbookGuardService';
+import { connectorConfigWrites } from '../../shared/types/playbookConnectors';
 import type { PlaybookGraph } from '../../shared/types/playbook';
 
-const actual = jest.requireActual(
-  '../../shared/types/playbookConnectors',
-) as typeof import('../../shared/types/playbookConnectors');
-
-function graph(connectorOperation: string, withGate: boolean): PlaybookGraph {
+function graph(integration: string, operation: string, withGate: boolean): PlaybookGraph {
   const connector = {
     id: 'act',
     stepType: 'connector',
-    config: { integration: 'azure-devops', operation: connectorOperation },
+    config: { integration, operation },
   };
   return withGate
     ? {
       nodes: [
-        { id: 'gate', stepType: 'approval-gate', config: { subject: 'ok?', approverPool: { type: 'initiator' } } },
+        { id: 'gate', stepType: 'approval-gate', config: { subject: 'ok?' } },
         connector,
       ],
       edges: [{ from: 'gate', to: 'act' }],
@@ -33,16 +20,32 @@ function graph(connectorOperation: string, withGate: boolean): PlaybookGraph {
 }
 
 describe('connector write operations and the approval gate', () => {
-  it('requires a gate upstream of a connector whose operation writes', () => {
-    expect(findUngatedLeavesApexSteps(graph('create-thing', false))).toEqual(['act']);
+  it.each([
+    ['azure-devops', 'create-work-item'],
+    ['azure-devops', 'rest-write'],
+    ['github', 'create-pull-request'],
+    ['github', 'update-pull-request'],
+    ['github', 'create-issue'],
+    ['github', 'update-issue'],
+    ['github', 'post-comment'],
+    ['github', 'dispatch-workflow'],
+    ['github', 'create-release'],
+    ['github', 'rest-write'],
+  ])('requires a gate upstream of %s/%s and accepts it behind a gate', (integration, operation) => {
+    expect(findUngatedLeavesApexSteps(graph(integration, operation, false))).toEqual(['act']);
+    expect(findUngatedLeavesApexSteps(graph(integration, operation, true))).toEqual([]);
   });
 
-  it('accepts the same connector behind a gate', () => {
-    expect(findUngatedLeavesApexSteps(graph('create-thing', true))).toEqual([]);
-  });
-
-  it('does not ask a read operation for a gate', () => {
-    expect(findUngatedLeavesApexSteps(graph('list-branches', false))).toEqual([]);
+  it.each([
+    ['azure-devops', 'list-branches'],
+    ['azure-devops', 'list-pull-requests'],
+    ['github', 'list-repositories'],
+    ['github', 'get-file'],
+    ['github', 'list-pull-requests'],
+    ['github', 'list-workflow-runs'],
+    ['github', 'rest-get'],
+  ])('does not ask read operation %s/%s for a gate', (integration, operation) => {
+    expect(findUngatedLeavesApexSteps(graph(integration, operation, false))).toEqual([]);
   });
 });
 
@@ -58,13 +61,13 @@ describe('connectorConfigWrites', () => {
   }];
 
   it('is true only for a write operation named in the catalog', () => {
-    expect(actual.connectorConfigWrites({ integration: 'demo', operation: 'change' }, catalog)).toBe(true);
-    expect(actual.connectorConfigWrites({ integration: 'demo', operation: 'look' }, catalog)).toBe(false);
+    expect(connectorConfigWrites({ integration: 'demo', operation: 'change' }, catalog)).toBe(true);
+    expect(connectorConfigWrites({ integration: 'demo', operation: 'look' }, catalog)).toBe(false);
   });
 
   it('is false for an unknown integration, an unknown operation, or no config', () => {
-    expect(actual.connectorConfigWrites({ integration: 'other', operation: 'change' }, catalog)).toBe(false);
-    expect(actual.connectorConfigWrites({ integration: 'demo', operation: 'gone' }, catalog)).toBe(false);
-    expect(actual.connectorConfigWrites(undefined, catalog)).toBe(false);
+    expect(connectorConfigWrites({ integration: 'other', operation: 'change' }, catalog)).toBe(false);
+    expect(connectorConfigWrites({ integration: 'demo', operation: 'gone' }, catalog)).toBe(false);
+    expect(connectorConfigWrites(undefined, catalog)).toBe(false);
   });
 });
