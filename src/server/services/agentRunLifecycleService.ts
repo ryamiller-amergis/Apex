@@ -397,6 +397,9 @@ export async function enqueue(input: EnqueueAgentRunInput): Promise<{ runId: str
             ...(input.snapshot.cloudAgent.delivery
               ? { delivery: input.snapshot.cloudAgent.delivery }
               : {}),
+            ...(input.snapshot.cloudAgent.cursorCredential === 'github-playbook-service'
+              ? { cursorCredential: input.snapshot.cloudAgent.cursorCredential }
+              : {}),
             ...(input.snapshot.cloudAgent.opensPullRequest === true
               ? { opensPullRequest: true as const }
               : {}),

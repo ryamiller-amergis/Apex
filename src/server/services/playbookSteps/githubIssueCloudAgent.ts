@@ -70,6 +70,7 @@ export async function executeGitHubIssueCloudAgent(
           prompt,
           cloudAgent: {
             delivery: 'github-issue',
+            cursorCredential: 'github-playbook-service',
             opensPullRequest: true,
             baseBranch: targetBranch,
             workItemTitle: title,

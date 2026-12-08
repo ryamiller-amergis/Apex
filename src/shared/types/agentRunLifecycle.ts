@@ -58,6 +58,9 @@ export interface RunCheckResult {
   outcome: RunCheckOutcome;
 }
 
+/** Credential selection only. The key stays in the server's secret configuration. */
+export type CursorCloudCredential = 'github-playbook-service';
+
 /** Frozen at enqueue; never mutated (PBI-001 AC-d). */
 export interface ExecutionSnapshot {
   prompt: string;
@@ -112,6 +115,8 @@ export interface ExecutionSnapshot {
      * Omitted on older runs, which stay implementation runs.
      */
     delivery?: 'implementation' | 'guided' | 'github-issue';
+    /** Keep the launch credential for later reads and cancellation. Absent for legacy runs. */
+    cursorCredential?: CursorCloudCredential;
     /**
      * Guided site reports set this so Cursor opens a pull request.
      * Older guided runs omit it and stay analysis-only.

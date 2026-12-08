@@ -107,7 +107,12 @@ it('commits one session and agent under concurrent replay, then delivers the nat
       status: 'suspended', work_item_id: null, current_run_id: agentRunId,
       execution_snapshot: {
         model: 'node-model', provider: 'github', repository: 'acme/Apex',
-        cloudAgent: { delivery: 'github-issue', baseBranch: 'release', opensPullRequest: true },
+        cloudAgent: {
+          delivery: 'github-issue',
+          cursorCredential: 'github-playbook-service',
+          baseBranch: 'release',
+          opensPullRequest: true,
+        },
       },
     });
     expect(saved.rows[0].execution_snapshot.prompt).toContain(context.config.prompt);
@@ -122,7 +127,8 @@ it('commits one session and agent under concurrent replay, then delivers the nat
   await pump();
   expect(launch).toHaveBeenCalledTimes(1);
   expect(launch).toHaveBeenCalledWith(expect.objectContaining({
-    skillRepo: 'acme/Apex', skillProvider: 'github', skillBranch: 'release', autoCreatePr: true, workItemId: undefined,
+    skillRepo: 'acme/Apex', skillProvider: 'github', skillBranch: 'release',
+    cursorCredential: 'github-playbook-service', autoCreatePr: true, workItemId: undefined,
   }));
   const prUrl = 'https://github.com/acme/Apex/pull/42';
   observe.mockResolvedValue({ status: 'running', branchName: 'cursor/issue-23', prUrl });
@@ -131,6 +137,10 @@ it('commits one session and agent under concurrent replay, then delivers the nat
     .not.toBe('completed');
   observe.mockResolvedValue({ status: 'finished', branchName: 'cursor/issue-23', prUrl });
   await cloud.reconcileRunningCloudAgentRuns();
+  expect(observe).toHaveBeenCalledWith({
+    project: 'Apex', cloudAgentId: 'sdk-agent', cursorRunId: 'sdk-turn',
+    cursorCredential: 'github-playbook-service',
+  });
   expect(await output(agentRunId)).toEqual({ runId: agentRunId, status: 'completed', pullRequestUrl: prUrl });
   expect(finished).toHaveBeenCalledWith(expect.objectContaining({
     sourceRunId: context.runId, data: expect.objectContaining({ status: 'completed', pullRequestUrl: prUrl }),

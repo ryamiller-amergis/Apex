@@ -242,6 +242,51 @@ it.each([
   expect(github).toHaveBeenCalledTimes(numbers.length);
 }, 60_000);
 
+it('retries delivery after the service key is configured without filing the issue again', async () => {
+  const { runId, decide } = await readyForDecision(false);
+  github.mockResolvedValueOnce(Response.json({ number: 137 }));
+  await decide('approved');
+  await finishTurn(runId, 'spec', spec);
+
+  const keyError = 'CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY is not set on the server.';
+  cursor.launchCloudAgent.mockRejectedValueOnce(new Error(keyError));
+  const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue');
+  try {
+    await finishTurn(runId, 'plan', plan);
+    await pump.mock.results[0].value;
+    const delivery = await step(runId, 'deliver');
+    const { rows } = await client.query('SELECT status, last_error FROM agent_runs WHERE id=$1', [delivery.agent_run_id]);
+    expect(rows[0]).toEqual({ status: 'failed', last_error: keyError });
+    await events.handleTerminalAgentRunEvent({
+      runId: delivery.agent_run_id, threadId: delivery.thread_id, eventId: randomUUID(), sourceInstance: 'test-worker',
+      timestamp: new Date().toISOString(), sequence: 1, type: 'error', phase: 'completion',
+      status: 'failed', event: { type: 'error', error: keyError },
+    });
+    expect((await step(runId, 'deliver')).status).toBe('failed_retryable');
+
+    cursor.launchCloudAgent.mockResolvedValueOnce({
+      cloudAgentId: `cursor-${runId}`, cursorRunId: `turn-${runId}`, jobName: 'cursor-sdk',
+    });
+    await post(`/runs/${runId}/steps/${delivery.id}/retry`, {}, 200);
+    await pump.mock.results[1].value;
+    expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(2);
+    const [first, retried] = cursor.launchCloudAgent.mock.calls;
+    expect(retried[0]).toMatchObject({
+      cursorCredential: 'github-playbook-service', prompt: first[0].prompt,
+    });
+    for (const text of [spec, plan, issueUrl(137)]) expect(retried[0].prompt).toContain(text);
+    expect((await step(runId, 'deliver')).agent_run_id).not.toBe(delivery.agent_run_id);
+    expect(github).toHaveBeenCalledTimes(1);
+  } finally {
+    pump.mockRestore();
+  }
+
+  cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/retry', prUrl });
+  await cloud.reconcileRunningCloudAgentRuns();
+  await finishTurn(runId, 'deliver');
+  expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
+}, 60_000);
+
 it('skips an overlapping spec resume and recovers delivery from the saved plan once', async () => {
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 137 }));

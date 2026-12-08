@@ -67,6 +67,7 @@ import {
   sendFollowUpToCloudAgent,
   steerCursorCloudAgentRun,
   streamCloudAgentRun,
+  type CloudAgentCredentialOptions,
   type CloudAgentConversationRun,
   type CursorSteerOutcome,
   type CloudAgentRunObservation,
@@ -234,6 +235,13 @@ function backgroundSnapshot(
 ): ExecutionSnapshot | null {
   if (!snapshot || isInteractiveTurnSnapshot(snapshot)) return null;
   return snapshot;
+}
+
+function cursorCloudCredentials(
+  snapshot: AgentRunExecutionSnapshot | null | undefined,
+): CloudAgentCredentialOptions {
+  const cursorCredential = backgroundSnapshot(snapshot)?.cloudAgent?.cursorCredential;
+  return cursorCredential ? { cursorCredential } : {};
 }
 
 /** Older guided runs omit opensPullRequest and do not wait for a pull request. */
@@ -2048,7 +2056,7 @@ async function claimCloudAgentRunIds(): Promise<string[]> {
  * Continues the job's existing cloud agent when the run names one. If that
  * fails (for example the agent was archived), starts a new agent instead.
  */
-async function continueOrLaunchCloudAgent(input: {
+async function continueOrLaunchCloudAgent(input: CloudAgentCredentialOptions & {
   deps: CloudAgentServiceDeps;
   runId: string;
   reuseCloudAgentId: string | undefined;
@@ -2063,6 +2071,7 @@ async function continueOrLaunchCloudAgent(input: {
       cloudAgentId: input.reuseCloudAgentId,
       prompt: input.prompt,
       model: input.model,
+      ...(input.cursorCredential ? { cursorCredential: input.cursorCredential } : {}),
     });
   } catch (err) {
     console.warn('[cloud-agent] could not continue the cloud agent; starting a new one', JSON.stringify({
@@ -2121,15 +2130,18 @@ async function launchClaimedCloudAgentRun(
     }));
   }
 
+  const credentials = cursorCloudCredentials(snapshot);
   let launched: LaunchCloudAgentResult;
   try {
     launched = await continueOrLaunchCloudAgent({
       deps,
       runId,
+      ...credentials,
       reuseCloudAgentId: cloud.reuseCloudAgentId,
       prompt: cloud.followUpPrompt ?? snapshot.prompt,
       model: snapshot.model,
       launch: () => deps.launchCloudAgent({
+        ...credentials,
         project: snapshot.projectId!,
         prompt: snapshot.prompt!,
         model: snapshot.model!,
@@ -2192,7 +2204,7 @@ async function launchClaimedCloudAgentRun(
           runId,
           jobExecution: launched.cursorRunId,
         }));
-        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId);
+        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId, credentials);
       } else if (
         captured.reason === 'identity_already_set'
         && captured.run?.cloudAgentIdentity !== launched.cloudAgentId
@@ -2201,7 +2213,7 @@ async function launchClaimedCloudAgentRun(
           runId,
           reason: captured.reason,
         }));
-        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId);
+        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId, credentials);
       } else if (captured.reason !== 'identity_already_set') {
         const detail = captured.reason ?? 'Could not record the Cloud Agent';
         console.error('[cloud-agent] could not record the Cursor agent', JSON.stringify({
@@ -2216,6 +2228,7 @@ async function launchClaimedCloudAgentRun(
           runId,
           detail,
           captured.run,
+          credentials,
         );
       }
       scheduleCloudAgentDispatch();
@@ -2251,6 +2264,7 @@ async function launchClaimedCloudAgentRun(
         runId,
         detail,
         latest ?? null,
+        credentials,
       );
     }
     scheduleCloudAgentDispatch();
@@ -2270,13 +2284,14 @@ async function failLaunchAfterCursorCreate(
   runId: string,
   detail: string,
   recorded: { dispatchMessageId?: string | null; cloudAgentIdentity?: string | null } | null,
+  credentials: CloudAgentCredentialOptions,
 ): Promise<void> {
   const ours = recorded?.cloudAgentIdentity === launched.cloudAgentId
     || recorded?.dispatchMessageId === launched.cursorRunId;
   const fence = ours
     ? (recorded?.dispatchMessageId ?? launched.cursorRunId)
     : null;
-  await stopUntrackedCloudAgent(deps, projectId, launched, runId);
+  await stopUntrackedCloudAgent(deps, projectId, launched, runId, credentials);
   const terminal = await markTerminal(runId, {
     status: 'failed',
     detail,
@@ -2304,12 +2319,14 @@ async function stopUntrackedCloudAgent(
   project: string,
   launched: LaunchCloudAgentResult,
   runId: string,
+  credentials: CloudAgentCredentialOptions,
 ): Promise<void> {
   try {
     await deps.cancelCursorCloudAgentRun({
       project,
       cloudAgentId: launched.cloudAgentId,
       cursorRunId: launched.cursorRunId,
+      ...credentials,
     });
   } catch (err) {
     console.error('[cloud-agent] could not stop the job for a run that was not recorded', JSON.stringify({
@@ -2364,6 +2381,7 @@ export async function reconcileRunningCloudAgentRuns(
           project: row.projectId,
           cloudAgentId: row.cloudAgentIdentity,
           cursorRunId: row.dispatchMessageId,
+          ...cursorCloudCredentials(row.executionSnapshot),
         });
         const snapshot = backgroundSnapshot(row.executionSnapshot);
         let prUrl = await pullRequestForRun(observed, {
@@ -2631,6 +2649,7 @@ async function trackLaunchedCloudAgentSpend(
     id: string;
     cloudAgentIdentity?: string | null;
     dispatchMessageId?: string | null;
+    executionSnapshot?: AgentRunExecutionSnapshot | null;
   },
   project: string,
   status: RecordCloudAgentUsageInput['status'],
@@ -2644,6 +2663,7 @@ async function trackLaunchedCloudAgentSpend(
         project,
         cloudAgentId: run.cloudAgentIdentity,
         cursorRunId: run.dispatchMessageId,
+        ...cursorCloudCredentials(run.executionSnapshot),
       });
     } catch (err) {
       console.warn('[cloud-agent] could not read usage before recording cost', JSON.stringify({
@@ -2901,6 +2921,7 @@ export async function getCloudAgentRunStatus(
         project: session.project,
         cloudAgentId: run.cloudAgentIdentity,
         cursorRunId: run.dispatchMessageId,
+        ...cursorCloudCredentials(run.executionSnapshot),
       });
       const statusSnapshot = backgroundSnapshot(run.executionSnapshot);
       let prUrl = await pullRequestForRun(observed, {
@@ -3123,8 +3144,11 @@ export async function getCloudAgentConversationForUser(
   cloudAgentId: string,
   deps: CloudAgentServiceDeps = defaultDeps,
 ): Promise<CloudAgentConversationRun[]> {
-  await loadOwnedCloudAgentRuns(userId, cloudAgentId, deps);
-  return readCloudAgentConversation({ cloudAgentId });
+  const [run] = await loadOwnedCloudAgentRuns(userId, cloudAgentId, deps);
+  return readCloudAgentConversation({
+    cloudAgentId,
+    ...cursorCloudCredentials(run.executionSnapshot),
+  });
 }
 
 /** Apex's runs for one cloud agent the user started, newest first. Throws 404 otherwise. */
@@ -3183,7 +3207,10 @@ export async function getCloudAgentContextForUser(
 
   let conversation: CloudAgentConversationRun[] | null = null;
   try {
-    conversation = await readCloudAgentConversation({ cloudAgentId });
+    conversation = await readCloudAgentConversation({
+      cloudAgentId,
+      ...cursorCloudCredentials(rows[0].executionSnapshot),
+    });
   } catch (err) {
     console.warn('[cloud-agent] context could not read the Cursor chat', JSON.stringify({
       cloudAgentId,
@@ -3269,6 +3296,7 @@ export async function getCloudAgentActivityStream(
     project: session.project,
     cloudAgentId: run.cloudAgentIdentity,
     cursorRunId: run.dispatchMessageId,
+    ...cursorCloudCredentials(run.executionSnapshot),
   });
   return openPullRequestWhenAgentCompletes(source, async () => {
     await getCloudAgentRunStatus(sessionId, userId, deps, adoUserToken);
@@ -3359,6 +3387,7 @@ export async function steerCloudAgentRun(
     project: session.project,
     cloudAgentId: run.cloudAgentIdentity,
     cursorRunId: run.dispatchMessageId,
+    ...cursorCloudCredentials(run.executionSnapshot),
     prompt,
   });
   if (outcome === 'unavailable') {
@@ -3400,6 +3429,7 @@ export async function cancelCloudAgentRun(
   if (!requested.ok) {
     throw cancelConflictError(requested.run);
   }
+  const credentials = cursorCloudCredentials(run.executionSnapshot);
 
   // Queued runs are finalized synchronously inside requestCancel. A run that is
   // already terminal here lost a race to another writer. A queued row can
@@ -3415,6 +3445,7 @@ export async function cancelCloudAgentRun(
           project: session.project,
           cloudAgentId: requested.run.cloudAgentIdentity,
           cursorRunId: requested.run.dispatchMessageId,
+          ...credentials,
         });
       } catch (err) {
         console.warn('[cloud-agent] vendor cancel request failed', JSON.stringify({
@@ -3443,6 +3474,7 @@ export async function cancelCloudAgentRun(
         project: session.project,
         cloudAgentId: requested.run.cloudAgentIdentity,
         cursorRunId: requested.run.dispatchMessageId,
+        ...credentials,
       });
     } catch (err) {
       vendorCancelRequested = false;
