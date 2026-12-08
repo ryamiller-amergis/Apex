@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHomeDashboard } from '../hooks/useHomeDashboard';
 import { HomeDashboardSection } from './HomeDashboardSection';
+import { HomePersonalCalendar } from './HomePersonalCalendar';
 import styles from './AgentHome.module.css';
 
 export type HomeView = 'chat' | 'status';
@@ -110,6 +111,7 @@ export const AgentHome: React.FC<AgentHomeProps> = ({
           </button>
         )}
       </div>
+      <HomePersonalCalendar project={selectedProject} />
       {view === 'status' && statusAvailable && (
         <div className={styles.statusView} role="tabpanel" aria-label="Project status">
           <HomeDashboardSection

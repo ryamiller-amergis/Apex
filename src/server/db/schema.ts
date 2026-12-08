@@ -5103,3 +5103,17 @@ export const brainstormCitationsRelations = relations(brainstormCitations, ({ on
 export const brainstormActionsRelations = relations(brainstormActions, ({ one }) => ({
   session: one(brainstormSessions, { fields: [brainstormActions.sessionId], references: [brainstormSessions.id] }),
 }));
+
+export const homePersonalEvents = pgTable('home_personal_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull(),
+  project: text('project').notNull(),
+  title: text('title').notNull(),
+  description: text('description'),
+  startsAt: timestamp('starts_at', { withTimezone: true, mode: 'string' }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true, mode: 'string' }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  userProjectStartsIdx: index('idx_home_personal_events_user_project_starts').on(t.userId, t.project, t.startsAt),
+}));
