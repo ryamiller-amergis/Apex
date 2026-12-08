@@ -2078,12 +2078,20 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
       expect(frozen.safety?.settingSources).toEqual([]);
       expect(sdkOptions.local?.settingSources).toEqual([]);
 
-      // Rule 2: shell is 'none' and 'shell' is disallowed
-      expect(resolved.safety.shell).toBe('none');
-      expect(frozen.safety?.shell).toBe('none');
-      expect(resolved.disallowedTools).toContain('shell');
-      expect(resolved.toolAllowlist).not.toContain('shell');
-      expect(sdkOptions.disallowedTools).toContain('shell');
+      // Rule 2: shell is 'none' and 'shell' is disallowed except for cab-release
+      if (area === 'cab-release') {
+        expect(resolved.safety.shell).toBe('scrubbed');
+        expect(frozen.safety?.shell).toBe('scrubbed');
+        expect(resolved.disallowedTools).not.toContain('shell');
+        expect(resolved.toolAllowlist).toContain('shell');
+        expect(sdkOptions.disallowedTools ?? []).not.toContain('shell');
+      } else {
+        expect(resolved.safety.shell).toBe('none');
+        expect(frozen.safety?.shell).toBe('none');
+        expect(resolved.disallowedTools).toContain('shell');
+        expect(resolved.toolAllowlist).not.toContain('shell');
+        expect(sdkOptions.disallowedTools).toContain('shell');
+      }
 
       // Rule 3 (VT-09): interview & build-intake forbid repository code access completely
       if (area === 'interview' || area === 'build-intake') {
