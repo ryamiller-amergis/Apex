@@ -27,6 +27,9 @@ jest.mock('../../hooks/useHomeDashboard', () => ({
   }),
 }));
 
+jest.mock('../HomeStandupCalendarWidget', () => ({
+  HomeStandupCalendarWidget: () => <div data-testid="home-standup-calendar" />,
+}));
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>
@@ -40,10 +43,21 @@ describe('AgentHome tabs', () => {
     sessionStorage.clear();
   });
 
+  it('shows the standup calendar widget on Home', () => {
+    render(<AgentHome selectedProject="Apex" />, { wrapper });
+    expect(screen.getByTestId('home-standup-calendar')).toBeInTheDocument();
+  });
+
   it('defaults to Chat without creating a second composer', () => {
     const onHomeViewChange = jest.fn();
-    render(<AgentHome selectedProject="Apex" onHomeViewChange={onHomeViewChange} />, { wrapper });
-    expect(screen.getByTestId('home-view-chat')).toHaveAttribute('aria-selected', 'true');
+    render(
+      <AgentHome selectedProject="Apex" onHomeViewChange={onHomeViewChange} />,
+      { wrapper }
+    );
+    expect(screen.getByTestId('home-view-chat')).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
     expect(screen.queryByTestId('home-dashboard-root')).not.toBeInTheDocument();
     expect(screen.queryByTestId('agent-home-composer')).not.toBeInTheDocument();
     expect(onHomeViewChange).toHaveBeenCalledWith('chat');
@@ -52,39 +66,52 @@ describe('AgentHome tabs', () => {
   it('shows only the two-tile dashboard from Project status', () => {
     const onHomeViewChange = jest.fn();
     render(
-      <AgentHome
-        selectedProject="Apex"
-        onHomeViewChange={onHomeViewChange}
-      />,
-      { wrapper },
+      <AgentHome selectedProject="Apex" onHomeViewChange={onHomeViewChange} />,
+      { wrapper }
     );
     fireEvent.click(screen.getByTestId('home-view-status'));
     expect(screen.getByTestId('home-dashboard-root')).toBeInTheDocument();
-    expect(screen.getByTestId('home-dashboard-pipeline-card')).toBeInTheDocument();
-    expect(screen.getByTestId('home-dashboard-cycle-time-card')).toBeInTheDocument();
-    expect(screen.queryByTestId('home-dashboard-my-work-card')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('home-dashboard-bugs-card')).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('home-dashboard-pipeline-card')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('home-dashboard-cycle-time-card')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('home-dashboard-my-work-card')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('home-dashboard-bugs-card')
+    ).not.toBeInTheDocument();
     expect(onHomeViewChange).toHaveBeenLastCalledWith('status');
     expect(localStorage.getItem('apex-home-view:Apex')).toBe('status');
   });
 
   it('leaves the foundation skills banner to the page shell, clear of the chat overlay', () => {
     render(<AgentHome selectedProject="MaxView" />, { wrapper });
-    expect(screen.queryByTestId('agent-home-foundation-skill-banner')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('agent-home-foundation-skill-banner')
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('home-view-chat')).toBeInTheDocument();
   });
 
   it('does not put Prod Support on Home', () => {
     render(<AgentHome selectedProject="Apex" />, { wrapper });
     expect(screen.queryByTestId('home-guided-jobs')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Prod Support' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Prod Support' })
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('home-view-status'));
-    expect(screen.queryByRole('button', { name: 'Prod Support' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Prod Support' })
+    ).not.toBeInTheDocument();
   });
 
   it('does not render the removed edge Chat toggle', () => {
     render(<AgentHome selectedProject="Apex" />, { wrapper });
-    expect(screen.queryByTestId('home-chat-toggle-btn')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('home-chat-toggle-btn')
+    ).not.toBeInTheDocument();
   });
 
   it('restores a saved Home thread while keeping the remembered tab', () => {
@@ -92,14 +119,14 @@ describe('AgentHome tabs', () => {
     localStorage.setItem('apex-home-view:Apex', 'status');
     const onRestoreThread = jest.fn();
     render(
-      <AgentHome
-        selectedProject="Apex"
-        onRestoreThread={onRestoreThread}
-      />,
-      { wrapper },
+      <AgentHome selectedProject="Apex" onRestoreThread={onRestoreThread} />,
+      { wrapper }
     );
     expect(onRestoreThread).toHaveBeenCalledWith('thread-saved');
-    expect(screen.getByTestId('home-view-status')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('home-view-status')).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
   });
 
   it('selects Chat for an explicit Home thread deep link', () => {
@@ -115,10 +142,13 @@ describe('AgentHome tabs', () => {
             onHomeViewChange={onHomeViewChange}
           />
         </MemoryRouter>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
     expect(onRestoreThread).toHaveBeenCalledWith('thread-linked');
-    expect(screen.getByTestId('home-view-chat')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('home-view-chat')).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
     expect(onHomeViewChange).toHaveBeenLastCalledWith('chat');
     expect(localStorage.getItem('apex-home-view:Apex')).toBe('status');
   });
@@ -128,7 +158,10 @@ describe('AgentHome tabs', () => {
     const OpenThreadLink = () => {
       const navigate = useNavigate();
       return (
-        <button type="button" onClick={() => navigate('/home?thread=thread-later')}>
+        <button
+          type="button"
+          onClick={() => navigate('/home?thread=thread-later')}
+        >
           Open thread
         </button>
       );
@@ -140,7 +173,7 @@ describe('AgentHome tabs', () => {
           <OpenThreadLink />
           <AgentHome selectedProject="Apex" onRestoreThread={onRestoreThread} />
         </MemoryRouter>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
 
     expect(onRestoreThread).not.toHaveBeenCalled();
@@ -157,7 +190,9 @@ describe('AgentHome tabs', () => {
       return (
         <button
           type="button"
-          onClick={() => navigate(hasThread ? '/home' : '/home?thread=thread-repeat')}
+          onClick={() =>
+            navigate(hasThread ? '/home' : '/home?thread=thread-repeat')
+          }
         >
           Toggle thread
         </button>
@@ -170,7 +205,7 @@ describe('AgentHome tabs', () => {
           <ToggleThreadLink />
           <AgentHome selectedProject="Apex" onRestoreThread={onRestoreThread} />
         </MemoryRouter>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
 
     expect(onRestoreThread).toHaveBeenCalledTimes(1);
@@ -190,7 +225,7 @@ describe('AgentHome tabs', () => {
         isActive={false}
         onRestoreThread={onRestoreThread}
       />,
-      { wrapper },
+      { wrapper }
     );
     expect(onRestoreThread).not.toHaveBeenCalled();
   });

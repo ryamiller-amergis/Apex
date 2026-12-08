@@ -73,6 +73,11 @@ Feature Requests is a complete slice through every layer:
 - Service: `src/server/services/featureRequestService.ts`
 - Server tests: `src/server/__tests__/featureRequestService.test.ts`, `src/server/__tests__/featureRequestRoutes.test.ts`
 - Hook: `src/client/hooks/useFeatureRequests.ts` + `src/client/hooks/__tests__/useFeatureRequests.test.ts`
+- Home standup calendar: `src/server/routes/homeStandupCalendar.ts`, `src/server/services/homeStandupCalendarService.ts`,
+  `src/client/hooks/useHomeStandupCalendar.ts`, `src/client/components/HomeStandupCalendarWidget.tsx`,
+  `src/shared/types/homeStandupCalendar.ts`, server tests `src/server/__tests__/homeStandupCalendarService.test.ts` and
+  `src/server/__tests__/homeStandupCalendarRoutes.test.ts`, component test
+  `src/client/components/__tests__/HomeStandupCalendarWidget.test.tsx`
 - Component: `src/client/components/FeatureRequestModal.tsx` + `src/client/components/FeatureRequestModal.module.css`
   - `src/client/components/__tests__/FeatureRequestModal.test.tsx`
 - Pure util: `src/client/utils/featureRequestRank.ts` + `src/client/utils/__tests__/featureRequestRank.test.ts`

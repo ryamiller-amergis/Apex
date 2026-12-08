@@ -5103,3 +5103,23 @@ export const brainstormCitationsRelations = relations(brainstormCitations, ({ on
 export const brainstormActionsRelations = relations(brainstormActions, ({ one }) => ({
   session: one(brainstormSessions, { fields: [brainstormActions.sessionId], references: [brainstormSessions.id] }),
 }));
+
+export const homeStandupCalendarEvents = pgTable('home_standup_calendar_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerUserId: text('owner_user_id').notNull().references(() => appUsers.oid, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  eventDate: date('event_date', { mode: 'string' }).notNull(),
+  eventTime: text('event_time'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  ownerDateIdx: index('idx_home_standup_calendar_events_owner_date').on(t.ownerUserId, t.eventDate),
+  titleNotBlankCheck: check(
+    'home_standup_calendar_events_title_not_blank',
+    sql`length(btrim(${t.title})) > 0`,
+  ),
+}));
+
+export const homeStandupCalendarEventsRelations = relations(homeStandupCalendarEvents, ({ one }) => ({
+  owner: one(appUsers, { fields: [homeStandupCalendarEvents.ownerUserId], references: [appUsers.oid] }),
+}));
