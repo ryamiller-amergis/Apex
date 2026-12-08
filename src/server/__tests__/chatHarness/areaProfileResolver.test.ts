@@ -149,6 +149,7 @@ describe('VT-32 / TBI-008 DoD-0 / PBI-010 AC-0: resolveAreaProfile for all 12 ar
     'cab-release': 'home-chat',
     'build-intake': 'interview',
     'standup-participant': 'home-chat',
+    'my-work-item': 'assistant',
   };
 
   it('registers all 12 HARNESS_AREA_IDS in AREA_PROFILES with no extras', () => {

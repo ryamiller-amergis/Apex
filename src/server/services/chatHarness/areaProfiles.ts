@@ -679,6 +679,24 @@ const DEFAULT_AREA_PROFILES: ReadonlyArray<AreaProfile> = [
     recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
     rating: MESSAGE_FEEDBACK_RATING,
   },
+  {
+    // My Work item chat: read-only Q&A, effort estimates, and drafted launch prompts.
+    // Model and effort come from the agent_home lane, so no new settings lane is needed.
+    area: 'my-work-item',
+    version: 1,
+    workflowClass: 'assistant',
+    permission: 'dev-workbench:view',
+    settingsLane: 'agent_home',
+    requiresSkill: false,
+    contextKinds: ['my-work-item'],
+    toolAllowlist: SCOPED_REPO_READ_TOOLS,
+    disallowedTools: SHELL_ONLY_DISALLOWED_TOOLS,
+    customTools: [],
+    writeConfirmation: [],
+    safety: SAFETY_READ_ONLY,
+    recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
+    rating: MESSAGE_FEEDBACK_RATING,
+  },
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {

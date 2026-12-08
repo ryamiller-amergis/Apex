@@ -904,6 +904,108 @@ export const RECORDED_HARNESS_STREAMS: Readonly<
     },
   },
 
+  'my-work-item': {
+    area: 'my-work-item',
+    context: null,
+    skillPath: null,
+    model: 'claude-sonnet-4-6',
+    areaKeyContext: 'My Work work item chat',
+    normalTurn: {
+      userPrompt: 'Estimate the effort for this item and name the files you read.',
+      events: buildNormalEvents({
+        thinking: 'Reading the item context and the code it names.',
+        toolName: 'Grep',
+        toolTarget: 'src/server/routes',
+        chunks: [
+          'Size: S. The change touches one route and one service. ',
+          'Files read: src/server/routes/devWorkbench.ts.',
+        ],
+        usage: {
+          inputTokens: 1420,
+          outputTokens: 160,
+          cacheReadTokens: 480,
+          cacheWriteTokens: 0,
+        },
+      }),
+      expectedReplySubstring: 'Size: S',
+      usage: {
+        inputTokens: 1420,
+        outputTokens: 160,
+        cacheReadTokens: 480,
+        cacheWriteTokens: 0,
+      },
+    },
+    customToolPayloads: [],
+    steerTurn: {
+      initialPrompt: 'Summarize what this item asks for.',
+      steerText: 'Keep it to the acceptance criteria.',
+      preSteerEvents: [
+        { type: 'thinking', text: 'Reading the acceptance criteria.' },
+      ],
+      postSteerEvents: buildSimpleReplyEvents([
+        'The item asks for a read-only chat on each My Work row.',
+      ]),
+      expectedSteeredSubstring: 'read-only',
+    },
+    summarize: {
+      fullSummaryText:
+        'Discussed the effort for a read-only My Work item chat.',
+      fullEvents: buildSummarizeEvents(
+        'Discussed the effort for a read-only My Work item chat.',
+        false,
+      ),
+      fallbackSummaryText: 'FALLBACK_MY_WORK_ITEM_SUMMARY',
+      fallbackEvents: buildSummarizeEvents(
+        'FALLBACK_MY_WORK_ITEM_SUMMARY',
+        true,
+      ),
+    },
+    cancelTurn: {
+      userPrompt: 'Draft a prompt for the cloud agent.',
+      initialEvents: [
+        { type: 'thinking', text: 'Reading the item context.' },
+      ],
+    },
+    resumeTurn: {
+      priorCursorAgentId: 'cursor-agent-my-work-item-v1',
+      userPrompt: 'Which acceptance criterion is the riskiest?',
+      events: buildSimpleReplyEvents([
+        'The criterion about the cloud launch dialog is the riskiest, because it changes an existing dialog.',
+      ]),
+      expectedReplySubstring: 'riskiest',
+    },
+    recreateTurn: {
+      priorLegacyCursorAgentId: 'legacy-1-0-37-my-work-item',
+      priorMessages: [
+        {
+          role: 'user',
+          text: 'What does this item ask for?',
+          timestamp: '2026-11-18T19:00:00.000Z',
+        },
+        {
+          role: 'agent',
+          text: 'It asks for a read-only chat on each My Work row.',
+          timestamp: '2026-11-18T19:00:10.000Z',
+        },
+      ],
+      priorFullSummary: {
+        summaryText: 'Discussed the read-only My Work item chat.',
+        coversThroughOrdinal: 1,
+        isFallback: false,
+      },
+      priorFallbackSummary: {
+        summaryText: 'FALLBACK_MY_WORK_ITEM_DO_NOT_USE',
+        coversThroughOrdinal: 1,
+        isFallback: true,
+      },
+      followUpPrompt: 'Does the chat change the work item?',
+      anchorFact: 'read-only',
+      events: buildSimpleReplyEvents([
+        'No. This read-only chat only reads the item and never edits it.',
+      ]),
+    },
+  },
+
   'calendar-work-item': {
     area: 'calendar-work-item',
     context: { kind: 'work-item', id: 'wi-5510' },

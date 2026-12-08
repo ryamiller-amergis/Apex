@@ -485,3 +485,22 @@ export interface ApexFeatureContextResponse {
   designDocument: ApexFeatureContextDocument | null;
   prototype: ApexFeatureContextPrototype | null;
 }
+
+/**
+ * Identifies the My Work row a chat thread is about. ADO rows use the work item
+ * id; app-native rows use the approved PRD id and feature id.
+ */
+export type MyWorkItemChatRef =
+  | { kind: 'ado'; workItemId: number }
+  | { kind: 'apex-feature'; prdId: string; featureId: string };
+
+export interface MyWorkItemChatThreadRequest {
+  project: string;
+  ref: MyWorkItemChatRef;
+}
+
+export interface MyWorkItemChatThreadResponse {
+  threadId: string;
+  /** False when an existing chat for the same row was reused. */
+  created: boolean;
+}
