@@ -686,7 +686,7 @@ export function translate(
 }
 
 /** Where driving a run stopped. Apex vocabulary; the engine's own statuses do not leave this file. */
-export type EngineEnd = 'suspended' | 'completed' | 'failed';
+export type EngineEnd = 'suspended' | 'completed' | 'failed' | 'deferred';
 
 export interface EngineOutcome {
   endedAs: EngineEnd;
@@ -726,6 +726,40 @@ interface WorkflowResult {
   status?: string;
   suspended?: Array<string | string[]>;
   error?: unknown;
+}
+
+interface WorkflowCheckpoint {
+  status?: string;
+  isFromInMemory?: boolean;
+  suspendedPaths?: Record<string, unknown>;
+  steps?: Record<string, {
+    status?: string;
+    suspendPayload?: { __workflow_meta?: { path?: string[] } };
+  }>;
+}
+
+function settledResume(
+  state: WorkflowCheckpoint | null,
+  path: string | string[]
+): EngineOutcome | undefined {
+  if (!state || state.isFromInMemory) return undefined;
+  if (state.status === 'success') return { endedAs: 'completed' };
+  // The Apex step can finish before the engine has saved its suspension, or another caller
+  // can be carrying the workflow forward. Let the sweep revisit it after the checkpoint lands.
+  if (state.status === 'running' || state.status === 'pending') {
+    return { endedAs: 'deferred' };
+  }
+  const key = Array.isArray(path) ? path.join('.') : path;
+  if (state.status === 'suspended' && state.steps?.[key]?.status === 'success') {
+    // The requested step already resumed, even if its successor is in the same nested arm.
+    return { endedAs: 'deferred' };
+  }
+  return undefined;
+}
+
+function isResumeClaimConflict(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'id' in error &&
+    error.id === 'WORKFLOW_RESUME_ALREADY_CLAIMED';
 }
 
 function suspendedStepFrom(result: WorkflowResult): string | undefined {
@@ -806,6 +840,7 @@ export async function startRunOnEngine(
   try {
     return await drainIssueCheckpoints(graph, context, run, await run.start({ inputData: {} }));
   } catch (error) {
+    if (isResumeClaimConflict(error)) return { endedAs: 'deferred' };
     if (error instanceof Error && error.name === 'PlaybookRunTerminatedError') {
       return { endedAs: 'completed' };
     }
@@ -827,22 +862,27 @@ export async function resumeRunOnEngine(
   stepId: string
 ): Promise<EngineOutcome> {
   const { workflow } = await workflowFor(graph, context);
+  const path = engineResumeStep(graph, context.runId, stepId);
+  const readCheckpoint = (): Promise<WorkflowCheckpoint | null> =>
+    workflow.getWorkflowRunById(context.runId, { fields: ['steps', 'suspendedPaths'] });
   const run = await workflow.createRun({ runId: context.runId });
 
   try {
+    const state = await readCheckpoint();
+    const settled = settledResume(state, path);
+    if (settled?.endedAs === 'completed') return settled;
     if (graph.nodes.some(n => isIssueSet(n.stepType, n.config))) {
       // The process may have stopped after the engine checkpoint but before beginStepRun.
       // In that case the sweep knows only the preceding completed step. Trust the stored cursor.
-      const state = await workflow.getWorkflowRunById(context.runId);
-      if (state?.status === 'success') return { endedAs: 'completed' };
       const parkedPaths: string[][] = Object.keys(state?.suspendedPaths ?? {}).map(top =>
-        [top, ...(state.steps?.[top]?.suspendPayload?.__workflow_meta?.path ?? [])]);
+        [top, ...(state?.steps?.[top]?.suspendPayload?.__workflow_meta?.path ?? [])]);
       const requested = parkedPaths.find(p => p[p.length - 1] === stepId);
       const candidates = requested ? [requested] : issueSetNode(graph, stepId) ? [] : parkedPaths;
       const issuePath = candidates.find(p => issueSetNode(graph, p[p.length - 1]));
       if (state?.status === 'suspended' && issuePath) {
         return await drainIssueCheckpoints(graph, context, run, { status: 'suspended', suspended: [issuePath] });
       }
+      if (settled) return settled;
       if (issueSetNode(graph, stepId)) {
         // A concurrent publisher already resumed this checkpoint. Never resume its successor.
         // If the step itself is still running without an owner (e.g. a lost engine snapshot),
@@ -851,11 +891,24 @@ export async function resumeRunOnEngine(
         return { endedAs: 'suspended', suspendedStepId: stepId };
       }
     }
+    if (settled) return settled;
     return await drainIssueCheckpoints(graph, context, run, await run.resume({
-      step: engineResumeStep(graph, context.runId, stepId),
+      step: path,
       resumeData: { stepId },
     }));
   } catch (error) {
+    // The engine claims the suspension atomically. A caller that loses the claim didn't run
+    // any steps and must not overwrite the winning caller's run status.
+    if (isResumeClaimConflict(error)) return { endedAs: 'deferred' };
+    if (error instanceof Error && (
+      error.message === 'This workflow run was not suspended' ||
+      error.message.startsWith(`This workflow step "${Array.isArray(path) ? path[0] : path}" was not suspended.`)
+    )) {
+      // Another caller may have advanced between our checkpoint read and the engine's read.
+      // Confirm progress before treating a rejected resume as harmless.
+      const current = settledResume(await readCheckpoint().catch(() => null), path);
+      if (current) return current;
+    }
     if (error instanceof Error && error.name === 'PlaybookRunTerminatedError') {
       return { endedAs: 'completed' };
     }

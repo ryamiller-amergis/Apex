@@ -41,6 +41,7 @@ let pool: pg.Pool;
 let engine: typeof import('../../src/server/services/playbookEngine/runtime');
 let events: typeof import('../../src/server/services/playbookTerminalEventService');
 let advance: typeof import('../../src/server/services/playbookAdvanceService');
+let stepRuns: typeof import('../../src/server/services/playbookSteps/stepRuns');
 let cloud: typeof import('../../src/server/services/cloudAgentService');
 let cursor: jest.Mocked<typeof import('../../src/server/services/cursorCloudAgentClient')>;
 let definitionId: string;
@@ -69,6 +70,7 @@ beforeAll(async () => {
   engine = require('../../src/server/services/playbookEngine/runtime');
   events = require('../../src/server/services/playbookTerminalEventService');
   advance = require('../../src/server/services/playbookAdvanceService');
+  stepRuns = require('../../src/server/services/playbookSteps/stepRuns');
   cloud = require('../../src/server/services/cloudAgentService');
   cursor = require('../../src/server/services/cursorCloudAgentClient');
   const router = require('../../src/server/routes/playbooks').default;
@@ -167,6 +169,24 @@ async function readyForDecision(related: boolean) {
   return { runId, decide: (decision: string) => post(`/runs/${runId}/steps/${gate.id}/decision`, { decision }, 200) };
 }
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function waitForBlockedCheckpointClaims(count: number) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const { rows } = await client.query<{ blocked: number }>(`SELECT count(*)::int AS blocked
+      FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'
+        AND query ILIKE '%mastra_workflow_snapshot%FOR UPDATE%'`);
+    if (rows[0].blocked >= count) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  throw new Error(`Expected ${count} resume callers to wait for the checkpoint lock.`);
+}
+
 it.each([
   { name: 'one issue', numbers: [137] },
   { name: 'a primary and related issue', numbers: [211, 389] },
@@ -220,6 +240,80 @@ it.each([
   expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
   expect(github).toHaveBeenCalledTimes(numbers.length);
+}, 60_000);
+
+it('skips an overlapping spec resume and recovers delivery from the saved plan once', async () => {
+  const { runId, decide } = await readyForDecision(false);
+  github.mockResolvedValueOnce(Response.json({ number: 137 }));
+  await decide('approved');
+
+  // Hold the winner before it creates the plan row, so the loser cannot rely on that row.
+  const checkpointLock = await pool.connect();
+  const enteringPlan = deferred();
+  const releasePlan = deferred();
+  const begin = stepRuns.beginStepRun;
+  const intercept = jest.spyOn(stepRuns, 'beginStepRun').mockImplementation(async input => {
+    if (input.runId === runId && input.stepId === 'plan') {
+      enteringPlan.resolve();
+      await releasePlan.promise;
+    }
+    return begin(input);
+  });
+  let terminalEvent: ReturnType<typeof finishTurn> | undefined;
+  let sweep: ReturnType<typeof advance.advanceStalledRuns> | undefined;
+  try {
+    // Both callers must read the same suspension and reach the engine's PostgreSQL claim.
+    await checkpointLock.query('BEGIN');
+    try {
+      const { rowCount } = await checkpointLock.query(`SELECT 1 FROM playbook_engine.mastra_workflow_snapshot
+        WHERE workflow_name=$1 AND run_id=$2 FOR UPDATE`, [`apex-playbook-${runId}`, runId]);
+      expect(rowCount).toBe(1);
+      terminalEvent = finishTurn(runId, 'spec', spec);
+      await waitForBlockedCheckpointClaims(1);
+      sweep = advance.advanceStalledRuns();
+      await waitForBlockedCheckpointClaims(2);
+    } finally {
+      await checkpointLock.query('ROLLBACK');
+    }
+
+    await Promise.race([
+      enteringPlan.promise,
+      terminalEvent.then(() => { throw new Error('The spec event did not reach planning.'); }),
+    ]);
+    expect(await sweep).toBe(0);
+    expect(await advance.advanceStalledRuns()).toBe(0);
+    expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('running');
+  } finally {
+    checkpointLock.release();
+    releasePlan.resolve();
+    intercept.mockRestore();
+    await Promise.all([terminalEvent, sweep]);
+  }
+
+  // Save the plan but skip the terminal handler's advance, simulating a restart at that point.
+  const planRow = await step(runId, 'plan');
+  expect(planRow.status).toBe('suspended');
+  expect(planRow.input_inline.prompt).toContain(spec);
+  await client.query(`UPDATE agent_runs SET status='completed' WHERE id=$1`, [planRow.agent_run_id]);
+  expect(await stepRuns.resumeStepRun({ stepRunId: planRow.id, output: { output: plan } })).toBe(true);
+
+  // A stale request for spec must not resume the plan checkpoint inside the same branch.
+  expect(await advance.advanceRun(runId, 'spec')).toEqual({ advanced: false, reason: 'resume-deferred' });
+  cursor.launchCloudAgent.mockResolvedValue({ cloudAgentId: `cursor-${runId}`, cursorRunId: `turn-${runId}`, jobName: 'cursor-sdk' });
+  const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue');
+  try {
+    expect(await advance.advanceStalledRuns()).toBe(1);
+    expect(await advance.advanceStalledRuns()).toBe(0);
+    expect(pump).toHaveBeenCalledTimes(1);
+    await pump.mock.results[0].value;
+  } finally {
+    pump.mockRestore();
+  }
+  const delivery = await step(runId, 'deliver');
+  expect(delivery.status).toBe('suspended');
+  expect(delivery.input_inline.prompt).toContain(plan);
+  expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
+  expect(github).toHaveBeenCalledTimes(1);
 }, 60_000);
 
 it('does not file issues or dispatch delivery after a rejection, even on redelivery or a sweep', async () => {

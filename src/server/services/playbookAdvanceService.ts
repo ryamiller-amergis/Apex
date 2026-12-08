@@ -53,7 +53,9 @@ export type PlaybookAdvanceSkipReason =
   /** A step failed or expired. The run is over, or parked for a person to retry. */
   | 'step-not-completed'
   /** The run is settled but has no resolved step to carry on from. Nothing to tell the engine. */
-  | 'no-resume-point';
+  | 'no-resume-point'
+  /** The checkpoint is moving or the requested suspension was already resumed. */
+  | 'resume-deferred';
 
 export interface PlaybookAdvanceOutcome {
   /** True when the run moved: the engine carried it on, or it was marked completed. */
@@ -95,7 +97,11 @@ async function applyEngineOutcome(
   runId: string,
   outcome: playbookEngine.EngineOutcome
 ): Promise<PlaybookAdvanceOutcome> {
+  if (outcome.endedAs === 'deferred') {
+    return { advanced: false, reason: 'resume-deferred' };
+  }
   if (outcome.endedAs === 'failed') {
+    console.error('[playbook] Workflow execution failed:', { runId, error: outcome.error });
     await markRunFailed(runId);
     return { advanced: true, endedAs: 'failed' };
   }
