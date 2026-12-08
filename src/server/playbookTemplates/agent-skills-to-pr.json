@@ -1,8 +1,8 @@
 {
   "templateKey": "agent-skills-to-pr",
-  "templateVersion": 2,
+  "templateVersion": 3,
   "name": "Agent Skills: Requirement to PR",
-  "description": "Describe a requirement and approve the proposed GitHub issues. The skill kit then writes a spec and test plan, implements and reviews the change, and opens one linked PR.",
+  "description": "Approve the proposed GitHub issues and review the spec before planning. A separate QA pass checks the plan. Delivery opens one PR with the spec, code, tests, and verification results.",
   "graph": {
     "nodes": [
       {
@@ -21,7 +21,7 @@
         "stepType": "approval-gate",
         "title": "Review the proposed issues",
         "config": {
-          "subject": "Create these GitHub issues and implement the requirement in one pull request?",
+          "subject": "Create these GitHub issues and draft a specification for review?",
           "notifyApprovers": true
         }
       },
@@ -60,17 +60,54 @@
         "config": {
           "skillPath": "agent-skills/skills/spec-driven-development/SKILL.md",
           "mcpProfile": "repository-read-only",
-          "prompt": "Write a concise specification for the approved requirement. Ground it in the repository and cite the created issues for traceability. Capture scope, exclusions, behavior and testable acceptance criteria. Use the approved issue bodies as source material and distinguish assumptions from decisions. Return the spec in your reply; do not edit files.\n\nApproved issue bodies:\n${steps.intake.output}\n\nFiled issues:\n${steps.issues.issueLinks}\n\nReviewer note (if any): ${steps.approve.note}"
+          "prompt": "Write a concise specification for the approved requirement. First look for relevant specs in the repository. Cite the paths you used or state that you found no relevant spec. For a change to an already shipped feature, write a delta spec: link the original and separate current behavior, new behavior, and behavior that must stay unchanged. Propose a stable repo-relative path for the new spec using the repository's existing conventions. If it has none, use spec/SPEC-<feature-or-change>.md. Do not reuse the path of an unrelated spec. Cite the filed issues and include scope, exclusions, assumptions, open questions, and numbered, testable acceptance criteria. Return the proposed path and full spec in your reply for human review. Do not edit files or start planning.\n\nApproved issue bodies:\n${steps.intake.output}\n\nFiled issues:\n${steps.issues.issueLinks}\n\nIssue reviewer note (if any): ${steps.approve.note}"
+        }
+      },
+      {
+        "id": "spec-review",
+        "stepType": "approval-gate",
+        "title": "Review the specification before planning",
+        "config": {
+          "subject": "Review the output of Define the change. Approve only if the scope and acceptance criteria are ready for planning.",
+          "notifyApprovers": true
+        }
+      },
+      {
+        "id": "spec-decision",
+        "stepType": "branch",
+        "config": {
+          "condition": { "sourceStepId": "spec-review", "field": "decision", "operator": "eq", "value": "approved" },
+          "whenTrue": "plan",
+          "whenFalse": "stop"
+        }
+      },
+      {
+        "id": "spec-declined",
+        "stepType": "notify",
+        "title": "Stop without implementing",
+        "config": {
+          "title": "Specification not approved",
+          "body": "The issues remain open. Apex did not start planning or implementation.\n\n${steps.issues.issueLinks}"
         }
       },
       {
         "id": "plan",
         "stepType": "cursor-agent",
-        "title": "Plan the implementation and tests",
+        "title": "Plan the implementation",
         "config": {
           "skillPath": "agent-skills/skills/planning-and-task-breakdown/SKILL.md",
           "mcpProfile": "repository-read-only",
-          "prompt": "Write an implementation plan and a test plan for one coherent PR. Map each acceptance criterion to an issue and a verification: name the setup, action and expected result, including failure and regression cases that matter. Order the implementation tasks, cite relevant paths, and identify the repository checks to run. Return the plans in your reply; do not edit files.\n\nSpecification:\n${steps.spec.output}\n\nFiled issues:\n${steps.issues.issueLinks}"
+          "prompt": "Write an implementation plan for one coherent PR. Order small, verifiable tasks, cite the affected paths and repository checks, and map each task to the approved spec. A separate QA step owns the test plan. Return your plan in your reply; do not edit files.\n\nReviewed specification:\n${steps.spec.output}\n\nSpec reviewer note (if any): ${steps.spec-review.note}\n\nFiled issues:\n${steps.issues.issueLinks}"
+        }
+      },
+      {
+        "id": "qa",
+        "stepType": "cursor-agent",
+        "title": "Review coverage and write the QA test plan",
+        "config": {
+          "skillPath": "agent-skills/skills/test-driven-development/SKILL.md",
+          "mcpProfile": "repository-read-only",
+          "prompt": "Act as an independent QA reviewer of the reviewed spec and implementation plan. Do not edit files or implement tests. Map each numbered acceptance criterion to a test level, setup, action, and expected result. Identify coverage gaps and regression risks. Reuse existing checks where they prove the requirement. Use unit and component tests for isolated behavior. Require a real-database integration test when correctness depends on persistence, migrations, or user or project isolation. For new or materially changed browser workflows, require a focused Playwright test through the actual UI and relevant API; a mocked component test is not a substitute. Include relevant failure cases and accessibility checks. If an extra test level is not applicable, say why. Name the repository commands, fixtures, accounts, and dependencies needed. Distinguish existing coverage from new tests. Return a test plan, not a claim that tests ran.\n\nReviewed specification:\n${steps.spec.output}\n\nSpec reviewer note (if any): ${steps.spec-review.note}\n\nImplementation plan:\n${steps.plan.output}\n\nFiled issues:\n${steps.issues.issueLinks}"
         }
       },
       {
@@ -81,7 +118,7 @@
           "source": "github-issue",
           "issueNumber": "${steps.issues.issueNumber}",
           "issueUrl": "${steps.issues.issueUrl}",
-          "prompt": "Deliver the approved requirement in one PR. In this checkout read agent-skills/skills/incremental-implementation/SKILL.md and agent-skills/skills/test-driven-development/SKILL.md. Implement and verify the planned slices. Review the diff with agent-skills/skills/code-review-and-quality/SKILL.md, fix findings, and rerun affected checks. Use agent-skills/skills/git-workflow-and-versioning/SKILL.md for the handoff. In the PR link the primary issue and every related issue, explain the change, and report test commands, results, and limitations. Do not claim checks or skills were run if they were unavailable. Do not merge or deploy.\n\nFiled issues:\n${steps.issues.issueLinks}\n\nSpecification:\n${steps.spec.output}\n\nImplementation and test plans:\n${steps.plan.output}\n\nReviewer note (if any):\n${steps.approve.note}"
+          "prompt": "Deliver the approved requirement in one PR. Commit the reviewed specification as Markdown at its proposed repo-relative path in the same PR as the code. Preserve the reviewed scope and acceptance criteria. Preserve links to the original spec for a delta and link the filed issues. Do not overwrite an unrelated document. Read agent-skills/skills/using-agent-skills/SKILL.md to select additional skills only when relevant. Use agent-skills/skills/incremental-implementation/SKILL.md and agent-skills/skills/test-driven-development/SKILL.md to implement the planned slices and add the tests identified in the QA plan. For browser work, use agent-skills/skills/browser-testing-with-devtools/SKILL.md when browser tools are available, and write and run the focused Playwright test when required by the QA plan. For accessibility work use agent-skills/skills/accessibility-engineering/SKILL.md. For architectural decisions use agent-skills/skills/documentation-and-adrs/SKILL.md. Run required real-database checks when applicable. Review the diff with agent-skills/skills/code-review-and-quality/SKILL.md, fix findings, and rerun affected checks. Use agent-skills/skills/git-workflow-and-versioning/SKILL.md for the handoff. In the PR link the primary issue and every related issue, link the committed spec, and report verification by acceptance criterion with the commands and actual results. List passing, failing, and unrun checks separately. If a required check cannot run here, explain why and include the exact remaining check on the PR merge checklist. Do not present missing verification as a pass. Do not merge or deploy.\n\nFiled issues:\n${steps.issues.issueLinks}\n\nIssue reviewer note (if any):\n${steps.approve.note}\n\nSpec reviewer note (if any):\n${steps.spec-review.note}\n\nReviewed specification:\n${steps.spec.output}\n\nImplementation plan:\n${steps.plan.output}\n\nQA test plan:\n${steps.qa.output}"
         }
       },
       {
@@ -100,8 +137,12 @@
       { "from": "decision", "to": "issues", "condition": "file" },
       { "from": "decision", "to": "declined", "condition": "stop" },
       { "from": "issues", "to": "spec" },
-      { "from": "spec", "to": "plan" },
-      { "from": "plan", "to": "deliver" },
+      { "from": "spec", "to": "spec-review" },
+      { "from": "spec-review", "to": "spec-decision" },
+      { "from": "spec-decision", "to": "plan", "condition": "plan" },
+      { "from": "spec-decision", "to": "spec-declined", "condition": "stop" },
+      { "from": "plan", "to": "qa" },
+      { "from": "qa", "to": "deliver" },
       { "from": "deliver", "to": "report" }
     ]
   }

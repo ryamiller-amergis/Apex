@@ -6,12 +6,15 @@ Apex includes the 26 engineering skills from [Addy Osmani's Agent Skills](https:
 
 1. In **Playbooks → Browse templates**, choose **Agent Skills: Requirement to PR → Use template**. You can install and edit the draft without enabling Cloud Development. Before publishing and running the full workflow, complete the project setup below.
 2. Select **Run now** and describe the requirement in the run chat. For example: “Let release managers export the releases matching their active filters to CSV.” No GitHub issue or launch parameters are needed.
-3. Review the proposed issue titles, bodies and acceptance criteria. A small requirement gets one issue; a larger one can have a tracking issue and up to five related issues. **Reject** ends the run without creating issues. **Approve** files the displayed issues and authorizes one PR for the change. An optional note guides the spec and implementation; it does not rewrite the issue bodies.
-4. Apex writes the spec and test plan against the new issues. The cloud agent implements the change, runs checks and reviews the diff in one checkout. The final notification lists the issues and the PR. The playbook does not merge or deploy.
+3. Review the proposed issue titles, bodies and acceptance criteria. A small requirement gets one issue; a larger one can have a tracking issue and up to five related issues. **Reject** ends the run without creating issues. **Approve** files the displayed issues and starts drafting the spec. An optional note guides the spec; it does not rewrite the issue bodies.
+4. Read the output of **Define the change**, then decide at **Review the specification before planning**. Rejection stops delivery and leaves the filed issues open. Approval starts implementation planning and a separate QA review. The QA plan selects test coverage based on the change, including Playwright or real-database checks where needed.
+5. The cloud agent implements the plan and commits the reviewed spec with the code. The PR links the spec and issues. It reports checks that passed, failed, or could not run. The playbook does not merge or deploy.
+
+On an existing definition, use **Template update → Apply to draft** for version 3. This replaces the draft graph, so compare it with local customizations first. Publish the draft and start a new run to test the flow. Existing runs stay on their published version.
 
 **Project setup:** Enable Playbooks and Cloud Development (`my-work-cloud-agent`). Select the default GitHub repository, skill branch, and Cloud agent merge branch in Project Settings. The target branch must contain the upstream `agent-skills/skills/` files. Apply the included `20261207120000_playbook-github-issue-receipts.sql` migration with the release. It lets Apex resume a partial issue set without creating duplicate issues. Use **Retry** on the failed step; starting a new run is a new request.
 
-The Agent task picker lists the 26 upstream skills and the Apex [requirement intake skill](apex/requirement-issue-intake/SKILL.md). The intake chat only drafts; a GitHub connector files the issues after approval. The template uses read-only Agent tasks for the spec and plan and a cloud-agent step for branch changes and tests.
+The Agent task picker lists the 26 upstream skills and the Apex [requirement intake skill](apex/requirement-issue-intake/SKILL.md). The template uses read-only Agent tasks for the spec, implementation plan, and QA plan. The delivery step writes the spec, code, and tests. Future runs look for related specs on the branch that the read-only Agent tasks use. Merge the delivery PR into that branch, or bring its commits there, to make its spec available to later runs.
 
 ## Configure Cursor delivery
 

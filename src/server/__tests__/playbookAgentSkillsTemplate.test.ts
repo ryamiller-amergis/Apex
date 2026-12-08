@@ -20,9 +20,11 @@ const context = {
   steps: {
     intake: { output: proposal },
     issues: { issueNumber: 23, issueUrl: 'https://github.com/acme/apex/issues/23', issueLinks: 'Primary #23: Export releases — https://github.com/acme/apex/issues/23' },
-    spec: { output: 'Acceptance criteria' },
-    plan: { output: 'Implementation and test plan' },
+    spec: { output: 'spec/SPEC-export-releases.md\n\nAcceptance criteria' },
+    plan: { output: 'Implementation plan' },
+    qa: { output: 'QA plan: verify persistence after reload' },
     approve: { decision: 'approved', note: 'Keep existing URLs' },
+    'spec-review': { decision: 'approved', note: 'Preserve the current filters' },
     deliver: { pullRequestUrl: 'https://github.com/acme/apex/pull/42' },
   },
 };
@@ -34,20 +36,27 @@ function bind(id: string, data = context) {
 
 describe('Agent Skills: Requirement to PR', () => {
   it('needs no launch form and gates external writes on approval, not just a completed review', () => {
+    expect(template.templateVersion).toBe(3);
     expect(template.runInputSchema).toBeUndefined();
     expect(JSON.stringify(graph)).not.toContain('${input.');
     expect(collectGraphIssues(graph)).toEqual([]);
     expect(() => assertGraphWithinGuards(graph)).not.toThrow();
     expect(graph.edges.map(({ from, to }) => `${from}:${to}`)).toEqual([
       'intake:approve', 'approve:decision', 'decision:issues', 'decision:declined',
-      'issues:spec', 'spec:plan', 'plan:deliver', 'deliver:report',
+      'issues:spec', 'spec:spec-review', 'spec-review:spec-decision',
+      'spec-decision:plan', 'spec-decision:spec-declined', 'plan:qa', 'qa:deliver', 'deliver:report',
     ]);
     expect(bind('decision')).toMatchObject({
       condition: { sourceStepId: 'approve', field: 'decision', operator: 'eq', value: 'approved' },
       whenTrue: 'file', whenFalse: 'stop',
     });
+    expect(bind('spec-decision')).toMatchObject({
+      condition: { sourceStepId: 'spec-review', field: 'decision', operator: 'eq', value: 'approved' },
+      whenTrue: 'plan',
+      whenFalse: 'stop',
+    });
     expect(findUngatedLeavesApexSteps({
-      ...graph, edges: [...graph.edges, { from: 'intake', to: 'issues' }],
+      ...graph, edges: [...graph.edges, { from: 'intake', to: 'issues' }, { from: 'intake', to: 'deliver' }],
     })).toEqual(['issues', 'deliver']);
   });
 
@@ -56,10 +65,20 @@ describe('Agent Skills: Requirement to PR', () => {
     expect(bind('issues')).toEqual({ integration: 'github', operation: 'create-issue-set', parameters: { proposal } });
     expect(bind('spec').prompt).toContain(proposal);
     expect(bind('spec').prompt).toContain(context.steps.issues.issueLinks);
+    expect(bind('spec').prompt).toContain('delta spec: link the original');
     expect(bind('plan').prompt).toContain(context.steps.spec.output);
+    const qa = bind('qa');
+    expect(qa.mcpProfile).toBe('repository-read-only');
+    for (const text of [context.steps.spec.output, context.steps.plan.output, 'real-database integration test', 'focused Playwright test']) {
+      expect(qa.prompt).toContain(text);
+    }
     const delivery = bind('deliver');
     expect(delivery).toMatchObject({ source: 'github-issue', issueNumber: 23, issueUrl: context.steps.issues.issueUrl });
-    for (const text of [context.steps.spec.output, context.steps.plan.output, context.steps.approve.note, context.steps.issues.issueLinks]) {
+    for (const text of [
+      context.steps.spec.output, context.steps.plan.output, context.steps.qa.output,
+      context.steps.approve.note, context.steps['spec-review'].note, context.steps.issues.issueLinks,
+      'Commit the reviewed specification as Markdown', 'link the committed spec', 'PR merge checklist',
+    ]) {
       expect(delivery.prompt).toContain(text);
     }
     expect(bind('report').body).toContain(context.steps.deliver.pullRequestUrl);
@@ -71,7 +90,11 @@ describe('Agent Skills: Requirement to PR', () => {
     expect(policies.find(({ nodeId }) => nodeId === 'intake')?.mode).toBe('interactive');
     const readSkills = graph.nodes.filter(({ stepType }) => stepType === 'cursor-agent');
     const cloudSkills = String(bind('deliver').prompt).match(/agent-skills\/skills\/[\w-]+\/SKILL\.md/g) ?? [];
-    expect(cloudSkills).toHaveLength(4);
+    expect(cloudSkills).toEqual([
+      'using-agent-skills', 'incremental-implementation', 'test-driven-development',
+      'browser-testing-with-devtools', 'accessibility-engineering', 'documentation-and-adrs',
+      'code-review-and-quality', 'git-workflow-and-versioning',
+    ].map((skill) => `agent-skills/skills/${skill}/SKILL.md`));
     const paths = [...readSkills.map(({ config }) => String(config?.skillPath)), ...cloudSkills];
     const options = await listPlaybookSkillOptions();
     for (const path of paths) {

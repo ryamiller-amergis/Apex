@@ -30,8 +30,10 @@ const user = 'requirement-test-user';
 const repo = 'example/requirement';
 const issue = { title: 'Export filtered releases', body: 'Export only releases matching the selected filters.' };
 const child = { title: 'Handle empty exports', body: 'Include the header even when there are no matches.' };
-const spec = 'Specification: preserve the selected release filters.';
-const plan = 'Plan: test both matching releases and an empty export.';
+const spec = 'spec/SPEC-export-releases.md\n\nSpecification: preserve the selected release filters.';
+const plan = 'Plan: pass the selected filters to the export query.';
+const qa = 'QA plan: use Playwright to check matching releases and an empty export.';
+const specNote = 'Preserve the current sort order.';
 const issueUrl = (number: number) => `https://github.com/${repo}/issues/${number}`;
 const prUrl = `https://github.com/${repo}/pull/503`;
 
@@ -85,7 +87,7 @@ beforeAll(async () => {
   // Installing an editable draft does not launch a cloud agent or require a delivery repository.
   await client.query(`UPDATE feature_flags SET enabled=false WHERE key='my-work-cloud-agent'`);
   const installed = await post('/templates/agent-skills-to-pr/install', {}, 201);
-  expect(installed.definition.templateVersion).toBe(2);
+  expect(installed.definition.templateVersion).toBe(3);
   definitionId = installed.definition.id;
   const settings = await client.query(`INSERT INTO project_skill_settings
     (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)
@@ -169,6 +171,20 @@ async function readyForDecision(related: boolean) {
   return { runId, decide: (decision: string) => post(`/runs/${runId}/steps/${gate.id}/decision`, { decision }, 200) };
 }
 
+async function readyForSpecDecision(runId: string) {
+  await finishTurn(runId, 'spec', spec);
+  const gate = await step(runId, 'spec-review');
+  expect(gate.status).toBe('suspended');
+  return (decision: string, comment?: string) =>
+    post(`/runs/${runId}/steps/${gate.id}/decision`, { decision, comment }, 200);
+}
+
+async function expectNoPlanning(runId: string) {
+  expect((await client.query(`SELECT step_id FROM playbook_step_runs
+    WHERE run_id=$1 AND step_id IN ('plan','qa','deliver','report')`, [runId])).rows).toEqual([]);
+  expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
+}
+
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>(done => { resolve = done; });
@@ -190,7 +206,7 @@ async function waitForBlockedCheckpointClaims(count: number) {
 it.each([
   { name: 'one issue', numbers: [137] },
   { name: 'a primary and related issue', numbers: [211, 389] },
-])('delivers $name in one PR after one decision', async ({ numbers }) => {
+])('delivers $name in one PR after issue approval, spec approval, and QA', async ({ numbers }) => {
   const { runId, decide } = await readyForDecision(numbers.length > 1);
   const items = [issue, child].slice(0, numbers.length);
   // These numbers originate only in GitHub's replies, not the proposal or any step output fixture.
@@ -208,22 +224,31 @@ it.each([
   expect(filed).toMatchObject({ issueNumber: numbers[0], issueUrl: links[0] });
   for (const link of links) expect(filed.issueLinks).toContain(link);
   expect((await step(runId, 'spec')).input_inline.prompt).toContain(filed.issueLinks);
-  await finishTurn(runId, 'spec', spec);
+  const decideSpec = await readyForSpecDecision(runId);
+  await advance.advanceStalledRuns();
+  await expectNoPlanning(runId);
+  expect(await decideSpec('approved', specNote)).toMatchObject({ outcome: 'recorded' });
+  expect(await decideSpec('approved')).toMatchObject({ outcome: 'already-decided' });
   const planPrompt = (await step(runId, 'plan')).input_inline.prompt;
   expect(planPrompt).toContain(spec);
   expect(planPrompt).toContain(filed.issueLinks);
+  expect(planPrompt).toContain(specNote);
+  await finishTurn(runId, 'plan', plan);
+  const qaPrompt = (await step(runId, 'qa')).input_inline.prompt;
+  for (const text of [spec, plan, specNote, filed.issueLinks]) expect(qaPrompt).toContain(text);
+  expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
 
   cursor.launchCloudAgent.mockResolvedValue({ cloudAgentId: `cursor-${runId}`, cursorRunId: `turn-${runId}`, jobName: 'cursor-sdk' });
   const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue'); // Await the fire-and-forget pump without polling.
   try {
-    await finishTurn(runId, 'plan', plan);
+    await finishTurn(runId, 'qa', qa);
     expect(pump).toHaveBeenCalled();
     await pump.mock.results[0].value;
   } finally { pump.mockRestore(); }
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
   const [delivery] = cursor.launchCloudAgent.mock.calls[0];
   expect(delivery).toMatchObject({ skillRepo: repo, skillBranch: 'main', autoCreatePr: true, workItemTitle: `${repo}#${numbers[0]}` });
-  for (const text of [spec, plan, ...links]) expect(delivery.prompt).toContain(text);
+  for (const text of [spec, plan, qa, specNote, ...links]) expect(delivery.prompt).toContain(text);
   expect(delivery.prompt).toMatch(/in the PR link the primary issue and every related issue/i);
   cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/requirement', prUrl });
   await cloud.reconcileRunningCloudAgentRuns();
@@ -235,7 +260,7 @@ it.each([
   expect(notice.rows[0].body.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/g)).toEqual([prUrl]);
   for (const link of links) expect(notice.rows[0].body).toContain(link);
   const completed = await client.query('SELECT step_id,status FROM playbook_step_runs WHERE run_id=$1 ORDER BY created_at', [runId]);
-  expect(completed.rows).toEqual(['intake', 'approve', 'decision', 'issues', 'spec', 'plan', 'deliver', 'report']
+  expect(completed.rows).toEqual(['intake', 'approve', 'decision', 'issues', 'spec', 'spec-review', 'spec-decision', 'plan', 'qa', 'deliver', 'report']
     .map(step_id => ({ step_id, status: 'completed' })));
   expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
@@ -246,13 +271,15 @@ it('retries delivery after the service key is configured without filing the issu
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 137 }));
   await decide('approved');
-  await finishTurn(runId, 'spec', spec);
+  const decideSpec = await readyForSpecDecision(runId);
+  await decideSpec('approved', specNote);
+  await finishTurn(runId, 'plan', plan);
 
   const keyError = 'CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY is not set on the server.';
   cursor.launchCloudAgent.mockRejectedValueOnce(new Error(keyError));
   const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue');
   try {
-    await finishTurn(runId, 'plan', plan);
+    await finishTurn(runId, 'qa', qa);
     await pump.mock.results[0].value;
     const delivery = await step(runId, 'deliver');
     const { rows } = await client.query('SELECT status, last_error FROM agent_runs WHERE id=$1', [delivery.agent_run_id]);
@@ -274,7 +301,7 @@ it('retries delivery after the service key is configured without filing the issu
     expect(retried[0]).toMatchObject({
       cursorCredential: 'github-playbook-service', prompt: first[0].prompt,
     });
-    for (const text of [spec, plan, issueUrl(137)]) expect(retried[0].prompt).toContain(text);
+    for (const text of [spec, plan, qa, specNote, issueUrl(137)]) expect(retried[0].prompt).toContain(text);
     expect((await step(runId, 'deliver')).agent_run_id).not.toBe(delivery.agent_run_id);
     expect(github).toHaveBeenCalledTimes(1);
   } finally {
@@ -287,20 +314,22 @@ it('retries delivery after the service key is configured without filing the issu
   expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
 }, 60_000);
 
-it('skips an overlapping spec resume and recovers delivery from the saved plan once', async () => {
+it('skips an overlapping plan resume and recovers delivery from the saved QA plan once', async () => {
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 137 }));
   await decide('approved');
+  const decideSpec = await readyForSpecDecision(runId);
+  await decideSpec('approved');
 
-  // Hold the winner before it creates the plan row, so the loser cannot rely on that row.
+  // Hold the winner before it creates the QA row, so the loser cannot rely on that row.
   const checkpointLock = await pool.connect();
-  const enteringPlan = deferred();
-  const releasePlan = deferred();
+  const enteringQA = deferred();
+  const releaseQA = deferred();
   const begin = stepRuns.beginStepRun;
   const intercept = jest.spyOn(stepRuns, 'beginStepRun').mockImplementation(async input => {
-    if (input.runId === runId && input.stepId === 'plan') {
-      enteringPlan.resolve();
-      await releasePlan.promise;
+    if (input.runId === runId && input.stepId === 'qa') {
+      enteringQA.resolve();
+      await releaseQA.promise;
     }
     return begin(input);
   });
@@ -313,7 +342,7 @@ it('skips an overlapping spec resume and recovers delivery from the saved plan o
       const { rowCount } = await checkpointLock.query(`SELECT 1 FROM playbook_engine.mastra_workflow_snapshot
         WHERE workflow_name=$1 AND run_id=$2 FOR UPDATE`, [`apex-playbook-${runId}`, runId]);
       expect(rowCount).toBe(1);
-      terminalEvent = finishTurn(runId, 'spec', spec);
+      terminalEvent = finishTurn(runId, 'plan', plan);
       await waitForBlockedCheckpointClaims(1);
       sweep = advance.advanceStalledRuns();
       await waitForBlockedCheckpointClaims(2);
@@ -322,28 +351,28 @@ it('skips an overlapping spec resume and recovers delivery from the saved plan o
     }
 
     await Promise.race([
-      enteringPlan.promise,
-      terminalEvent.then(() => { throw new Error('The spec event did not reach planning.'); }),
+      enteringQA.promise,
+      terminalEvent.then(() => { throw new Error('The plan event did not reach QA.'); }),
     ]);
     expect(await sweep).toBe(0);
     expect(await advance.advanceStalledRuns()).toBe(0);
     expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('running');
   } finally {
     checkpointLock.release();
-    releasePlan.resolve();
+    releaseQA.resolve();
     intercept.mockRestore();
     await Promise.all([terminalEvent, sweep]);
   }
 
-  // Save the plan but skip the terminal handler's advance, simulating a restart at that point.
-  const planRow = await step(runId, 'plan');
-  expect(planRow.status).toBe('suspended');
-  expect(planRow.input_inline.prompt).toContain(spec);
-  await client.query(`UPDATE agent_runs SET status='completed' WHERE id=$1`, [planRow.agent_run_id]);
-  expect(await stepRuns.resumeStepRun({ stepRunId: planRow.id, output: { output: plan } })).toBe(true);
+  // Save the QA output but skip the terminal handler's advance, simulating a restart at that point.
+  const qaRow = await step(runId, 'qa');
+  expect(qaRow.status).toBe('suspended');
+  expect(qaRow.input_inline.prompt).toContain(plan);
+  await client.query(`UPDATE agent_runs SET status='completed' WHERE id=$1`, [qaRow.agent_run_id]);
+  expect(await stepRuns.resumeStepRun({ stepRunId: qaRow.id, output: { output: qa } })).toBe(true);
 
-  // A stale request for spec must not resume the plan checkpoint inside the same branch.
-  expect(await advance.advanceRun(runId, 'spec')).toEqual({ advanced: false, reason: 'resume-deferred' });
+  // A stale request for plan must not resume the QA checkpoint inside the same branch.
+  expect(await advance.advanceRun(runId, 'plan')).toEqual({ advanced: false, reason: 'resume-deferred' });
   cursor.launchCloudAgent.mockResolvedValue({ cloudAgentId: `cursor-${runId}`, cursorRunId: `turn-${runId}`, jobName: 'cursor-sdk' });
   const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue');
   try {
@@ -356,9 +385,25 @@ it('skips an overlapping spec resume and recovers delivery from the saved plan o
   }
   const delivery = await step(runId, 'deliver');
   expect(delivery.status).toBe('suspended');
-  expect(delivery.input_inline.prompt).toContain(plan);
+  expect(delivery.input_inline.prompt).toContain(qa);
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
   expect(github).toHaveBeenCalledTimes(1);
+}, 60_000);
+
+it('keeps filed issues open and stops delivery after the specification is rejected', async () => {
+  const { runId, decide } = await readyForDecision(false);
+  github.mockResolvedValueOnce(Response.json({ number: 619 }));
+  await decide('approved');
+  const decideSpec = await readyForSpecDecision(runId);
+  expect(await decideSpec('rejected')).toMatchObject({ outcome: 'recorded' });
+  expect(await decideSpec('approved')).toMatchObject({ outcome: 'already-decided' });
+  await advance.advanceStalledRuns();
+  await expectNoPlanning(runId);
+  expect(github).toHaveBeenCalledTimes(1);
+  const declined = await step(runId, 'spec-declined');
+  expect(declined.status).toBe('completed');
+  expect(declined.input_inline.body).toContain(issueUrl(619));
+  expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
 }, 60_000);
 
 it('does not file issues or dispatch delivery after a rejection, even on redelivery or a sweep', async () => {
@@ -372,5 +417,5 @@ it('does not file issues or dispatch delivery after a rejection, even on redeliv
   expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
   expect((await step(runId, 'declined')).status).toBe('completed');
   expect((await client.query(`SELECT step_id FROM playbook_step_runs
-    WHERE run_id=$1 AND step_id IN ('issues','spec','plan','deliver','report')`, [runId])).rows).toEqual([]);
+    WHERE run_id=$1 AND step_id IN ('issues','spec','spec-review','spec-decision','spec-declined','plan','qa','deliver','report')`, [runId])).rows).toEqual([]);
 }, 60_000);
