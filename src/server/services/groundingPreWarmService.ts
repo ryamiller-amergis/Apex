@@ -321,6 +321,33 @@ export function createGroundingPreWarmService(
           },
           { durationMs: Math.max(0, now() - requestedAt) },
         );
+        try {
+          const outcome = await publishBundle({
+            identity: {
+              provider: options.provider,
+              project: target.project,
+              repo: target.repository,
+              sha: cachedTip,
+            },
+            cacheDir: getRepoCacheDir(options),
+            branch: target.branch,
+          });
+          telemetry('grounding.bundle.publish', {
+            provider: target.provider,
+            project: target.project,
+            repository: target.repository,
+            branch: target.branch,
+            outcome,
+          });
+        } catch {
+          telemetry('grounding.bundle.publish', {
+            provider: target.provider,
+            project: target.project,
+            repository: target.repository,
+            branch: target.branch,
+            outcome: 'failed',
+          });
+        }
         return;
       }
 

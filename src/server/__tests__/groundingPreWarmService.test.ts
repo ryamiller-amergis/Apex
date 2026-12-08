@@ -568,10 +568,10 @@ describe('TBI-007 groundingPreWarmService', () => {
     expect(materializeSharedCheckout).not.toHaveBeenCalled();
   });
 
-  it('skips object fetch when ls-remote tip matches the cached SHA', async () => {
+  it('skips object fetch when ls-remote tip matches the cached SHA and ensures bundle is published', async () => {
     const sha = 'b'.repeat(40);
     const refreshUnderLease = jest.fn();
-    const publishBundle = jest.fn();
+    const publishBundle = jest.fn().mockResolvedValue('exists' as const);
     const telemetry = jest.fn();
     const service = createService({
       readCachedSha: jest.fn().mockResolvedValue(sha),
@@ -590,11 +590,24 @@ describe('TBI-007 groundingPreWarmService', () => {
     await service.preWarm(target);
 
     expect(refreshUnderLease).not.toHaveBeenCalled();
-    expect(publishBundle).not.toHaveBeenCalled();
+    expect(publishBundle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identity: expect.objectContaining({
+          project: target.project,
+          repo: target.repository,
+          sha,
+        }),
+        branch: target.branch,
+      }),
+    );
     expect(telemetry).toHaveBeenCalledWith(
       'grounding.mirror.prewarm',
       expect.objectContaining({ outcome: 'unchanged' }),
       expect.any(Object),
+    );
+    expect(telemetry).toHaveBeenCalledWith(
+      'grounding.bundle.publish',
+      expect.objectContaining({ outcome: 'exists' }),
     );
   });
 
