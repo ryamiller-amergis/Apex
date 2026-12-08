@@ -987,6 +987,16 @@ export const RECORDED_HARNESS_STREAMS: Readonly<
           text: 'It asks for a read-only chat on each My Work row.',
           timestamp: '2026-11-18T19:00:10.000Z',
         },
+        {
+          role: 'user',
+          text: 'What is the effort estimate?',
+          timestamp: '2026-11-18T19:00:20.000Z',
+        },
+        {
+          role: 'agent',
+          text: 'Size: S. It touches one route and one service.',
+          timestamp: '2026-11-18T19:00:30.000Z',
+        },
       ],
       priorFullSummary: {
         summaryText: 'Discussed the read-only My Work item chat.',

@@ -691,8 +691,8 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
     }
   });
 
-  it('TBI-015 DoD-0 / DoD-1: recorded SDK stream fixtures exist for all 12 decided HARNESS_AREA_IDS', () => {
-    expect(HARNESS_AREA_IDS).toHaveLength(12);
+  it('TBI-015 DoD-0 / DoD-1: recorded SDK stream fixtures exist for all 13 decided HARNESS_AREA_IDS', () => {
+    expect(HARNESS_AREA_IDS).toHaveLength(13);
     expect(Object.keys(RECORDED_HARNESS_STREAMS).sort()).toEqual(
       [...HARNESS_AREA_IDS].sort(),
     );
