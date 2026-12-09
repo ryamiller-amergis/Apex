@@ -329,6 +329,27 @@
   font-weight: 600;
 }
 
+.evidenceDetails {
+  border: 1px solid var(--border-subtle, var(--border-color));
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.evidenceSummary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  user-select: none;
+}
+
+.evidenceDetailsBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
 .evidenceList,
 .historyList {
   display: flex;

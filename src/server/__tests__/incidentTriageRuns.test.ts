@@ -325,6 +325,7 @@ describe('buildIncidentTriageSpecification', () => {
     expect(prompt).toContain('suggestedFix only for a bug');
     expect(prompt).toContain('2 sentences');
     expect(prompt).toContain('summary is 2 or 3 sentences, under 400 characters');
+    expect(prompt).toContain('Product Support Team');
     expect(prompt).toContain('at most 3 items each');
     expect(prompt).toContain('.ai-pilot/output/incident-triage.json');
   });

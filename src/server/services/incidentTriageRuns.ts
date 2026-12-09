@@ -71,7 +71,7 @@ const PROMPT = [
   'teamsSummary is at most 2 sentences and holds no personal data.',
   'Write for a support person who is not an engineer: short plain sentences, everyday words, no jargon.',
   'summary is 2 or 3 sentences, under 400 characters: what was reported, what the code or telemetry shows, and the verdict. No headings, file paths, or query text.',
-  'nextAction is one sentence: the single next step for a person.',
+  'nextAction is 1 or 2 plain sentences for the Product Support Team (non-technical): state the high-level steps they should take, including where to go or what to click in the UI, what to ask the reporter, or when to escalate. No code names, table names, or queries.',
   'suggestedFix, only for a bug, is one or two sentences.',
   'codeEvidence and telemetryEvidence hold at most 3 items each. Each item is one fact under 160 characters, with its file or query name.',
   `Write exactly one file: \`.ai-pilot/output/${INCIDENT_TRIAGE_RESULT_FILE}\`, a JSON object that matches the schema.`,

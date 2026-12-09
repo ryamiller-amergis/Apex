@@ -81,26 +81,39 @@ const CompletedAnalysis: React.FC<{ analysis: IncidentTriageAnalysis; result: In
       {result ? (
         <>
           <p className={styles.detailText}>{result.summary}</p>
-          <EvidenceList
-            title="Code evidence"
-            items={result.verification?.codeEvidence ?? []}
-            testId="incident-triage-detail-code-evidence"
-          />
-          <EvidenceList
-            title="Telemetry evidence"
-            items={result.verification?.telemetryEvidence ?? []}
-            testId="incident-triage-detail-telemetry-evidence"
-          />
+          <div className={styles.evidence} {...{ 'data-testid': 'incident-triage-detail-next-action' }}>
+            <h4 className={styles.evidenceTitle}>Next action</h4>
+            <p className={styles.detailText}>{result.nextAction}</p>
+          </div>
           {analysis.verdict === 'bug' && result.suggestedFix ? (
             <div className={styles.evidence} {...{ 'data-testid': 'incident-triage-detail-suggested-fix' }}>
               <h4 className={styles.evidenceTitle}>Suggested fix</h4>
               <p className={styles.detailText}>{result.suggestedFix}</p>
             </div>
           ) : null}
-          <div className={styles.evidence} {...{ 'data-testid': 'incident-triage-detail-next-action' }}>
-            <h4 className={styles.evidenceTitle}>Next action</h4>
-            <p className={styles.detailText}>{result.nextAction}</p>
-          </div>
+          <details
+            className={styles.evidenceDetails}
+            {...{ 'data-testid': 'incident-triage-detail-technical-evidence' }}
+          >
+            <summary className={styles.evidenceSummary}>
+              Technical evidence (
+              {(result.verification?.codeEvidence?.length ?? 0) +
+                (result.verification?.telemetryEvidence?.length ?? 0)}
+              )
+            </summary>
+            <div className={styles.evidenceDetailsBody}>
+              <EvidenceList
+                title="Code evidence"
+                items={result.verification?.codeEvidence ?? []}
+                testId="incident-triage-detail-code-evidence"
+              />
+              <EvidenceList
+                title="Telemetry evidence"
+                items={result.verification?.telemetryEvidence ?? []}
+                testId="incident-triage-detail-telemetry-evidence"
+              />
+            </div>
+          </details>
         </>
       ) : (
         <p className={styles.muted}>No analysis details were stored.</p>

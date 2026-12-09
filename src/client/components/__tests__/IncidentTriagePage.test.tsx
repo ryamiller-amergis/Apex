@@ -516,10 +516,13 @@ describe('IncidentTriagePage', () => {
       expect(within(panel).getByTestId('incident-triage-detail-confidence')).toHaveTextContent('Medium');
       expect(within(panel).getByTestId('incident-triage-detail-area')).toHaveTextContent('Invoicing');
 
-      const code = within(panel).getByTestId('incident-triage-detail-code-evidence');
+      const technical = within(panel).getByTestId('incident-triage-detail-technical-evidence');
+      expect(technical).not.toHaveAttribute('open');
+      expect(technical).toHaveTextContent('Technical evidence (2)');
+      const code = within(technical).getByTestId('incident-triage-detail-code-evidence');
       expect(code).toHaveTextContent('InvoiceExport sums Amount before conversion <b>raw</b>');
       expect(code.querySelector('b')).toBeNull();
-      expect(within(panel).getByTestId('incident-triage-detail-telemetry-evidence'))
+      expect(within(technical).getByTestId('incident-triage-detail-telemetry-evidence'))
         .toHaveTextContent('12 exceptions in the last 24 hours');
       expect(within(panel).getByTestId('incident-triage-detail-next-action'))
         .toHaveTextContent('Assign to the Invoicing team.');
