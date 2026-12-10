@@ -14,6 +14,7 @@ import {
   useCancelCloudAgentRun,
   useCloudAgentLaunchOptions,
   useStartCloudAgentRun,
+  useStartLocalFeature,
   useSteerCloudAgentRun,
   type CloudAgentSteerOutcome,
 } from '../hooks/useDevWorkbench';
@@ -43,6 +44,7 @@ import {
 import FeatureContextModal from './FeatureContextModal';
 import { MyWorkItemChatPanel } from './MyWorkItemChatPanel';
 import WorkItemContextModal from './WorkItemContextModal';
+import StartLocalDevModal, { type StartLocalDevTarget } from './StartLocalDevModal';
 import { LeftoverWorkList } from './LeftoverWorkList';
 import { CurrentRunChecksSummary } from './CurrentRunChecksSummary';
 import OpenBranchLocallyModal from './OpenBranchLocallyModal';
@@ -1742,10 +1744,12 @@ const ApexBacklogView: React.FC<{
   const { data: backlogGroups, isLoading, error } = useApexBacklogFeatures(project);
   const closeSession = useCloseDevSession();
   const completeFeature = useCompleteFeature();
+  const startLocalFeature = useStartLocalFeature();
   const [closingId, setClosingId] = useState<string | null>(null);
   const [completingFeature, setCompletingFeature] = useState<string | null>(null);
   const [openPrds, setOpenPrds] = useState<Set<string>>(() => new Set());
   const [openEpics, setOpenEpics] = useState<Set<string>>(() => new Set());
+  const [localDevTarget, setLocalDevTarget] = useState<StartLocalDevTarget | null>(null);
   const [selectedContextFeature, setSelectedContextFeature] = useState<BacklogFeatureItem | null>(null);
   const [chatFeature, setChatFeature] = useState<BacklogFeatureItem | null>(null);
   const [statusFilter, setStatusFilter] = useState<ApexStatusFilter>('all');
@@ -1813,6 +1817,26 @@ const ApexBacklogView: React.FC<{
     }
   };
 
+  const handleStartLocal = async (feature: BacklogFeatureItem) => {
+    try {
+      await startLocalFeature.mutateAsync({
+        prdId: feature.prdId,
+        featureId: feature.featureId,
+        project,
+      });
+    } catch {
+      // Still open the modal so the user can download the pack even if status
+      // persistence fails; the badge will refresh on the next sessions poll.
+    }
+    setLocalDevTarget({
+      kind: 'apex',
+      project,
+      prdId: feature.prdId,
+      featureId: feature.featureId,
+      title: feature.featureTitle,
+    });
+  };
+
   if (isLoading) {
     return <div className={styles.loading}>Loading Apex backlog features...</div>;
   }
@@ -1831,6 +1855,10 @@ const ApexBacklogView: React.FC<{
 
   return (
     <div className={styles['apex-backlog']} {...{ 'data-testid': 'my-work-apex-backlog' }}>
+      {startLocalFeature.error && (
+        <div className={styles.error}>{startLocalFeature.error.message}</div>
+      )}
+
       <div className={styles['filters-row']}>
         <div
           className={styles.filters}
@@ -2040,6 +2068,22 @@ const ApexBacklogView: React.FC<{
                                     >
                                       {completingFeature === feature.featureId ? 'Completing...' : 'Mark Complete'}
                                     </button>
+                                    <button
+                                      className={styles['local-dev-btn']}
+                                      onClick={() => handleStartLocal(feature)}
+                                      disabled={startLocalFeature.isPending}
+                                      type="button"
+                                      title="Mark In Progress, download a context pack, and open Cursor or VS Code locally"
+                                      {...{ 'data-testid': 'my-work-start-local-dev-btn' }}
+                                    >
+                                      <span className={styles['cloud-button-icon']} aria-hidden="true">
+                                        <svg width="13" height="13" viewBox="0 0 24 24">
+                                          <rect x="3" y="4" width="18" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="2" />
+                                          <path d="M8 21h8M12 17v4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                        </svg>
+                                      </span>
+                                      Start Local Development
+                                    </button>
                                   </>
                                 )}
                               </div>
@@ -2054,6 +2098,14 @@ const ApexBacklogView: React.FC<{
             </div>
           );
         })
+      )}
+
+      {localDevTarget && (
+        // data-testid-exempt — StartLocalDevModal root already sets data-testid
+        <StartLocalDevModal
+          target={localDevTarget}
+          onClose={() => setLocalDevTarget(null)}
+        />
       )}
 
       {selectedContextFeature && (
