@@ -1700,12 +1700,17 @@ export function createDurableInteractiveTurnService(
         project: thread.kickoff.project,
         settingsId: thread.kickoff.skillSettingsId ?? undefined,
       });
-      const maxviewLookup = workflowUsesMaxview(input.workflowClass)
-        ? deps.resolveMaxviewCapability({
-            userId: input.userId,
-            project: thread.kickoff.project,
-          })
-        : Promise.resolve('disabled' as const);
+      // My Work item chat already carries the item text on the turn. It has no
+      // MaxView tools. The shared assistant class would require MaxView and
+      // would send the turn to the agentic worker.
+      const plainWorkItemChat = input.harness?.area === 'my-work-item';
+      const maxviewLookup =
+        workflowUsesMaxview(input.workflowClass) && !plainWorkItemChat
+          ? deps.resolveMaxviewCapability({
+              userId: input.userId,
+              project: thread.kickoff.project,
+            })
+          : Promise.resolve('disabled' as const);
       const guidedInterviewLookup = resolveGuidedInterview(thread, input, deps);
       const referenceSourcesLookup =
         input.workflowClass === 'interview'
@@ -1779,17 +1784,21 @@ export function createDurableInteractiveTurnService(
       }
       const maxviewEnabled = maxviewCapability === 'enabled';
 
-      const metadata = capabilityMetadata(
-        thread,
-        skill,
-        registration,
-        attachments.length,
-        input.toolGrant,
-        maxviewEnabled,
-      );
+      const metadata = plainWorkItemChat
+        ? { status: 'known' as const, capabilities: ['plain-chat' as const] }
+        : capabilityMetadata(
+            thread,
+            skill,
+            registration,
+            attachments.length,
+            input.toolGrant,
+            maxviewEnabled,
+          );
       const classification = classifyInteractiveTurn({
-        effort: (thread.kickoff.effort as EffortLevel | undefined) ?? null,
-        skillPath: skill?.path ?? null,
+        effort: plainWorkItemChat
+          ? null
+          : (thread.kickoff.effort as EffortLevel | undefined) ?? null,
+        skillPath: plainWorkItemChat ? null : skill?.path ?? null,
         capabilityMetadata: metadata,
       });
       const skillNeedsRepository = classHasCapability(

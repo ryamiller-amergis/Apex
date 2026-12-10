@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   MyWorkItemChatRef,
   MyWorkItemChatThreadResponse,
@@ -37,5 +37,31 @@ export function useMyWorkItemChatThread(
     enabled,
     staleTime: Infinity,
     retry: false,
+  });
+}
+
+/**
+ * Permanently deletes the chat thread for one row, then drops the cached thread
+ * so the next open creates a fresh chat. Uses the same delete route as other
+ * chat threads, which removes the thread from memory, workspace, and database.
+ */
+export function useClearMyWorkItemChat(project: string, ref: MyWorkItemChatRef) {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: async (threadId) => {
+      const res = await fetch(`/api/chat/threads/${threadId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['dev-workbench', 'work-item-chat-thread', project, refKey(ref)],
+      });
+    },
   });
 }

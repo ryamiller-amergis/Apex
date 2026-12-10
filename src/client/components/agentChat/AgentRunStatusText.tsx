@@ -16,6 +16,8 @@ export interface AgentRunStatusTextProps {
    * full-screen preparation cards).
    */
   showElapsedAndSteps?: boolean;
+  /** Optional turn start timestamp (ms) forwarded to `ChatRunProgressLabel`. */
+  turnStartedAt?: number | null;
 }
 
 /**
@@ -33,6 +35,7 @@ export const AgentRunStatusText: React.FC<AgentRunStatusTextProps> = ({
   fallbackLabel = 'Thinking…',
   toolProgress = [],
   showElapsedAndSteps = true,
+  turnStartedAt = null,
 }) => {
   if (progressPhase === 'queued') {
     return (
@@ -59,6 +62,7 @@ export const AgentRunStatusText: React.FC<AgentRunStatusTextProps> = ({
       fallbackLabel={effectiveFallback}
       progressPhase={progressPhase}
       toolProgress={toolProgress}
+      turnStartedAt={turnStartedAt}
     />
   );
 };

@@ -1376,6 +1376,41 @@ describe('durable interactive turn service', () => {
     expect(repository.admit).not.toHaveBeenCalled();
   });
 
+  it('admits a My Work item chat on the fast worker when MaxView is unavailable', async () => {
+    const { service, admitted } = durableServiceHarness({
+      maxviewCapability: 'unavailable',
+      thread: authoritativeThread({
+        harnessArea: 'my-work-item',
+        harnessVersion: 1,
+        kickoff: {
+          project: 'project-1',
+          repo: 'repo-1',
+          skillProvider: 'github',
+          model: 'model-a',
+          effort: 'high',
+        },
+      }),
+    });
+
+    await service.admit({
+      threadId: THREAD_ID,
+      userId: USER_ID,
+      workflowClass: 'assistant',
+      turnId: TURN_ID,
+      text: 'What does this item ask for?',
+      attachments: [],
+      harness: {
+        area: 'my-work-item',
+        version: 1,
+        toolAllowlist: [],
+        customTools: [],
+        writeConfirmation: [],
+      },
+    });
+
+    expect(admitted[0].interactiveClass).toBe('fast');
+  });
+
   it('freezes visible transcript, skill, grounding, prompts, and deadlines', async () => {
     const thread = authoritativeThread({
       kickoff: {

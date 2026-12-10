@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { useAgentChatSession } from '../hooks/useAgentChatSession';
 import { useHarnessModelPicker } from '../hooks/useHarnessModelPicker';
-import { useMyWorkItemChatThread } from '../hooks/useMyWorkItemChat';
+import { useClearMyWorkItemChat, useMyWorkItemChatThread } from '../hooks/useMyWorkItemChat';
 import { AgentHarnessPanel, AgentPanelShell } from './agentChat';
 import type { MyWorkItemChatRef } from '../../shared/types/devWorkbench';
 import { extractMyWorkLaunchPrompt } from '../../shared/utils/myWorkItemLaunchPrompt';
@@ -40,12 +40,30 @@ export const MyWorkItemChatPanel: React.FC<MyWorkItemChatPanelProps> = ({
 }) => {
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmingClear, setConfirmingClear] = useState(false);
 
   const threadQuery = useMyWorkItemChatThread(project, target, true);
   const threadId = threadQuery.data?.threadId ?? null;
-  const session = useAgentChatSession(threadId, { harnessArea: 'my-work-item' });
+  const session = useAgentChatSession(
+    threadId,
+    threadQuery.data?.transport === 'legacy' ? {} : { harnessArea: 'my-work-item' },
+  );
   const modelPicker = useHarnessModelPicker();
   const isCreating = threadQuery.isPending;
+  const clearChat = useClearMyWorkItemChat(project, target);
+
+  const handleClear = useCallback(async () => {
+    if (!threadId) return;
+    try {
+      await clearChat.mutateAsync(threadId);
+      setConfirmingClear(false);
+      setDraft('');
+      setNotice('Chat cleared. Ask a new question.');
+    } catch (err) {
+      setConfirmingClear(false);
+      setNotice(err instanceof Error ? err.message : 'Could not clear the chat.');
+    }
+  }, [clearChat, threadId]);
 
   const handleSend = useCallback(async (textFromHarness: string) => {
     const text = textFromHarness.trim();
@@ -89,6 +107,42 @@ export const MyWorkItemChatPanel: React.FC<MyWorkItemChatPanelProps> = ({
         closeTestId="my-work-item-chat-close-btn"
       >
         <div className={styles.subheader} title={title}>{title}</div>
+        {threadId ? (
+          <div className={styles.clearRow}>
+            {confirmingClear ? (
+              <>
+                <span className={styles.clearText}>Delete this chat and all its messages?</span>
+                <button
+                  type="button"
+                  className={styles.clearConfirm}
+                  disabled={clearChat.isPending}
+                  onClick={() => { void handleClear(); }}
+                  {...{ 'data-testid': 'my-work-item-chat-clear-confirm-btn' }}
+                >
+                  Delete chat
+                </button>
+                <button
+                  type="button"
+                  className={styles.clearButton}
+                  onClick={() => setConfirmingClear(false)}
+                  {...{ 'data-testid': 'my-work-item-chat-clear-cancel-btn' }}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={styles.clearButton}
+                disabled={session.isRunning || clearChat.isPending}
+                onClick={() => setConfirmingClear(true)}
+                {...{ 'data-testid': 'my-work-item-chat-clear-btn' }}
+              >
+                Clear chat
+              </button>
+            )}
+          </div>
+        ) : null}
         {threadQuery.isError ? (
           <div className={styles.error} role="alert" {...{ 'data-testid': 'my-work-item-chat-error' }}>
             {threadQuery.error.message}

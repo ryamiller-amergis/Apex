@@ -1,7 +1,8 @@
 /**
- * My Work item chat: one harness thread per My Work row (ADO work item or
- * app-native feature). The thread gets fresh item context on every turn through
- * the `my-work-item` area's `beforeSend` hook.
+ * My Work item chat: one thread per My Work row (ADO work item or app-native
+ * feature). The thread gets fresh item context on every turn: through the
+ * `my-work-item` area's `beforeSend` hook on the harness transport, and through
+ * the chat thread send route on the legacy transport.
  */
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
@@ -19,6 +20,7 @@ import {
   type HarnessBeforeSendResult,
 } from './chatHarness/areaHooks';
 import { createThread } from './chatAgentService';
+import { isFeatureEnabled } from './featureFlagService';
 import { resolveSkillConfig } from './projectSettingsService';
 import { getMyWorkItemContext } from './myWorkItemContextService';
 import { getApexFeatureContext } from './devWorkbenchFeatureContextService';
@@ -26,6 +28,7 @@ import { MY_WORK_ITEM_CHAT_INSTRUCTIONS } from './myWorkItemChatInstructions';
 
 const SECTION_CHAR_LIMIT = 6_000;
 const CONTEXT_CHAR_LIMIT = 24_000;
+const V2_TRANSPORT_FLAG = 'ai-runs-v2-transport';
 
 export class MyWorkItemNotFoundError extends Error {
   constructor() {
@@ -160,6 +163,35 @@ export async function buildMyWorkItemChatContext(
 }
 
 /**
+ * Uses the same flag and caller as `interactiveWorkflowRouter`, so the client
+ * transport matches the route the chat thread send takes on the server.
+ */
+async function resolveMyWorkItemChatTransport(
+  userId: string,
+  project: string,
+): Promise<MyWorkItemChatThreadResponse['transport']> {
+  try {
+    const enabled = await isFeatureEnabled(V2_TRANSPORT_FLAG, {
+      userId,
+      project,
+      caller: getAreaProfile('my-work-item').workflowClass,
+    });
+    // @feature-flag:ai-runs-v2-transport start winner=enabled
+    if (!enabled) {
+      // @feature-flag:ai-runs-v2-transport disabled-start
+      return 'legacy';
+      // @feature-flag:ai-runs-v2-transport disabled-end
+    }
+    // @feature-flag:ai-runs-v2-transport enabled-start
+    return 'harness';
+    // @feature-flag:ai-runs-v2-transport enabled-end
+    // @feature-flag:ai-runs-v2-transport end
+  } catch {
+    return 'legacy';
+  }
+}
+
+/**
  * Opens the chat for one My Work row, or reuses the newest one this user has
  * for it. The jsonb containment check matches only the same row reference.
  */
@@ -169,6 +201,7 @@ export async function openMyWorkItemChatThread(input: {
   ref: MyWorkItemChatRef;
 }): Promise<MyWorkItemChatThreadResponse> {
   const { userId, project, ref } = input;
+  const transport = await resolveMyWorkItemChatTransport(userId, project);
 
   const [existing] = await db
     .select({ id: chatThreads.id })
@@ -181,7 +214,7 @@ export async function openMyWorkItemChatThread(input: {
     .orderBy(desc(chatThreads.lastActivityAt))
     .limit(1);
   if (existing) {
-    return { threadId: existing.id, created: false };
+    return { threadId: existing.id, created: false, transport };
   }
 
   // Confirm the row still resolves before creating a thread for it.
@@ -206,7 +239,30 @@ export async function openMyWorkItemChatThread(input: {
       harness: { area: profile.area, version: profile.version },
     },
   );
-  return { threadId: thread.id, created: true };
+  return { threadId: thread.id, created: true, transport };
+}
+
+/** Builds the hidden instructions and item context for one turn. */
+export async function buildMyWorkItemTurnContext(input: {
+  threadId: string;
+  project: string;
+  ref: MyWorkItemChatRef;
+}): Promise<string> {
+  let itemContext: string;
+  try {
+    const markdown = await buildMyWorkItemChatContext(input.project, input.ref);
+    itemContext = markdown
+      ?? 'The work item is no longer available. Say so, and answer only from what the user tells you.';
+  } catch (err) {
+    // Log the error type only. Never log the user's text or the item content.
+    console.error(JSON.stringify({
+      event: 'MyWorkItemChatContextFailed',
+      threadId: input.threadId,
+      errorType: err instanceof Error ? err.name : 'UnknownError',
+    }));
+    itemContext = 'The work item context could not be loaded right now. Say so, and answer only from what the user tells you.';
+  }
+  return `${MY_WORK_ITEM_CHAT_INSTRUCTIONS}\n\n# Work item context\n${itemContext}`;
 }
 
 async function beforeSendMyWorkItemChat(
@@ -216,24 +272,12 @@ async function beforeSendMyWorkItemChat(
   if (!ref) {
     return { rejectReason: 'Did not reach the agent' };
   }
-
-  let itemContext: string;
-  try {
-    const markdown = await buildMyWorkItemChatContext(ctx.thread.kickoff.project, ref);
-    itemContext = markdown
-      ?? 'The work item is no longer available. Say so, and answer only from what the user tells you.';
-  } catch (err) {
-    // Log the error type only. Never log the user's text or the item content.
-    console.error(JSON.stringify({
-      event: 'MyWorkItemChatContextFailed',
-      threadId: ctx.threadId,
-      errorType: err instanceof Error ? err.name : 'UnknownError',
-    }));
-    itemContext = 'The work item context could not be loaded right now. Say so, and answer only from what the user tells you.';
-  }
-
   return {
-    internalContext: `${MY_WORK_ITEM_CHAT_INSTRUCTIONS}\n\n# Work item context\n${itemContext}`,
+    internalContext: await buildMyWorkItemTurnContext({
+      threadId: ctx.threadId,
+      project: ctx.thread.kickoff.project,
+      ref,
+    }),
   };
 }
 

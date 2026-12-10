@@ -79,3 +79,51 @@
   border-color: var(--accent-color);
   color: var(--accent-color);
 }
+
+.clearRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 16px 0;
+  font-size: 12px;
+}
+
+.clearText {
+  color: var(--text-secondary);
+}
+
+.clearButton {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.clearButton:hover:not(:disabled) {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+
+.clearButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.clearConfirm {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--error-color);
+  background: var(--bg-secondary);
+  border: 1px solid var(--error-color);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.clearConfirm:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

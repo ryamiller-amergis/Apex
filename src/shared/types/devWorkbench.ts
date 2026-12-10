@@ -503,4 +503,10 @@ export interface MyWorkItemChatThreadResponse {
   threadId: string;
   /** False when an existing chat for the same row was reused. */
   created: boolean;
+  /**
+   * `harness` sends through the V2 interactive worker. `legacy` sends through
+   * the chat thread route and runs in the web app, as Ask Apex does when
+   * `ai-runs-v2-transport` is off.
+   */
+  transport: 'harness' | 'legacy';
 }
