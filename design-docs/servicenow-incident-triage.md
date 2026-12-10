@@ -170,6 +170,8 @@ The detail drawer has an "Ask AI" tab. Product Support asks follow-up questions 
 - **Grounding:** the thread context holds the redacted incident text and the stored analysis (summary, next action, suggested fix, code and telemetry evidence). The agent reads MaxView code only when needed, read-only.
 - **Thread:** one thread per user and incident. `POST /api/incident-triage/incidents/:id/assistant-thread` returns the thread id and refreshes the grounding on each open. No new table or migration.
 - **Out of scope:** writes to ServiceNow or Teams, and any change to the stored analysis.
+- **Timing baseline:** `scripts/chat-harness-baseline/baseline.json` has an `incident-triage-assistant` entry, measured live on dev on 2026-12-10 from `chat_harness_client_timing`: 20 clean turns (first token, longest gap), 5 stops (confirmed stop), 3 controlled page reloads (`reload_restored`, used for `reconnect_restored`). Sample counts are small, so the p95 values are weak.
+- **Known limit:** on dev, the first token is slow. Median 6.6 s, p95 34.3 s, and the first cold turn took 61 s. The cause is not yet confirmed; the agent may read repo code before it streams. Re-measure once the cause is known.
 
 ## Acceptance Criteria
 1. Apex reads incidents assigned to the MaxView groups from ServiceNow, on a schedule and on demand. It never writes to ServiceNow.
