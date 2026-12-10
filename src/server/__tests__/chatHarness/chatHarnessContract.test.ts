@@ -764,6 +764,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
+        getAreaHooks: () => undefined,
         resolveToolGrant: async () => ({ ok: true, toolGrant: null }),
         getThreadRunState: async () => ({
           activeRunId: null,
@@ -1079,6 +1080,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
+        getAreaHooks: () => undefined,
         getThreadRunState: async (): Promise<ThreadRunState> => ({
           activeRunId: runId,
           hasQueuedTurn: false,
@@ -1215,6 +1217,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
+        getAreaHooks: () => undefined,
         getThreadRunState: async () => ({
           activeRunId: null,
           hasQueuedTurn: false,
@@ -1387,6 +1390,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
+        getAreaHooks: () => undefined,
         getThreadRunState: async () => ({
           activeRunId: runId,
           hasQueuedTurn: false,
@@ -1514,6 +1518,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
+        getAreaHooks: () => undefined,
         resolveToolGrant: async () => ({ ok: true, toolGrant: null }),
         admitTurn,
         trackEvent: jest.fn(),
@@ -2011,6 +2016,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
           canWriteThread: async () => true,
           getUserPermissions: async () => new Set([profile.permission]),
           resolveAreaProfile: async () => resolved,
+          getAreaHooks: () => undefined,
           getThreadRunState: async () => ({
             activeRunId: runId,
             hasQueuedTurn: false,
