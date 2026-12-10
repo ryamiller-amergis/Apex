@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type {
   IncidentTriageAnalysis,
   IncidentTriageIncident,
@@ -21,6 +21,7 @@ import {
   incidentText,
   incidentVerdictTone,
 } from '../utils/incidentTriageDisplay';
+import { IncidentAssistantPanel } from './IncidentAssistantPanel';
 import { IncidentTriageBadge } from './IncidentTriageBadge';
 import styles from './IncidentTriagePage.module.css';
 
@@ -214,6 +215,8 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
   const latest = incident?.latestAnalysis ?? null;
   const earlier = (detailQuery.data?.analyses ?? []).filter((analysis) => analysis.runId !== latest?.runId);
   const message = reanalyzeMessage(analyze.error, analyze.isSuccess && isAnalysisInFlight(latest));
+  const assistantReady = latest?.status === 'completed';
+  const [activeTab, setActiveTab] = useState<'analysis' | 'assistant'>('analysis');
 
   return (
     <div className={styles.backdrop}>
@@ -287,33 +290,67 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
                 <p className={styles.detailText}>{incident.closeNotes}</p>
               </section>
             ) : null}
-            <section className={styles.drawerSection} aria-labelledby="incident-triage-detail-analysis-heading">
-              <div className={styles.sectionHeader}>
-                <h3 id="incident-triage-detail-analysis-heading" className={styles.drawerSectionTitle}>Analysis</h3>
-                {canRun ? (
-                  <button
-                    type="button"
-                    className={styles.drawerButton}
-                    disabled={analyze.isPending || isAnalysisInFlight(latest)}
-                    onClick={() => analyze.mutate({ project, id: incident.id })}
-                    {...{ 'data-testid': 'incident-triage-detail-reanalyze' }}
-                  >
-                    {analyze.isPending ? 'Starting…' : latest ? 'Re-analyze' : 'Analyze'}
-                  </button>
-                ) : null}
-              </div>
-              {message ? (
-                <p
-                  className={analyze.isError ? styles.fieldError : styles.sweepResult}
-                  role={analyze.isError ? 'alert' : 'status'}
-                  {...{ 'data-testid': 'incident-triage-detail-reanalyze-message' }}
-                >
-                  {message}
-                </p>
-              ) : null}
-              <AnalysisPanel analysis={latest} data-testid="incident-triage-detail-analysis" />
-            </section>
-            <AnalysisHistory analyses={earlier} />
+            <div className={styles.tabs} role="tablist" {...{ 'data-testid': 'incident-triage-detail-tabs' }}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'analysis'}
+                className={activeTab === 'analysis' ? styles.tabActive : styles.tab}
+                onClick={() => setActiveTab('analysis')}
+                {...{ 'data-testid': 'incident-triage-detail-tab-analysis' }}
+              >
+                Analysis
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'assistant'}
+                className={activeTab === 'assistant' ? styles.tabActive : styles.tab}
+                disabled={!assistantReady}
+                title={assistantReady ? undefined : 'Analyze the incident before asking Apex'}
+                onClick={() => setActiveTab('assistant')}
+                {...{ 'data-testid': 'incident-triage-detail-tab-assistant' }}
+              >
+                Ask AI
+              </button>
+            </div>
+            {activeTab === 'assistant' ? (
+              <IncidentAssistantPanel
+                project={project}
+                incidentId={incident.id}
+                {...{ 'data-testid': 'incident-triage-detail-assistant' }}
+              />
+            ) : (
+              <>
+                <section className={styles.drawerSection} aria-labelledby="incident-triage-detail-analysis-heading">
+                  <div className={styles.sectionHeader}>
+                    <h3 id="incident-triage-detail-analysis-heading" className={styles.drawerSectionTitle}>Analysis</h3>
+                    {canRun ? (
+                      <button
+                        type="button"
+                        className={styles.drawerButton}
+                        disabled={analyze.isPending || isAnalysisInFlight(latest)}
+                        onClick={() => analyze.mutate({ project, id: incident.id })}
+                        {...{ 'data-testid': 'incident-triage-detail-reanalyze' }}
+                      >
+                        {analyze.isPending ? 'Starting…' : latest ? 'Re-analyze' : 'Analyze'}
+                      </button>
+                    ) : null}
+                  </div>
+                  {message ? (
+                    <p
+                      className={analyze.isError ? styles.fieldError : styles.sweepResult}
+                      role={analyze.isError ? 'alert' : 'status'}
+                      {...{ 'data-testid': 'incident-triage-detail-reanalyze-message' }}
+                    >
+                      {message}
+                    </p>
+                  ) : null}
+                  <AnalysisPanel analysis={latest} data-testid="incident-triage-detail-analysis" />
+                </section>
+                <AnalysisHistory analyses={earlier} />
+              </>
+            )}
           </div>
         ) : null}
       </aside>

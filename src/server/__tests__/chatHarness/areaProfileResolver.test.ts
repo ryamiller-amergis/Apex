@@ -135,7 +135,7 @@ function collectRouteEnforcedPermissions(): Set<string> {
   return keys;
 }
 
-describe('VT-32 / TBI-008 DoD-0 / PBI-010 AC-0: resolveAreaProfile for all 12 areas', () => {
+describe('VT-32 / TBI-008 DoD-0 / PBI-010 AC-0: resolveAreaProfile for all 13 areas', () => {
   const expectedWorkflowClasses: Readonly<Record<HarnessAreaId, string>> = {
     'agent-home': 'home-chat',
     interview: 'interview',
@@ -149,10 +149,11 @@ describe('VT-32 / TBI-008 DoD-0 / PBI-010 AC-0: resolveAreaProfile for all 12 ar
     'cab-release': 'home-chat',
     'build-intake': 'interview',
     'standup-participant': 'home-chat',
+    'incident-triage-assistant': 'assistant',
   };
 
-  it('registers all 12 HARNESS_AREA_IDS in AREA_PROFILES with no extras', () => {
-    expect(AREA_PROFILES.size).toBe(12);
+  it('registers all 13 HARNESS_AREA_IDS in AREA_PROFILES with no extras', () => {
+    expect(AREA_PROFILES.size).toBe(13);
     expect([...AREA_PROFILES.keys()].sort()).toEqual([...HARNESS_AREA_IDS].sort());
   });
 
@@ -468,7 +469,7 @@ describe('VT-34 / TBI-008 DoD-1 & DoD-3 / PBI-010 AC-1: registry validation, unk
   });
 });
 
-describe('Safety rules (3-rule table-driven verification across all 12 areas)', () => {
+describe('Safety rules (3-rule table-driven verification across all 13 areas)', () => {
   it('exports the 9 forbidden env var keys for scrubbed shell environments', () => {
     expect(SCRUBBED_SHELL_ENV_KEYS).toEqual([
       'CURSOR_API_KEY',
@@ -511,8 +512,8 @@ describe('Safety rules (3-rule table-driven verification across all 12 areas)', 
 });
 
 describe('VT-05 / VT-06 / VT-09 (PBI-007 AC-0, PBI-008 AC-0..2, TBI-007 DoD-0..3): exact @cursor/sdk ToolName enforcement', () => {
-  it('VT-05: all 12 AREA_PROFILES pass assertAreaProfile, disallow "shell" when shell="none", and list only valid SDK ToolName values', () => {
-    expect(AREA_PROFILES.size).toBe(12);
+  it('VT-05: all 13 AREA_PROFILES pass assertAreaProfile, disallow "shell" when shell="none", and list only valid SDK ToolName values', () => {
+    expect(AREA_PROFILES.size).toBe(13);
     for (const [area, profile] of AREA_PROFILES.entries()) {
       expect(() => assertAreaProfile(profile)).not.toThrow();
       if (profile.safety.shell === 'none') {

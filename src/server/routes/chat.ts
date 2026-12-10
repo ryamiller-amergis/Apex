@@ -428,6 +428,7 @@ router.post('/threads', async (req: Request, res: Response) => {
       agentModule: _clientAgentModule,
       skillPathIsAppDefault: _clientSkillPathIsAppDefault,
       askApex: _clientAskApex,
+      incidentTriageIncidentId: _clientIncidentTriageIncidentId,
       ...clientKickoff
     } = body.kickoff;
     const skillConfig = await resolveSkillConfig({

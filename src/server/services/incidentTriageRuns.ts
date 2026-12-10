@@ -130,7 +130,7 @@ export interface IncidentTriageSpecificationInput {
   incident: IncidentTriageIncident;
 }
 
-function incidentDocument(incident: IncidentTriageIncident): string {
+export function incidentDocument(incident: IncidentTriageIncident): string {
   const facts: Array<[string, string | null]> = [
     ['State', incident.state],
     ['Priority', incident.priority],

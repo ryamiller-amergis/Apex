@@ -16,6 +16,7 @@ const mockSendTestCard = jest.fn();
 const mockIsServiceNowConfigured = jest.fn();
 const mockLookupGroupsByName = jest.fn();
 const mockLookupGroupNames = jest.fn();
+const mockOpenAssistantThread = jest.fn();
 const mockGrantedPermissions = new Set<string>();
 let mockAssignedProjects: string[] = [];
 
@@ -70,6 +71,9 @@ jest.mock('../services/incidentTriageRuns', () => ({
 }));
 jest.mock('../services/incidentTriageTeams', () => ({
   sendIncidentTriageTestCard: (...args: unknown[]) => mockSendTestCard(...args),
+}));
+jest.mock('../services/incidentTriageAssistant', () => ({
+  openIncidentAssistantThread: (...args: unknown[]) => mockOpenAssistantThread(...args),
 }));
 jest.mock('../services/serviceNowClient', () => ({
   ...jest.requireActual('../services/serviceNowClient'),
@@ -534,6 +538,67 @@ describe('Teams webhook settings', () => {
     expect(res.status).toBe(200);
     expect(mockUpsertSettings).toHaveBeenCalledWith(PROJECT, { teamsWebhookUrl: null }, 'user-1');
     expect(res.body.teamsWebhookMasked).toBeNull();
+  });
+});
+
+describe('POST /incidents/:id/assistant-thread', () => {
+  it('opens the thread for the caller and returns its id', async () => {
+    mockOpenAssistantThread.mockResolvedValue({ threadId: 'thread-1', created: true });
+
+    const res = await request(buildApp('user-7'))
+      .post(`/api/incident-triage/incidents/${INCIDENT_ID}/assistant-thread?${q}`)
+      .send({});
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ threadId: 'thread-1', created: true });
+    expect(mockOpenAssistantThread).toHaveBeenCalledWith({
+      project: PROJECT,
+      incidentId: INCIDENT_ID,
+      userId: 'user-7',
+      threadId: null,
+    });
+  });
+
+  it('passes the stored thread id so the caller can reuse it', async () => {
+    mockOpenAssistantThread.mockResolvedValue({ threadId: 'thread-1', created: false });
+
+    const res = await request(buildApp())
+      .post(`/api/incident-triage/incidents/${INCIDENT_ID}/assistant-thread?${q}`)
+      .send({ threadId: 'thread-1' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.created).toBe(false);
+    expect(mockOpenAssistantThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'thread-1' }));
+  });
+
+  it('400 when threadId is not a string', async () => {
+    const res = await request(buildApp())
+      .post(`/api/incident-triage/incidents/${INCIDENT_ID}/assistant-thread?${q}`)
+      .send({ threadId: 42 });
+
+    expect(res.status).toBe(400);
+    expect(mockOpenAssistantThread).not.toHaveBeenCalled();
+  });
+
+  it('404 when the incident is not in the project', async () => {
+    mockOpenAssistantThread.mockResolvedValue(null);
+
+    const res = await request(buildApp())
+      .post(`/api/incident-triage/incidents/${INCIDENT_ID}/assistant-thread?${q}`)
+      .send({});
+
+    expect(res.status).toBe(404);
+  });
+
+  it('403 without the view permission', async () => {
+    mockGrantedPermissions.clear();
+
+    const res = await request(buildApp())
+      .post(`/api/incident-triage/incidents/${INCIDENT_ID}/assistant-thread?${q}`)
+      .send({});
+
+    expect(res.status).toBe(403);
+    expect(mockOpenAssistantThread).not.toHaveBeenCalled();
   });
 });
 

@@ -75,7 +75,7 @@ const CMD_ID_1 = '40000000-0000-4000-8000-000000000101';
 const CMD_ID_2 = '40000000-0000-4000-8000-000000000102';
 const RUN_ID_1 = '30000000-0000-4000-8000-000000000301';
 
-/** Representative pre-release (legacy) kickoff shapes for all 12 harness areas. */
+/** Representative pre-release (legacy) kickoff shapes for all 13 harness areas. */
 const LEGACY_KICKOFF_BY_AREA: Record<HarnessAreaId, ChatThreadKickoff> = {
   'agent-home': {
     project: 'Apex',
@@ -113,6 +113,12 @@ const LEGACY_KICKOFF_BY_AREA: Record<HarnessAreaId, ChatThreadKickoff> = {
     agentModule: 'designDocAssistant',
     assistantType: 'design-doc',
     skillPath: '.cursor/skills/design-doc-assistant/SKILL.md',
+  },
+  'incident-triage-assistant': {
+    project: 'Apex',
+    repo: 'AI-Pilot',
+    branch: 'main',
+    incidentTriageIncidentId: '3f2c1e1a-4b5d-4c6e-8f70-1a2b3c4d5e6f',
   },
   'ask-apex': {
     project: 'Apex',

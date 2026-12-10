@@ -305,6 +305,123 @@ export const RECORDED_HARNESS_STREAMS: Readonly<
     },
   },
 
+  'incident-triage-assistant': {
+    area: 'incident-triage-assistant',
+    context: null,
+    skillPath: null,
+    model: 'claude-sonnet-4-6',
+    areaKeyContext: 'Incident INC0516093: Timecard PDF download fails',
+    normalTurn: {
+      userPrompt: 'Why did the analysis say this is a bug?',
+      events: buildNormalEvents({
+        thinking: 'Reading the stored analysis evidence for INC0516093.',
+        toolName: 'Read',
+        toolTarget: 'src/server/services/pdfService.ts',
+        chunks: [
+          'The analysis found a missing PDF template for approved timecards. ',
+          'Ask the reporter for the timecard number before escalating.',
+        ],
+        usage: {
+          inputTokens: 1310,
+          outputTokens: 240,
+          cacheReadTokens: 520,
+          cacheWriteTokens: 90,
+        },
+      }),
+      expectedReplySubstring: 'missing PDF template',
+      usage: {
+        inputTokens: 1310,
+        outputTokens: 240,
+        cacheReadTokens: 520,
+        cacheWriteTokens: 90,
+      },
+    },
+    customToolPayloads: [],
+    steerTurn: {
+      initialPrompt: 'What should Product Support do next?',
+      steerText: 'Keep the answer to two steps.',
+      preSteerEvents: [
+        { type: 'thinking', text: 'Drafting the next steps.' },
+      ],
+      postSteerEvents: buildSimpleReplyEvents([
+        '1. Ask the reporter for the timecard number. 2. Escalate to the MaxView dev team with that number.',
+      ]),
+      expectedSteeredSubstring: 'Escalate',
+    },
+    summarize: {
+      fullSummaryText:
+        'User reviewed the analysis of INC0516093 and the next steps for Product Support.',
+      fullEvents: buildSummarizeEvents(
+        'User reviewed the analysis of INC0516093 and the next steps for Product Support.',
+        false,
+      ),
+      fallbackSummaryText:
+        'FALLBACK_TRIMMED_INCIDENT_ASSISTANT_SUMMARY: truncated transcript excerpt.',
+      fallbackEvents: buildSummarizeEvents(
+        'FALLBACK_TRIMMED_INCIDENT_ASSISTANT_SUMMARY: truncated transcript excerpt.',
+        true,
+      ),
+    },
+    cancelTurn: {
+      userPrompt: 'List every timecard that could be affected.',
+      initialEvents: [
+        { type: 'thinking', text: 'Starting the timecard review.' },
+        {
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Checking timecards...' }] },
+        },
+      ],
+    },
+    resumeTurn: {
+      priorCursorAgentId: 'cursor-incident-assistant-v1',
+      userPrompt: 'Which number should I ask the reporter for?',
+      events: buildSimpleReplyEvents([
+        'Ask the reporter for the timecard number shown on the failing download page.',
+      ]),
+      expectedReplySubstring: 'timecard number',
+    },
+    recreateTurn: {
+      priorLegacyCursorAgentId: 'legacy-1-0-37-incident-assistant',
+      priorMessages: [
+        {
+          role: 'user',
+          text: 'The reporter says the timecard PDF fails for one facility.',
+          timestamp: '2026-12-09T12:00:00.000Z',
+        },
+        {
+          role: 'agent',
+          text: 'Noted: the timecard PDF download fails for one facility.',
+          timestamp: '2026-12-09T12:00:15.000Z',
+        },
+        {
+          role: 'user',
+          text: 'The analysis points to a missing PDF template.',
+          timestamp: '2026-12-09T12:01:00.000Z',
+        },
+        {
+          role: 'agent',
+          text: 'Understood: the analysis points to a missing PDF template for approved timecards.',
+          timestamp: '2026-12-09T12:01:12.000Z',
+        },
+      ],
+      priorFullSummary: {
+        summaryText: 'The timecard PDF download fails for one facility (INC0516093), likely a missing PDF template.',
+        coversThroughOrdinal: 1,
+        isFallback: false,
+      },
+      priorFallbackSummary: {
+        summaryText: 'FALLBACK_INCIDENT_ASSISTANT_DO_NOT_USE',
+        coversThroughOrdinal: 1,
+        isFallback: true,
+      },
+      followUpPrompt: 'What should the reporter check first?',
+      anchorFact: 'INC0516093',
+      events: buildSimpleReplyEvents([
+        'Ask the reporter to confirm the facility and the timecard date for INC0516093.',
+      ]),
+    },
+  },
+
   interview: {
     area: 'interview',
     context: { kind: 'interview', id: 'int-101' },

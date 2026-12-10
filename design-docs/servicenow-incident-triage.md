@@ -163,6 +163,14 @@ Flag: `servicenow-incident-triage`. Permissions: `incident-triage:view` (admin, 
 
 A "Check ServiceNow now" button appears only with the run permission. The page follows `.cursor/rules/ui-design-standards.mdc` and uses CSS modules.
 
+## Ask AI chat (follow-up)
+The detail drawer has an "Ask AI" tab. Product Support asks follow-up questions about an analyzed incident in an Apex chat thread.
+
+- **Access:** `incident-triage:view`. The tab opens only after the latest analysis is `completed`.
+- **Grounding:** the thread context holds the redacted incident text and the stored analysis (summary, next action, suggested fix, code and telemetry evidence). The agent reads MaxView code only when needed, read-only.
+- **Thread:** one thread per user and incident. `POST /api/incident-triage/incidents/:id/assistant-thread` returns the thread id and refreshes the grounding on each open. No new table or migration.
+- **Out of scope:** writes to ServiceNow or Teams, and any change to the stored analysis.
+
 ## Acceptance Criteria
 1. Apex reads incidents assigned to the MaxView groups from ServiceNow, on a schedule and on demand. It never writes to ServiceNow.
 2. For each incident, an AI run produces:

@@ -112,6 +112,8 @@ export interface ChatThreadKickoff {
   qaLabSuiteId?: string;
   /** Server-set: the thread backs an Ask Apex panel session and stays out of Home history. */
   askApex?: boolean;
+  /** Server-set: the thread is an Ask AI chat about this ServiceNow incident. */
+  incidentTriageIncidentId?: string;
   /** Human-readable label from the QuickSkillPill or QuickMcpPill selected on the home page */
   pillLabel?: string;
   /** Short description from the pill, used as a subtitle in the thread title */

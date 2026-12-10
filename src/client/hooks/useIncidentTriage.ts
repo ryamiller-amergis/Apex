@@ -13,9 +13,11 @@ import {
   getIncident,
   getSettings,
   listIncidents,
+  openIncidentAssistantThread,
   runSweep,
   sendIncidentTriageTestPost,
   updateSettings,
+  type IncidentAssistantThreadResponse,
   type IncidentTriageFilters,
   type IncidentTriageSweepResult,
 } from '../services/incidentTriageApi';
@@ -27,6 +29,8 @@ export const incidentTriageKeys = {
     ['incident-triage', project, 'incidents', filters] as const,
   detail: (project: string, id: string) => ['incident-triage', project, 'incident', id] as const,
   settings: (project: string) => ['incident-triage', project, 'settings'] as const,
+  assistantThread: (project: string, id: string) =>
+    ['incident-triage', project, 'incident', id, 'assistant-thread'] as const,
 };
 
 const DETAIL_POLL_MS = 10_000;
@@ -75,6 +79,16 @@ export function useIncidentTriageIncident(project: string, id: string | null) {
   }, [client, inFlight, project]);
 
   return query;
+}
+
+/** Opening the thread refreshes its grounding from the latest stored analysis, so the query runs on every mount. */
+export function useIncidentAssistantThread(project: string, id: string) {
+  return useQuery<IncidentAssistantThreadResponse, Error>({
+    queryKey: incidentTriageKeys.assistantThread(project, id),
+    enabled: Boolean(project && id),
+    queryFn: () => openIncidentAssistantThread(project, id),
+    retry: retryUnlessClientError,
+  });
 }
 
 export function useIncidentTriageSettings(project: string, enabled = true) {

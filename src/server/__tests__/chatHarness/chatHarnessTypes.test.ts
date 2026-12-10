@@ -445,7 +445,7 @@ describe('TBI-006 DoD-2: state frame, snapshot, context refs, and recreate reaso
 });
 
 describe('TBI-006 DoD-3: twelve area ids and general AgentActivityItem', () => {
-  it('exports all 12 area ids and explicitly excludes ui-lab', () => {
+  it('exports all 13 area ids and explicitly excludes ui-lab', () => {
     expect(HARNESS_AREA_IDS).toEqual([
       'agent-home',
       'interview',
@@ -459,8 +459,9 @@ describe('TBI-006 DoD-3: twelve area ids and general AgentActivityItem', () => {
       'cab-release',
       'build-intake',
       'standup-participant',
+      'incident-triage-assistant',
     ]);
-    expect(HARNESS_AREA_IDS).toHaveLength(12);
+    expect(HARNESS_AREA_IDS).toHaveLength(13);
     expect((HARNESS_AREA_IDS as readonly string[]).includes('ui-lab')).toBe(false);
 
     for (const area of HARNESS_AREA_IDS) {

@@ -18,6 +18,7 @@ import {
   upsertSettings,
 } from '../services/incidentTriageStore';
 import { requestIncidentAnalysis } from '../services/incidentTriageRuns';
+import { openIncidentAssistantThread } from '../services/incidentTriageAssistant';
 import { IncidentTriageSweepUnavailableError, sweepProject } from '../services/incidentTriageSweep';
 import { sendIncidentTriageTestCard } from '../services/incidentTriageTeams';
 import { isTeamsWorkflowsWebhookUrl } from '../services/incidentTriageWebhookCrypto';
@@ -203,6 +204,32 @@ router.post('/incidents/:id/analyze', access, requirePermission(run), async (req
         res.status(404).json({ error: 'Not found' });
         return;
     }
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/incidents/:id/assistant-thread', access, requirePermission('incident-triage:view'), async (req, res, next) => {
+  try {
+    const { threadId } = (req.body ?? {}) as { threadId?: unknown };
+    if (threadId !== undefined && threadId !== null && typeof threadId !== 'string') {
+      res.status(400).json({ error: 'threadId must be a string' });
+      return;
+    }
+    const id = req.params.id;
+    const opened = UUID.test(id)
+      ? await openIncidentAssistantThread({
+        project: projectOf(req),
+        incidentId: id,
+        userId: getUserId(req),
+        threadId: threadId ?? null,
+      })
+      : null;
+    if (!opened) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.json(opened);
   } catch (err) {
     next(err);
   }

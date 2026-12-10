@@ -16,6 +16,11 @@ import type {
 
 jest.mock('../../hooks/useFeatureFlags', () => ({ useFeatureFlag: jest.fn() }));
 
+const mockAssistantPanel = jest.fn((_props: unknown) => null);
+jest.mock('../IncidentAssistantPanel', () => ({
+  IncidentAssistantPanel: (props: unknown) => mockAssistantPanel(props),
+}));
+
 const flag = useFeatureFlag as jest.Mock;
 
 const SYS_ID_A = 'a'.repeat(32);
@@ -452,6 +457,32 @@ describe('IncidentTriagePage', () => {
 
     fireEvent.click(within(drawer).getByTestId('incident-triage-detail-close'));
     expect(screen.queryByTestId('incident-triage-detail')).not.toBeInTheDocument();
+  });
+
+  it('keeps Ask AI disabled while the analysis is still running', async () => {
+    installFetch(stateWithDetail(analysis({ status: 'running' })));
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('incident-triage-view-inc-2'));
+    const drawer = await screen.findByTestId('incident-triage-detail');
+    await within(drawer).findByText(/cannot open the timecard page/);
+
+    expect(within(drawer).getByTestId('incident-triage-detail-tab-assistant')).toBeDisabled();
+  });
+
+  it('opens the Ask AI panel for the incident once the analysis is completed', async () => {
+    installFetch(stateWithDetail(analysis()));
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('incident-triage-view-inc-2'));
+    const drawer = await screen.findByTestId('incident-triage-detail');
+    await within(drawer).findByText(/cannot open the timecard page/);
+    fireEvent.click(within(drawer).getByTestId('incident-triage-detail-tab-assistant'));
+
+    expect(mockAssistantPanel.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ project: 'MaxView', incidentId: 'inc-2' }),
+    );
+    expect(within(drawer).queryByTestId('incident-triage-detail-analysis')).not.toBeInTheDocument();
   });
 
   it('settings save sends the update', async () => {

@@ -18,6 +18,11 @@ export interface IncidentTriageSweepResult {
   newAnalyses: number;
 }
 
+export interface IncidentAssistantThreadResponse {
+  threadId: string;
+  created: boolean;
+}
+
 export class IncidentTriageApiError extends Error {
   constructor(
     message: string,
@@ -61,6 +66,16 @@ export function listIncidents(
 export function getIncident(project: string, id: string): Promise<IncidentTriageDetailResponse> {
   return apiFetch<IncidentTriageDetailResponse>(
     `${BASE_PATH}/incidents/${encodeURIComponent(id)}?${projectQuery(project)}`,
+  );
+}
+
+export function openIncidentAssistantThread(
+  project: string,
+  id: string,
+): Promise<IncidentAssistantThreadResponse> {
+  return apiFetch<IncidentAssistantThreadResponse>(
+    `${BASE_PATH}/incidents/${encodeURIComponent(id)}/assistant-thread?${projectQuery(project)}`,
+    { method: 'POST' },
   );
 }
 
