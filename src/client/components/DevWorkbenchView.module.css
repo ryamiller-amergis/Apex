@@ -929,6 +929,30 @@
   cursor: not-allowed;
 }
 
+.local-dev-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.local-dev-btn:hover:not(:disabled) {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+  background: var(--bg-secondary);
+  box-shadow: var(--glow-accent);
+}
+
+.local-dev-btn:disabled,
 .cloud-dev-btn:disabled,
 .cloud-resume-btn:disabled {
   opacity: 0.5;

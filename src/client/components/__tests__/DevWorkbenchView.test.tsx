@@ -2125,7 +2125,8 @@ describe('DevWorkbenchView — Apex backlog (Mark Complete)', () => {
     renderView();
     expandPrdAndEpic();
 
-    expect(screen.queryByRole('button', { name: /start local development/i })).not.toBeInTheDocument();
+    const openRows = screen.getAllByRole('button', { name: /mark complete/i }).length;
+    expect(screen.getAllByRole('button', { name: /start local development/i })).toHaveLength(openRows);
     expect(screen.getAllByRole('button', { name: /view context/i }).length).toBeGreaterThanOrEqual(2);
 
     fireEvent.click(screen.getAllByRole('button', { name: /mark complete/i })[0]);
@@ -2133,7 +2134,7 @@ describe('DevWorkbenchView — Apex backlog (Mark Complete)', () => {
     await waitFor(() => {
       expect(screen.getByText('Done')).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /start local development/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /start local development/i })).toHaveLength(openRows - 1);
     expect(screen.queryByRole('button', { name: /^Start Development$/i })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /view context/i }).length).toBeGreaterThanOrEqual(2);
   });
@@ -2175,7 +2176,9 @@ describe('DevWorkbenchView — Apex backlog (Mark Complete)', () => {
     expandPrdAndEpic();
 
     expect(screen.getByText('Done')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /start local development/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /start local development/i })).toHaveLength(
+      screen.getAllByRole('button', { name: /mark complete/i }).length,
+    );
     expect(screen.getAllByRole('button', { name: /view context/i }).length).toBeGreaterThanOrEqual(2);
   });
 
@@ -2258,12 +2261,34 @@ describe('DevWorkbenchView — Apex backlog (Mark Complete)', () => {
     expect(screen.getAllByText('In Progress').length).toBeGreaterThanOrEqual(3);
   });
 
-  it('does not mark a feature In Progress from My Work', () => {
+  it('marks the feature In Progress and opens the local dev modal from Start Local Development', async () => {
+    mockStartLocalMutateAsync.mockResolvedValue({ ok: true });
+
     renderView();
     expandPrdAndEpic();
+    fireEvent.click(screen.getAllByRole('button', { name: /start local development/i })[0]);
 
-    expect(screen.queryByRole('button', { name: /start local development/i })).not.toBeInTheDocument();
-    expect(mockStartLocalMutateAsync).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockStartLocalMutateAsync).toHaveBeenCalledWith({
+        prdId: 'prd-1',
+        featureId: 'FEAT-001',
+        project: 'Apex',
+      });
+    });
+    expect(await screen.findByTestId('start-local-modal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /close local modal/i }));
+    expect(screen.queryByTestId('start-local-modal')).not.toBeInTheDocument();
+  });
+
+  it('still opens the local dev modal when marking In Progress fails', async () => {
+    mockStartLocalMutateAsync.mockRejectedValue(new Error('status write failed'));
+
+    renderView();
+    expandPrdAndEpic();
+    fireEvent.click(screen.getAllByRole('button', { name: /start local development/i })[0]);
+
+    expect(await screen.findByTestId('start-local-modal')).toBeInTheDocument();
   });
 
   it('allows Mark Complete while a feature is In Progress', async () => {
