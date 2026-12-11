@@ -16,6 +16,8 @@
  * step's *completion* is delivered the way production delivers it — a terminal agent-run event.
  */
 const createThread = jest.fn();
+// The step registry imports the PDF parser, but none of these runs parses a document.
+jest.mock('pdf-parse', () => ({ PDFParse: jest.fn() }));
 jest.mock('../../src/server/services/chatAgentService', () => ({
   createThread: (...a: unknown[]) => createThread(...a),
   getThread: async () => null,
@@ -48,6 +50,7 @@ let approvals: ApprovalModule;
 let terminalEvents: TerminalEventModule;
 let projection: ProjectionModule;
 let registry: RegistryModule;
+let engine: typeof import('../../src/server/services/playbookEngine');
 let pool: { end: () => Promise<void> };
 
 async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
@@ -159,6 +162,7 @@ beforeAll(async () => {
   terminalEvents = require('../../src/server/services/playbookTerminalEventService');
   projection = require('../../src/server/services/playbookRunProjectionService');
   registry = require('../../src/server/services/playbookSteps/registry');
+  engine = require('../../src/server/services/playbookEngine');
   pool = require('../../src/server/db').default;
   /* eslint-enable @typescript-eslint/no-require-imports */
 
@@ -176,7 +180,8 @@ beforeAll(async () => {
 afterAll(async () => {
   if (client) await client.end();
   // The engine holds its own pool; an open session blocks the scratch database from being dropped.
-  await require('../../src/server/services/playbookEngine/runtime').closeEngineStore();
+  await (await import('../../src/server/services/playbookEngine/runtime')).closeEngineStore();
+  await (await import('../../src/server/services/playbookAdvanceLock')).closePlaybookAdvanceLockStore();
   if (pool) await pool.end();
   if (scratch) await scratch.drop();
 });
@@ -286,6 +291,97 @@ describe('a chain of non-suspending steps runs to the end in one advance', () =>
 });
 
 describe('advancing is a no-op unless the run is genuinely waiting for its next step', () => {
+  it('holds a database lock through start and resume, and skips a competing session', async () => {
+    const definitionId = await publishDefinition('advance-competing-sessions', [
+      { id: 'approve', stepType: 'approval-gate' },
+      { id: 'announce', stepType: 'notify', config: { title: 'Once' } },
+    ]);
+    const tryLock = `SELECT pg_try_advisory_xact_lock(
+      hashtextextended('playbook-advance:' || $1::text, 0)) AS locked`;
+    const start = engine.start;
+    const resume = engine.resume;
+    const starts = jest.spyOn(engine, 'start').mockImplementation(async (input) => {
+      expect(await query(tryLock, [input.runId])).toEqual([{ locked: false }]);
+      return start(input);
+    });
+    const resumes = jest.spyOn(engine, 'resume').mockImplementation(async (input) => {
+      expect(await query(tryLock, [input.runId])).toEqual([{ locked: false }]);
+      return resume(input);
+    });
+    try {
+      const { runId } = await runService.startRun({ project: PROJECT, definitionId, initiatorUserId: INITIATOR });
+      await approvals.submitApprovalDecision({
+        stepRunId: await stepRunIdFor(runId, 'approve'), deciderUserId: INITIATOR, decision: 'approved', runId,
+      });
+
+      // This session has no shared JavaScript state with the application pool.
+      await query('BEGIN');
+      try {
+        expect(await query(tryLock, [runId])).toEqual([{ locked: true }]);
+        expect(await advance.advanceRun(runId, 'approve')).toEqual({ advanced: false, reason: 'run-busy' });
+        await advance.advanceStalledRuns();
+        expect(resumes).not.toHaveBeenCalled();
+        expect(await runStatus(runId)).toBe('running');
+      } finally {
+        await query('ROLLBACK');
+      }
+
+      // An engine error must not leave the lock on an idle pooled connection.
+      resumes.mockRejectedValueOnce(new Error('engine interrupted'));
+      await expect(advance.advanceRun(runId, 'approve')).rejects.toThrow('engine interrupted');
+      await query('BEGIN');
+      try {
+        await query("SET LOCAL lock_timeout = '2s'");
+        await query("SELECT pg_advisory_xact_lock(hashtextextended('playbook-advance:' || $1::text, 0))", [runId]);
+      } finally {
+        await query('ROLLBACK');
+      }
+      resumes.mockClear();
+
+      // Both wake-ups are valid, but only one may enter the engine.
+      await Promise.all([advance.advanceRun(runId, 'approve'), advance.advanceRun(runId)]);
+      expect(resumes).toHaveBeenCalledTimes(1);
+      expect(await runStatus(runId)).toBe('completed');
+      expect(await stepsOf(runId)).toEqual([
+        { step_id: 'approve', status: 'completed' }, { step_id: 'announce', status: 'completed' },
+      ]);
+    } finally {
+      starts.mockRestore();
+      resumes.mockRestore();
+    }
+  });
+
+  it('ignores a delayed decision after a newer gate has been resolved', async () => {
+    const definitionId = await publishDefinition('advance-stale-gate', [
+      { id: 'first', stepType: 'approval-gate' },
+      { id: 'second', stepType: 'approval-gate' },
+      { id: 'announce', stepType: 'notify', config: { title: 'Done' } },
+    ]);
+    const { runId } = await runService.startRun({ project: PROJECT, definitionId, initiatorUserId: INITIATOR });
+    for (const stepId of ['first', 'second']) {
+      await approvals.submitApprovalDecision({
+        stepRunId: await stepRunIdFor(runId, stepId), deciderUserId: INITIATOR, decision: 'approved', runId,
+      });
+      if (stepId === 'first') await advance.advanceRun(runId, stepId);
+    }
+    expect(await advance.advanceRun(runId, 'first')).toEqual({ advanced: false, reason: 'stale-step' });
+    expect(await runStatus(runId)).toBe('running');
+    expect(await advance.advanceRun(runId, 'second')).toEqual({ advanced: true, endedAs: 'completed' });
+  });
+
+  it('never resumes a synchronous step, even when the caller supplied its id', async () => {
+    const definitionId = await publishDefinition('advance-sync-step', [
+      { id: 'announce', stepType: 'notify', config: { title: 'Once' } },
+    ]);
+    const { runId } = await runService.startRun({ project: PROJECT, definitionId, initiatorUserId: INITIATOR });
+    // Model a crash after the synchronous step completed but before the run outcome was written.
+    await query("UPDATE playbook_runs SET status = 'running', completed_at = NULL WHERE id = $1", [runId]);
+    for (const stepId of ['announce', undefined]) {
+      expect(await advance.advanceRun(runId, stepId)).toEqual({ advanced: false, reason: 'no-resume-point' });
+    }
+    expect(await runStatus(runId)).toBe('running');
+  });
+
   it('does nothing while a step is still open', async () => {
     const definitionId = await publishDefinition('advance-while-parked', [
       { id: 'approve', stepType: 'approval-gate', config: {} },

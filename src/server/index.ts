@@ -113,6 +113,7 @@ import profileRoutes from './routes/profile';
 import walkthroughsRoutes from './routes/walkthroughs';
 import mcpServerRoutes from './routes/mcpServers';
 import workflowEvaluationsRoutes from './routes/workflowEvaluations';
+import learningHarnessRoutes from './routes/learningHarness';
 import {
   resolveBackgroundJobsMode,
   runsSharedBackgroundJobs,
@@ -261,6 +262,7 @@ app.use('/api/skills', ensureAuthenticated, skillsRoutes);
 app.use('/api/wiki', ensureAuthenticated, wikiRoutes);
 app.use('/api/chat', ensureAuthenticated, chatRoutes);
 app.use('/api/harness', ensureAuthenticated, chatHarnessRoutes);
+app.use('/api/learning-harness', ensureAuthenticated, learningHarnessRoutes);
 app.use('/api/interviews', ensureAuthenticated, interviewRoutes);
 app.use('/api/adr', ensureAuthenticated, adrRoutes);
 app.use('/api/brainstorm', ensureAuthenticated, brainstormRoutes);

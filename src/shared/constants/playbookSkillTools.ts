@@ -25,6 +25,11 @@ export const PLAYBOOK_SKILL_TOOLS: readonly PlaybookSkillTool[] = [
     label: 'Azure CLI',
     description: 'Run az commands in the agent shell, for example to query App Insights.',
   },
+  {
+    id: 'project-rules',
+    label: 'Project Rules (.cursor/rules)',
+    description: 'Load .cursor/rules and AGENTS.md from the project harness repository.',
+  },
 ];
 
 export function playbookSkillTool(id: string): PlaybookSkillTool | undefined {

@@ -24,6 +24,8 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { playbookDefinitionVersions, playbookRuns, playbookStepRuns } from '../db/schema';
 import * as playbookEngine from './playbookEngine';
+import { withPlaybookAdvanceLock } from './playbookAdvanceLock';
+import { getStepTypeDescriptor } from './playbookSteps/registry';
 import {
   PLAYBOOK_STEP_RUN_OPEN_STATUSES,
   type PlaybookGraph,
@@ -48,6 +50,12 @@ export type PlaybookAdvanceSkipReason =
   | 'step-open'
   /** A step failed or expired. The run is over, or parked for a person to retry. */
   | 'step-not-completed'
+  /** Another engine call owns the run. */
+  | 'run-busy'
+  /** A duplicate start arrived after the first step was recorded. */
+  | 'run-started'
+  /** The caller resolved a step that is no longer the latest one. */
+  | 'stale-step'
   /** The run is settled but has no resolved step to carry on from. Nothing to tell the engine. */
   | 'no-resume-point';
 
@@ -142,35 +150,29 @@ export async function beginRun(input: {
   definitionVersionId: string;
   graph: PlaybookGraph;
 }): Promise<PlaybookAdvanceOutcome & { error?: unknown }> {
-  const outcome = await playbookEngine.start({
-    runId: input.runId,
-    graph: input.graph,
-    projectName: input.project,
-    initiatorUserId: input.initiatorUserId,
-    definitionVersionId: input.definitionVersionId,
+  // The run row is visible before beginRun is called. If a sweep got here first, wait
+  // for it to finish checking the empty run; skipping the start would strand the run.
+  return withPlaybookAdvanceLock(input.runId, 'wait', async (): Promise<PlaybookAdvanceOutcome & { error?: unknown }> => {
+    const [row] = await db.select({ status: playbookRuns.status }).from(playbookRuns)
+      .where(eq(playbookRuns.id, input.runId)).limit(1);
+    if (!row) return { advanced: false, reason: 'run-not-found' };
+    if ((TERMINAL_RUN_STATUSES as readonly string[]).includes(row.status)) {
+      return { advanced: false, reason: 'run-terminal' };
+    }
+    const [existing] = await db.select({ id: playbookStepRuns.id }).from(playbookStepRuns)
+      .where(eq(playbookStepRuns.runId, input.runId)).limit(1);
+    if (existing) return { advanced: false, reason: 'run-started' };
+    const outcome = await playbookEngine.start({
+      runId: input.runId,
+      graph: input.graph,
+      projectName: input.project,
+      initiatorUserId: input.initiatorUserId,
+      definitionVersionId: input.definitionVersionId,
+    });
+
+    const applied = await applyEngineOutcome(input.runId, outcome);
+    return { ...applied, error: outcome.error };
   });
-
-  const applied = await applyEngineOutcome(input.runId, outcome);
-  return { ...applied, error: outcome.error };
-}
-
-/**
- * The step the engine is parked at.
- *
- * The most recently created step row, because the chain is linear and each row is written as its
- * step begins — so the newest one is where the engine stopped. This is only ever asked of a run
- * that has already been found settled, which is what makes "newest" unambiguous: nothing is still
- * open, so nothing can be created after it while the question is being answered.
- */
-async function resumePoint(runId: string): Promise<string | undefined> {
-  const [row] = await db
-    .select({ stepId: playbookStepRuns.stepId })
-    .from(playbookStepRuns)
-    .where(eq(playbookStepRuns.runId, runId))
-    .orderBy(desc(playbookStepRuns.createdAt))
-    .limit(1);
-
-  return row?.stepId;
 }
 
 /**
@@ -186,43 +188,53 @@ async function resumePoint(runId: string): Promise<string | undefined> {
  * works it out from the rows.
  */
 export async function advanceRun(runId: string, stepId?: string): Promise<PlaybookAdvanceOutcome> {
-  const row = await loadRun(runId);
-  if (!row) return { advanced: false, reason: 'run-not-found' };
+  const result = await withPlaybookAdvanceLock<PlaybookAdvanceOutcome>(runId, 'try', async () => {
+    const row = await loadRun(runId);
+    if (!row) return { advanced: false, reason: 'run-not-found' };
 
-  if ((TERMINAL_RUN_STATUSES as readonly string[]).includes(row.status)) {
-    return { advanced: false, reason: 'run-terminal' };
-  }
+    if ((TERMINAL_RUN_STATUSES as readonly string[]).includes(row.status)) {
+      return { advanced: false, reason: 'run-terminal' };
+    }
 
-  const steps = await db
-    .select({ stepId: playbookStepRuns.stepId, status: playbookStepRuns.status })
-    .from(playbookStepRuns)
-    .where(eq(playbookStepRuns.runId, runId));
+    const steps = await db
+      .select({ stepId: playbookStepRuns.stepId, stepType: playbookStepRuns.stepType, status: playbookStepRuns.status })
+      .from(playbookStepRuns)
+      .where(eq(playbookStepRuns.runId, runId))
+      .orderBy(desc(playbookStepRuns.createdAt));
 
-  /*
-   * One condition, checked once. Anything other than `completed` means the run is not sitting at a
-   * settled position: open statuses are mid-flight, and failed or expired ones are the end of the
-   * line. Telling the two apart in the reason is for the caller's logs; neither advances.
-   */
-  const blocking = steps.find((step) => step.status !== 'completed');
-  if (blocking) {
-    return {
-      advanced: false,
-      reason: OPEN_STEP_STATUSES.has(blocking.status) ? 'step-open' : 'step-not-completed',
-    };
-  }
+    /*
+     * One condition, checked once. Anything other than `completed` means the run is not sitting at a
+     * settled position: open statuses are mid-flight, and failed or expired ones are the end of the
+     * line. Telling the two apart in the reason is for the caller's logs; neither advances.
+     */
+    const blocking = steps.find((step) => step.status !== 'completed');
+    if (blocking) {
+      return {
+        advanced: false,
+        reason: OPEN_STEP_STATUSES.has(blocking.status) ? 'step-open' : 'step-not-completed',
+      };
+    }
 
-  const from = stepId ?? (await resumePoint(runId));
-  if (!from) return { advanced: false, reason: 'no-resume-point' };
+    const latest = steps[0];
+    if (!latest) return { advanced: false, reason: 'no-resume-point' };
+    if (stepId !== undefined && stepId !== latest.stepId) {
+      return { advanced: false, reason: 'stale-step' };
+    }
+    if (!getStepTypeDescriptor(latest.stepType).canSuspend) {
+      return { advanced: false, reason: 'no-resume-point' };
+    }
 
-  const outcome = await playbookEngine.resume({
-    runId,
-    graph: row.graph,
-    projectName: row.project,
-    initiatorUserId: row.initiatorUserId,
-    stepId: from,
+    const outcome = await playbookEngine.resume({
+      runId,
+      graph: row.graph,
+      projectName: row.project,
+      initiatorUserId: row.initiatorUserId,
+      stepId: latest.stepId,
+    });
+
+    return applyEngineOutcome(runId, outcome);
   });
-
-  return applyEngineOutcome(runId, outcome);
+  return result ?? { advanced: false, reason: 'run-busy' };
 }
 
 /**

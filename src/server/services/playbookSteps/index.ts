@@ -23,6 +23,9 @@ import { executeJoinStep } from './joinAdapter';
 import { executeForeachStep, executeUntilStep } from './loopAdapters';
 import { executeBuildStep } from './buildAdapter';
 import { executeConnectorStep } from './connectorAdapter';
+import { executeIngestDocumentsStep } from './ingestDocumentsAdapter';
+import { executeDeterministicVerifyStep } from './deterministicVerifyAdapter';
+import { executeExportTemplateStep } from './exportTemplateAdapter';
 import { getUserPermissions } from '../rbacService';
 import { isSuperAdminUserId } from '../../utils/superAdminUser';
 import { parseStepInput } from './descriptorValidation';
@@ -50,6 +53,9 @@ const ADAPTERS: Readonly<Record<string, PlaybookStepAdapter>> = {
   foreach: executeForeachStep,
   until: executeUntilStep,
   build: executeBuildStep,
+  'ingest-documents': executeIngestDocumentsStep,
+  'deterministic-verify': executeDeterministicVerifyStep,
+  'export-template': executeExportTemplateStep,
 };
 
 /** The step types that can actually be executed. Compared against the registry by a test. */

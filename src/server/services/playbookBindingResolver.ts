@@ -97,6 +97,11 @@ function resolveUnknown(value: unknown, context: PlaybookBindingContext): unknow
   return value;
 }
 
+function formatEmbeddedBinding(bound: unknown): string {
+  if (bound == null) return '';
+  return typeof bound === 'object' ? JSON.stringify(bound) : String(bound);
+}
+
 function resolveString(value: string, context: PlaybookBindingContext): unknown {
   const trimmed = value.trim();
   const full = trimmed.match(/^\$\{([^}]+)\}$/);
@@ -109,17 +114,14 @@ function resolveString(value: string, context: PlaybookBindingContext): unknown 
     const [namespace, ...rest] = body.split('.');
     const path = rest.join('.');
     if (namespace === 'input' && INPUT_PATH.test(path)) {
-      const bound = context.input[path];
-      return bound == null ? '' : String(bound);
+      return formatEmbeddedBinding(context.input[path]);
     }
     if (namespace === 'steps' && ARM_PATH.test(path)) {
-      const bound = lookupArm(path, context);
-      return bound == null ? '' : String(bound);
+      return formatEmbeddedBinding(lookupArm(path, context));
     }
     if (namespace === 'steps' && STEP_PATH.test(path)) {
       const [stepId, field] = path.split('.');
-      const bound = context.steps[stepId]?.[field];
-      return bound == null ? '' : String(bound);
+      return formatEmbeddedBinding(context.steps[stepId]?.[field]);
     }
     // Leftover `${` in agent text is not a Playbook binding.
     return match;

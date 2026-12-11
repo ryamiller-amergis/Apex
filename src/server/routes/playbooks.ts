@@ -156,12 +156,30 @@ import {
   archiveSharedTemplate,
   sharePlaybookAsTemplate,
 } from '../services/playbookSharedTemplateService';
+import multer from 'multer';
 import {
   getPlaybookStepOutput,
   PlaybookStepOutputNotFoundError,
   type PlaybookOutputPart,
 } from '../services/playbookStepOutputService';
+import {
+  PLAYBOOK_INTAKE_MAX_FILE_BYTES,
+  PLAYBOOK_INTAKE_MAX_FILES,
+  PlaybookExportArtifactIntegrityError,
+  PlaybookExportArtifactNotFoundError,
+  PlaybookFileInputError,
+  resolvePlaybookStepExportArtifact,
+  stagePlaybookIntakeFiles,
+} from '../services/playbookFileService';
 import playbookTriggersRouter from './playbookTriggers';
+
+const intakeUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: PLAYBOOK_INTAKE_MAX_FILE_BYTES,
+    files: PLAYBOOK_INTAKE_MAX_FILES,
+  },
+});
 
 // Express 4 leaves a request open when an async handler throws. Forwarding the error lets the
 // app's error middleware answer it, so no Playbook route can hang on an error it forgot to map.
@@ -1286,6 +1304,86 @@ router.get(
       throw error;
     }
   }
+);
+
+router.get(
+  '/runs/:runId/steps/:stepRunId/artifact',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      const artifact = await resolvePlaybookStepExportArtifact({
+        project,
+        runId: req.params.runId,
+        stepRunId: req.params.stepRunId,
+      });
+      const safeHeaderName = artifact.fileName.replace(/["\\\r\n]/g, '_');
+      res.setHeader('Content-Type', artifact.contentType);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${safeHeaderName}"; filename*=UTF-8''${encodeURIComponent(artifact.fileName)}`,
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Length', String(artifact.sizeBytes));
+      res.send(artifact.buffer);
+    } catch (error) {
+      if (error instanceof PlaybookExportArtifactNotFoundError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      if (error instanceof PlaybookExportArtifactIntegrityError) {
+        res.status(409).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+  }
+);
+
+router.post(
+  '/intake-files',
+  requirePermission('playbooks:run'),
+  (req: Request, res: Response, next: NextFunction): void => {
+    intakeUpload.array('files', PLAYBOOK_INTAKE_MAX_FILES)(req, res, (uploadErr: unknown) => {
+      if (uploadErr) {
+        if (uploadErr instanceof multer.MulterError && uploadErr.code === 'LIMIT_FILE_SIZE') {
+          res.status(413).json({
+            error: `Each file can be up to ${Math.round(PLAYBOOK_INTAKE_MAX_FILE_BYTES / (1024 * 1024))} MB.`,
+          });
+          return;
+        }
+        if (uploadErr instanceof multer.MulterError && uploadErr.code === 'LIMIT_FILE_COUNT') {
+          res.status(400).json({
+            error: `Upload at most ${PLAYBOOK_INTAKE_MAX_FILES} files per run.`,
+          });
+          return;
+        }
+        res.status(400).json({ error: 'Invalid file upload.' });
+        return;
+      }
+
+      const project = resolveRequestProject(req)!;
+      const uploaded = Array.isArray(req.files) ? req.files : [];
+      stagePlaybookIntakeFiles({
+        project,
+        files: uploaded.map((file) => ({
+          originalName: file.originalname,
+          buffer: file.buffer,
+          mimeType: file.mimetype,
+        })),
+      })
+        .then((result) => {
+          res.status(201).json(result);
+        })
+        .catch((error: unknown) => {
+          if (error instanceof PlaybookFileInputError) {
+            res.status(400).json({ error: error.message });
+            return;
+          }
+          next(error);
+        });
+    });
+  },
 );
 
 router.get(

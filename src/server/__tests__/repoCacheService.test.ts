@@ -133,6 +133,18 @@ describe('repoCacheService', () => {
     );
   });
 
+  it('honors a cross-project ADO project/repository value', () => {
+    const remote = resolveGitRemote(
+      'ado',
+      'Proposals',
+      'Department-Harness/harness-proposals',
+    );
+
+    expect(remote.url).toBe(
+      'https://dev.azure.com/amergis/Department-Harness/_git/harness-proposals',
+    );
+  });
+
   it('uses GITHUB_ORG instead of the Apex product project as GitHub owner', () => {
     const remote = resolveGitRemote('github', 'Apex', 'Apex');
 

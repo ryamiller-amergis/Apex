@@ -67,6 +67,15 @@ export function playbookStepNeedsAzureCli(
   return Boolean(policy?.capabilities.includes('azure-cli')) || investigationSkill;
 }
 
+/** True when a Playbook agent step opts into `.cursor/rules` / `AGENTS.md` from its harness repo. */
+export function playbookStepNeedsProjectRules(
+  snapshot: Readonly<Pick<ExecutionSnapshot, 'playbookAgentPolicy'>>,
+): boolean {
+  const rawPolicy: unknown = snapshot.playbookAgentPolicy;
+  const policy = rawPolicy && isPlaybookAgentRunPolicy(rawPolicy) ? rawPolicy : undefined;
+  return Boolean(policy?.capabilities.includes('project-rules'));
+}
+
 /**
  * Pure App Service option builder for interactive turns (`v2-worker-no-policy`).
  */
@@ -98,10 +107,11 @@ export function deriveWorkerCursorExecutionFields(
   const policy = rawPolicy && isPlaybookAgentRunPolicy(rawPolicy) ? rawPolicy : undefined;
   const enforcing = policy?.enforcement === 'enforce';
   const shellAllowed = !enforcing || playbookStepNeedsAzureCli(snapshot);
+  const projectRulesAllowed = !enforcing || playbookStepNeedsProjectRules(snapshot);
   return {
     toolAllowlist: null,
     disallowedTools: shellAllowed ? [] : ['shell'],
-    settingSources: enforcing ? [] : ['project'],
+    settingSources: projectRulesAllowed ? ['project'] : [],
     sandbox: { enabled: false },
   };
 }

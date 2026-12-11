@@ -67,6 +67,7 @@ const branchCache = makeCache<string[]>();
 const skillListCache = makeCache<SkillEntry[]>();
 const skillDetailCache = makeCache<SkillDetail>();
 const fileContentCache = makeCache<string>();
+const fileBufferCache = makeCache<Buffer>();
 const codeSearchCache = makeCache<CodeSearchResult[]>();
 let activeCodeSearch: {
   key: string;
@@ -163,7 +164,7 @@ async function ghFetch<T>(path: string, textMatchAccept = false): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function ghFetchRaw(path: string): Promise<string> {
+async function ghFetchRawBuffer(path: string): Promise<Buffer> {
   const token = getToken();
   const url = path.startsWith('http') ? path : `${GITHUB_API}${path}`;
   const response = await fetch(url, {
@@ -180,7 +181,12 @@ async function ghFetchRaw(path: string): Promise<string> {
       `GitHub API ${response.status} ${response.statusText}: ${body}`.trim()
     );
   }
-  return response.text();
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function ghFetchRaw(path: string): Promise<string> {
+  const buf = await ghFetchRawBuffer(path);
+  return buf.toString('utf-8');
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -548,6 +554,34 @@ export async function getSkillFile(
   return content;
 }
 
+export async function getSkillFileBuffer(
+  repo: string,
+  filePath: string,
+  branch?: string,
+  org?: string
+): Promise<Buffer> {
+  const resolvedOrg = org || getDefaultOrg();
+  if (!resolvedOrg) throw new Error('GitHub org is required');
+
+  const resolvedBranch = branch || 'main';
+  const normalizedPath = filePath.startsWith('/')
+    ? filePath.slice(1)
+    : filePath;
+  const cacheKey = `filebuf:${resolvedOrg}:${repo}:${normalizedPath}:${resolvedBranch}`;
+  const cached = fileBufferCache.get(cacheKey);
+  if (cached) return Buffer.from(cached);
+
+  const encodedPath = normalizedPath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  const content = await ghFetchRawBuffer(
+    `/repos/${encodeURIComponent(resolvedOrg)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(resolvedBranch)}`
+  );
+  fileBufferCache.set(cacheKey, content);
+  return Buffer.from(content);
+}
+
 export interface RepoFileEntry {
   path: string;
   name: string;
@@ -687,12 +721,14 @@ export function invalidateCache(org?: string, repo?: string) {
     skillListCache.invalidate(`skills:${resolvedOrg}:${repo}`);
     skillDetailCache.invalidate(`detail:${resolvedOrg}:${repo}`);
     fileContentCache.invalidate(`file:${resolvedOrg}:${repo}`);
+    fileBufferCache.invalidate(`filebuf:${resolvedOrg}:${repo}`);
     codeSearchCache.invalidate(`codesearch:${resolvedOrg}:${repo}`);
   } else if (resolvedOrg) {
     repoCache.invalidate(`repos:${resolvedOrg}`);
     skillListCache.invalidate(`skills:${resolvedOrg}`);
     skillDetailCache.invalidate(`detail:${resolvedOrg}`);
     fileContentCache.invalidate(`file:${resolvedOrg}`);
+    fileBufferCache.invalidate(`filebuf:${resolvedOrg}`);
     codeSearchCache.invalidate(`codesearch:${resolvedOrg}`);
   } else {
     repoCache.invalidate('repos:');

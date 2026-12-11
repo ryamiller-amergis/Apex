@@ -5,6 +5,7 @@ export const PLAYBOOK_CAPABILITIES = [
   'repository-write',
   'network-read',
   'azure-cli',
+  'project-rules',
   'external-write',
   'secret-use',
   'browser-use',
