@@ -938,9 +938,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 20px;
   margin: 0 0 8px;
   color: var(--text-secondary);
   font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .activitySpinner {

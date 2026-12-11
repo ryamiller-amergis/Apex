@@ -75,7 +75,7 @@ const CMD_ID_1 = '40000000-0000-4000-8000-000000000101';
 const CMD_ID_2 = '40000000-0000-4000-8000-000000000102';
 const RUN_ID_1 = '30000000-0000-4000-8000-000000000301';
 
-/** Representative pre-release (legacy) kickoff shapes for all 13 harness areas. */
+/** Representative pre-release (legacy) kickoff shapes for all 14 harness areas. */
 const LEGACY_KICKOFF_BY_AREA: Record<HarnessAreaId, ChatThreadKickoff> = {
   'agent-home': {
     project: 'Apex',
@@ -126,6 +126,12 @@ const LEGACY_KICKOFF_BY_AREA: Record<HarnessAreaId, ChatThreadKickoff> = {
     branch: 'main',
     askApex: true,
     skillPath: '.cursor/skills/app-knowledge/SKILL.md',
+  },
+  'my-work-item': {
+    project: 'Apex',
+    repo: 'AI-Pilot',
+    branch: 'main',
+    myWorkItem: { kind: 'ado', workItemId: 42 },
   },
   'calendar-work-item': {
     project: 'Apex',

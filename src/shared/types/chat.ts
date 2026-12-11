@@ -108,6 +108,8 @@ export interface ChatThreadKickoff {
   calendarSelectedWorkItemIds?: number[];
   /** Calendar assistant: session ID in work_item_assistant_sessions */
   calendarAssistantSessionId?: string;
+  /** My Work item chat: the row this thread is about. Set server-side only. */
+  myWorkItem?: import('./devWorkbench').MyWorkItemChatRef;
   /** QA Lab Ask Apex: the one ADO test suite this thread may change */
   qaLabSuiteId?: string;
   /** Server-set: the thread backs an Ask Apex panel session and stays out of Home history. */

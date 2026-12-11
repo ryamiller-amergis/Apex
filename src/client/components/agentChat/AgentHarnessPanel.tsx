@@ -195,6 +195,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
 }) => {
   const [internalDraft, setInternalDraft] = useState('');
   const [steerPending, setSteerPending] = useState(false);
+  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const awaitingSteerReceiptRef = useRef(false);
   const receiptBeforeSteerRef = useRef<HarnessReceiptView | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
@@ -252,7 +253,17 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   }, [lastReceipt, clearDraft]);
 
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+    if (isWorking) {
+      setTurnStartedAt((prev) => prev ?? Date.now());
+    } else {
+      setTurnStartedAt(null);
+    }
+  }, [isWorking]);
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView?.({
+      behavior: streamingText ? 'auto' : 'smooth',
+    });
   }, [transcriptItems.length, streamingText, isWorking]);
 
   const handleDraftChange = useCallback(
@@ -424,6 +435,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
       progressPhase={session.isRetrying ? null : (session.progressPhase ?? null)}
       toolProgress={session.isRetrying ? [] : toolProgress}
       fallbackLabel={fallbackProgressLabel}
+      turnStartedAt={turnStartedAt}
       testIdPrefix={testIdPrefix}
       testIds={{
         root: streamingTestId,

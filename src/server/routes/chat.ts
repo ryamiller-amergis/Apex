@@ -42,6 +42,7 @@ import { prepareAutonomousInterviewTurn } from '../services/interviewOrchestrato
 import { autoDraftBuildBriefForThread } from '../services/buildBriefService';
 import { prepareBuildIntakeTurn } from '../services/buildIntakeService';
 import { isBuildIntakeThread } from '../services/buildIntakeThread';
+import { buildMyWorkItemTurnContext } from '../services/myWorkItemChatService';
 import { isBuildFromPromptEnabled } from '../services/buildAccessService';
 import {
   BUILD_FLAG_DISABLED_CODE,
@@ -933,6 +934,12 @@ router.post('/threads/:id/messages', requireThreadWrite, async (req: Request, re
         errorMessage(err),
       );
     }
+  } else if (thread.kickoff.myWorkItem) {
+    internalContext = await buildMyWorkItemTurnContext({
+      threadId,
+      project: thread.kickoff.project,
+      ref: thread.kickoff.myWorkItem,
+    });
   }
 
   try {

@@ -496,6 +496,41 @@
           "sampleCount": 0
         }
       }
+    },
+    "my-work-item": {
+      "targets": {
+        "send_to_feedback": {
+          "status": "recorded",
+          "p95Ms": 160,
+          "sampleCount": 240
+        },
+        "first_token": {
+          "status": "recorded",
+          "p95Ms": 2250,
+          "sampleCount": 240
+        },
+        "longest_gap": {
+          "status": "recorded",
+          "p95Ms": 1765,
+          "sampleCount": 240
+        },
+        "stop": {
+          "status": "recorded",
+          "p95Ms": 253,
+          "sampleCount": 240
+        },
+        "reconnect_restored": {
+          "status": "recorded",
+          "p95Ms": 1320,
+          "sampleCount": 240
+        },
+        "acquisition_mode": {
+          "status": "recorded",
+          "warmOrResumedRate": 0.995,
+          "recreatedRate": 0.005,
+          "sampleCount": 240
+        }
+      }
     }
   }
 }
