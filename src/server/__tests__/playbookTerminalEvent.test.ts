@@ -373,7 +373,7 @@ describe('Agent task with an interactive Skill — a finished chat turn does not
     selectWhere.mockResolvedValue([
       { id: STEP_RUN_ID, runId: RUN_ID, stepId: STEP_ID, stepType: 'cursor-agent', status: 'suspended', outputInline },
     ]);
-    recordInteractiveTurnFinished.mockResolvedValue(true);
+    recordInteractiveTurnFinished.mockResolvedValue('recorded');
   }
 
   it('records the turn and leaves the run where it is when the turn completed', async () => {
@@ -404,6 +404,16 @@ describe('Agent task with an interactive Skill — a finished chat turn does not
       expect.objectContaining({ failedReason: expect.stringContaining('failed') }),
     );
     expect(failStepRun).not.toHaveBeenCalled();
+    expect(resumeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('advances only when the callback won the proposal handoff', async () => {
+    chatStepIs({ ...draft, handoffToGate: 'approve' });
+    recordInteractiveTurnFinished.mockResolvedValueOnce('handed-off').mockResolvedValueOnce('stale');
+    await expect(handleTerminalAgentRunEvent(event('completed'))).resolves.toMatchObject({ handled: 'resumed' });
+    await expect(handleTerminalAgentRunEvent(event('completed'))).resolves.toMatchObject({ handled: 'already-moved' });
+    expect(advanceRun).toHaveBeenCalledTimes(1);
+    expect(advanceRun).toHaveBeenCalledWith(RUN_ID, STEP_ID);
     expect(resumeStepRun).not.toHaveBeenCalled();
   });
 

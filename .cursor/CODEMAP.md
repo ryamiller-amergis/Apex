@@ -16,6 +16,7 @@ Jest + Testing Library, Playwright E2E, Terraform on Azure.
 - `tests/integration/`: `*.integration.test.ts`, run with `jest.config.integration.js`.
 - `foundation-skills/`: packaged skills library (`foundation-skills/catalog.json`, `foundation-skills/foundation/`, `foundation-skills/adapters/`); published by `.github/workflows/publish-apex-skills.yml`. `foundation-skills/starters/react-mui-express/` = build starter templates, copied by hand.
 - `foundation-skills/foundation/`: Skills an Agent task can run. The picker reads this folder; deploy copies it with the server build.
+- `agent-skills/`: pinned engineering kit in `agent-skills/skills/`, Apex intake in `agent-skills/apex/requirement-issue-intake/SKILL.md`, and requirement-to-PR instructions in `agent-skills/README.md`.
 - `templates/full-stack-express/`: isolated pnpm workspace starter (own lockfile and toolchain; not part of the Apex root workspace).
 - `templates/full-stack-express/apps/api/src/persistence/`: the starter's own `app_users` table (UUID key) and store; unrelated to Apex's `app_users` in `src/server/db/schema.ts`.
 - `runners/`: container workers, one Dockerfile each: `runners/ai-runs/`, `runners/ai-runs-interactive/`, `runners/repo-read-service/`. Local Dapr components: `runners/ai-runs-interactive/dapr/`.
@@ -43,7 +44,7 @@ Jest + Testing Library, Playwright E2E, Terraform on Azure.
 - `src/server/mcp/`: MCP servers Apex exposes: `src/server/mcp/ado/`, `src/server/mcp/github/`, `src/server/mcp/maxview/`,
   `src/server/mcp/calendarAssistant/`, `src/server/mcp/mcpServers/`, `src/server/mcp/board/`.
 - `src/server/utils/` (`src/server/utils/dataDir.ts` = persistent data root), `src/server/skills/`, `src/server/assets/`, `src/server/types/`.
-- `src/server/playbookTemplates/`: shipped Playbook templates (`src/server/playbookTemplates/catalog.json`, `src/server/playbookTemplates/interview.json`, `src/server/playbookTemplates/design-doc-validation.json`, `src/server/playbookTemplates/build-from-prompt.json`).
+- `src/server/playbookTemplates/`: shipped Playbook templates (`src/server/playbookTemplates/catalog.json`, `src/server/playbookTemplates/interview.json`, `src/server/playbookTemplates/design-doc-validation.json`, `src/server/playbookTemplates/build-from-prompt.json`, `src/server/playbookTemplates/agent-skills-to-pr.json`).
 - `src/server/fixtures/`: server-only test fixtures (`src/server/fixtures/chatHarness/recordedStreams.ts`).
 - `src/server/__tests__/`: all server unit tests, one flat folder.
 

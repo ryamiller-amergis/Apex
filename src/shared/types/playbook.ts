@@ -560,22 +560,46 @@ export interface CursorAgentStepConfig {
   deadlineMs?: number;
   /** Existing validation thread to enqueue onto instead of creating one. */
   threadId?: string;
-  /** Required when the Skill is interactive: the person who chats with the agent and approves. */
+  /** Immediate approval-gate node id. The initiator chats; only the gate asks for approval. */
+  handoffToGate?: string;
+  /** Execution mode for a node that needs to run an upstream Skill without changing its metadata. */
+  agentMode?: 'interactive' | 'autonomous';
+  /** Typed proposal for an interactive task. Defaults to the Skill's output kind. */
+  proposalKind?: 'github-issues@1' | 'delivery-documents@1';
+  /** The run initiator chats, requests revisions, and approves the result in this step. */
+  reviewByInitiator?: boolean;
+  /** Required for interactive tasks without a handoff: the person who chats and approves. */
   assigneeUserId?: string;
   assigneeEmail?: string;
 }
 
-export interface CloudAgentStepConfig {
+interface CloudAgentStepOptions {
+  /** Overrides the project's default Cloud Agent model for this node. */
+  model?: string;
+  deadlineMs?: number;
+}
+
+export type CloudAgentStepConfig = CloudAgentStepOptions & ({
+  /** Existing graphs infer an Azure DevOps work item when no source is set. */
+  source?: undefined;
   workItemId?: number | string;
   workItemSource?: 'automatic' | 'manual';
   workItemType?: string;
   state?: string;
   tags?: string;
   prompt?: string;
-  /** Overrides the project's default Cloud Agent model for this node. */
-  model?: string;
-  deadlineMs?: number;
-}
+} | {
+  /** Always uses the project's default GitHub repository and cloud agent merge branch. */
+  source: 'github-issue';
+  issueNumber: number | string;
+  /** The issue read when the run started, if available. */
+  issueUrl?: string;
+  /** The approved specification and implementation plan, usually bound from earlier steps. */
+  prompt: string;
+  /** Reviewed Markdown files, bound from the spec and planning steps as JSON packages. */
+  specification?: string;
+  implementationPlan?: string;
+});
 
 export interface ApprovalGateStepConfig {
   /** Overrides the descriptor's 48-hour default for this step only. */

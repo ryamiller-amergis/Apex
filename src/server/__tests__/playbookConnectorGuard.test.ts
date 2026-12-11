@@ -26,6 +26,7 @@ describe('connector write operations and the approval gate', () => {
     ['github', 'create-pull-request'],
     ['github', 'update-pull-request'],
     ['github', 'create-issue'],
+    ['github', 'create-issue-set'],
     ['github', 'update-issue'],
     ['github', 'post-comment'],
     ['github', 'dispatch-workflow'],

@@ -127,6 +127,8 @@ export interface EnqueueAgentRunInput {
   buildTaskId?: string | null;
   workflowClass?: AgentRunWorkflowClass | null;
   executor?: { insert: typeof db.insert };
+  /** A transaction owner can publish the queued event only after commit, never on rollback. */
+  afterCommit?: (publishQueued: () => Promise<void>) => void;
 }
 
 export interface TransitionOptions {
@@ -395,6 +397,9 @@ export async function enqueue(input: EnqueueAgentRunInput): Promise<{ runId: str
             ...(input.snapshot.cloudAgent.delivery
               ? { delivery: input.snapshot.cloudAgent.delivery }
               : {}),
+            ...(input.snapshot.cloudAgent.cursorCredential === 'github-playbook-service'
+              ? { cursorCredential: input.snapshot.cloudAgent.cursorCredential }
+              : {}),
             ...(input.snapshot.cloudAgent.opensPullRequest === true
               ? { opensPullRequest: true as const }
               : {}),
@@ -496,7 +501,9 @@ export async function enqueue(input: EnqueueAgentRunInput): Promise<{ runId: str
     toStatus: 'queued',
     dispatchMessageId: null,
   });
-  await publishQueuedEvent(runId, input.threadId, lane, nowIso);
+  const publishQueued = () => publishQueuedEvent(runId, input.threadId, lane, nowIso);
+  if (input.afterCommit) input.afterCommit(publishQueued);
+  else await publishQueued();
 
   if (lane === 'background') {
     await attemptAdmission('enqueue', {

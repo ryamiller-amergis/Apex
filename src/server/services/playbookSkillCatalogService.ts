@@ -1,6 +1,6 @@
 /**
- * Skills an Agent task step can name. The list is `foundation-skills/foundation/<name>/SKILL.md`,
- * the same folder end users install from. A capability list is optional and only adds extras such
+ * Skills an Agent task step can name, from the Apex foundation and the vendored engineering kit.
+ * A capability list is optional and only adds extras such
  * as Azure CLI. An unknown capability name stays unavailable.
  */
 import fs from 'node:fs/promises';
@@ -12,17 +12,19 @@ import {
 } from './playbookExecutionCapabilityService';
 import { declaredSkillType } from './playbookSkillFrontmatter';
 
-const SKILLS_DIR = path.join('foundation-skills', 'foundation');
+const FOUNDATION = 'foundation-skills/foundation';
+const ENGINEERING_KIT = 'agent-skills/skills';
+const KIT_ADAPTERS = 'agent-skills/apex';
 /** Moved into a project library. Still on disk so already published Playbooks can read it. */
 const HIDDEN_FROM_BASE = new Set(['maxview-incident-investigation']);
 const CACHE_TTL_MS = 60 * 1000;
 
-/** Where a deployed or local process may find `foundation-skills/foundation`. */
-export async function resolvePlaybookSkillsDir(): Promise<string | null> {
+/** Where a deployed or local process may find a packaged skill directory. */
+export async function resolvePlaybookSkillsDir(directory = FOUNDATION): Promise<string | null> {
   const candidates = [
-    path.resolve(process.cwd(), SKILLS_DIR),
-    path.resolve(__dirname, '..', '..', '..', SKILLS_DIR),
-    path.resolve(__dirname, '..', '..', SKILLS_DIR),
+    path.resolve(process.cwd(), directory),
+    path.resolve(__dirname, '..', '..', '..', directory),
+    path.resolve(__dirname, '..', '..', directory),
   ];
   for (const candidate of candidates) {
     try {
@@ -75,9 +77,8 @@ export function describePlaybookSkill(relativePath: string, content: string): Pl
   };
 }
 
-export async function listPlaybookSkillOptions(): Promise<PlaybookSkillOption[]> {
-  if (cache && cache.expiresAt > Date.now()) return cache.skills;
-  const root = await resolvePlaybookSkillsDir();
+async function skillsFrom(directory: string): Promise<PlaybookSkillOption[]> {
+  const root = await resolvePlaybookSkillsDir(directory);
   if (!root) return [];
   let entries: string[] = [];
   try {
@@ -89,7 +90,7 @@ export async function listPlaybookSkillOptions(): Promise<PlaybookSkillOption[]>
   }
   const skills: PlaybookSkillOption[] = [];
   for (const folder of entries) {
-    const relativePath = `${SKILLS_DIR.split(path.sep).join('/')}/${folder}/SKILL.md`;
+    const relativePath = `${directory}/${folder}/SKILL.md`;
     try {
       const content = await fs.readFile(path.join(root, folder, 'SKILL.md'), 'utf8');
       skills.push(describePlaybookSkill(relativePath, content));
@@ -97,6 +98,12 @@ export async function listPlaybookSkillOptions(): Promise<PlaybookSkillOption[]>
       // A folder without SKILL.md is not a Skill.
     }
   }
+  return skills;
+}
+
+export async function listPlaybookSkillOptions(): Promise<PlaybookSkillOption[]> {
+  if (cache && cache.expiresAt > Date.now()) return cache.skills;
+  const skills = (await Promise.all([FOUNDATION, ENGINEERING_KIT, KIT_ADAPTERS].map(skillsFrom))).flat();
   skills.sort((a, b) => Number(b.runnable) - Number(a.runnable) || a.name.localeCompare(b.name));
   cache = { expiresAt: Date.now() + CACHE_TTL_MS, skills };
   return skills;

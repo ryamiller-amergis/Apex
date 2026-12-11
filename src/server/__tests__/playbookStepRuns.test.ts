@@ -80,7 +80,7 @@ jest.mock('../db/drizzle', () => {
   };
 });
 
-import { failStepRun, failStepRunForHuman } from '../services/playbookSteps/stepRuns';
+import { failStepRun, failStepRunForHuman, resumeStepRun } from '../services/playbookSteps/stepRuns';
 import {
   PLAYBOOK_RUN_STATUSES,
   PLAYBOOK_STEP_RUN_OPEN_STATUSES,
@@ -183,6 +183,21 @@ describe('S6 — failStepRunForHuman parks the step and suspends its run', () =>
 });
 
 describe('S6 — the two moves are one transaction', () => {
+  it('completes only the active intake turn and wakes its run in one transaction', async () => {
+    await expect(resumeStepRun({ stepRunId: STEP_RUN_ID, expectedTurnRunId: 'turn-2', output: { output: 'draft' } }))
+      .resolves.toBe(true);
+    expect(sqlTerms(stepWrite().where)).toEqual(expect.arrayContaining(['suspended', 'agent_run_id', 'turn-2']));
+    expect(stepWrite().set).toMatchObject({ status: 'completed', agentRunId: null, outputInline: { output: 'draft' } });
+    expect(runWrite()?.set.status).toBe('running');
+    expect(writes.map(w => w.handle)).toEqual(['tx', 'tx']);
+  });
+
+  it('does not wake the run when the intake turn no longer matches', async () => {
+    stepUpdateResult.mockResolvedValue([]);
+    await expect(resumeStepRun({ stepRunId: STEP_RUN_ID, expectedTurnRunId: 'stale' })).resolves.toBe(false);
+    expect(runWrite()).toBeUndefined();
+  });
+
   it('writes both through the transaction handle and neither around it', async () => {
     await failStepRunForHuman({ stepRunId: STEP_RUN_ID, reason: REASON });
 

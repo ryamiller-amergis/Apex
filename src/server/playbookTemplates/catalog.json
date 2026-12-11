@@ -38,6 +38,19 @@
       "requiredPermissions": ["playbooks:author", "builds:run"],
       "installPolicy": "one-per-project",
       "estimatedCostBand": "medium"
+    },
+    {
+      "templateKey": "agent-skills-to-pr",
+      "templateVersion": 5,
+      "displayName": "Agent Skills: Requirement to PR",
+      "summary": "Describe a change in plain language. Review the issues, spec, and technical plan. Apex automates QA and verifies the approved documents in the pull request.",
+      "category": "build",
+      "tags": ["agent-skills", "github", "development", "pull-request"],
+      "graphFile": "agent-skills-to-pr.json",
+      "requiredFlags": [],
+      "requiredPermissions": ["playbooks:author", "playbooks:run"],
+      "installPolicy": "one-per-project",
+      "estimatedCostBand": "high"
     }
   ]
 }

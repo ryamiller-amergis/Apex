@@ -296,6 +296,17 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         ],
       },
       {
+        id: 'get-pull-request-review-input',
+        label: 'Get pull request review input',
+        description: 'The description, diff, and available checks for a GitHub pull request revision. Verifies approved documents when provided.',
+        access: 'read',
+        fields: [
+          { key: 'pullRequestUrl', label: 'Pull request URL', required: true, hint: 'https://github.com/owner/repo/pull/123' },
+          { key: 'specification', label: 'Approved specification', hint: 'Bind the approved specification document package.' },
+          { key: 'implementationPlan', label: 'Approved implementation plan', hint: 'Bind the approved implementation plan document package.' },
+        ],
+      },
+      {
         id: 'list-issues',
         label: 'List or search issues',
         description: 'Issues in a repository or across the organization, filtered by state, labels, or search query.',
@@ -395,6 +406,16 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
           { key: 'labels', label: 'Labels', hint: 'Comma-separated label names.' },
           { key: 'assignees', label: 'Assignees', hint: 'Comma-separated GitHub usernames.' },
         ],
+      },
+      {
+        id: 'create-issue-set',
+        label: 'Publish an issue proposal',
+        description: 'Create a primary issue and any related issues in the project’s default GitHub repository.',
+        access: 'write',
+        fields: [{
+          key: 'proposal', label: 'Issue proposal', required: true, multiline: true,
+          hint: 'JSON: {"title":"…","body":"…","children":[{"title":"…","body":"…"}]}. Omit children for a single issue; at most five.',
+        }],
       },
       {
         id: 'update-issue',

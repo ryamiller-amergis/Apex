@@ -204,6 +204,16 @@ async function start(config: Record<string, unknown>, prompt = 'Review the incid
 }
 
 describe('opening the chat', () => {
+  it('opens a gate handoff for the run initiator without a static assignee', async () => {
+    await start({ handoffToGate: 'approve' });
+    expect(createThread.mock.calls[0][0]).toBe('initiator-oid');
+    expect(getUserPermissions).toHaveBeenCalledWith('initiator-oid', PROJECT);
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({
+      outputInline: expect.objectContaining({ assigneeUserId: 'initiator-oid', handoffToGate: 'approve' }),
+    }));
+    expect(enqueue.mock.calls[0][0].snapshot.playbookAgentPolicy.capabilities).toEqual(['repository-read', 'network-read']);
+  });
+
   it('opens a thread owned by the assignee, parks the step on it, and tells the assignee', async () => {
     const outcome = await start({ assigneeUserId: ASSIGNEE });
 
@@ -642,7 +652,7 @@ describe('a finished turn', () => {
       threadId: 'thread-1',
     });
 
-    expect(recorded).toBe(true);
+    expect(recorded).toBe('recorded');
     expect(updateSet).toHaveBeenCalledWith(
       expect.objectContaining({
         agentRunId: null,
@@ -682,6 +692,55 @@ describe('a finished turn', () => {
         }),
       }),
     );
+  });
+
+  it('hands a valid structured proposal to the gate without approving it or publishing a manual approval draft', async () => {
+    selectRows.mockResolvedValue([{ outputInline: blankDraft({ kind: 'decision@1', handoffToGate: 'approve' }) }]);
+    const json = '{"title":"Improve exports","body":"Add a CSV option."}';
+    const reportMd = `Proposed issue:\n\`\`\`json\n${json}\n\`\`\``;
+    readV2ScorecardFiles.mockResolvedValue({ reply: `${reportMd}\nREADY FOR APPROVAL` });
+    const finish = () => recordInteractiveTurnFinished({ stepRunId: 's1', agentRunId: 'turn1' });
+    await expect(finish()).resolves.toBe('handed-off');
+    expect(resumeStepRun).toHaveBeenCalledWith({
+      stepRunId: 's1', expectedTurnRunId: 'turn1',
+      output: { threadId: 'thread-1', completedAt: expect.any(String), output: json, reportMd },
+    });
+    expect(updateSet).not.toHaveBeenCalled();
+    resumeStepRun.mockResolvedValueOnce(false);
+    await expect(finish()).resolves.toBe('stale');
+  });
+
+  it.each([
+    ['What should the issue cover?', null],
+    ['Incomplete.\nREADY FOR APPROVAL', 'final json block'],
+    ['```json\n[]\n```\nREADY FOR APPROVAL', 'must be an object'],
+  ])('leaves intake open for a question or invalid proposal: %s', async (text, reason) => {
+    selectRows.mockResolvedValue([{ outputInline: blankDraft({ kind: 'decision@1', handoffToGate: 'approve' }) }]);
+    getThread.mockResolvedValue(agentReply(text!));
+    await expect(recordInteractiveTurnFinished({ stepRunId: 's1', agentRunId: 'turn1' })).resolves.toBe('recorded');
+    expect(resumeStepRun).not.toHaveBeenCalled();
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({
+      agentRunId: null, outputInline: expect.objectContaining({
+        proposalOk: false, proposalReason: reason ? expect.stringContaining(reason) : null,
+      }),
+    }));
+  });
+
+  it('does not hand off an older proposal if the current turn left no reply', async () => {
+    selectRows.mockResolvedValue([{ outputInline: blankDraft({ handoffToGate: 'approve' }) }]);
+    getThread.mockResolvedValue({ messages: [
+      { role: 'agent', text: 'Old draft.\nREADY FOR APPROVAL' }, { role: 'user', text: 'Revise this.' },
+    ] });
+    await expect(recordInteractiveTurnFinished({ stepRunId: 's1', agentRunId: 'turn1' })).resolves.toBe('recorded');
+    expect(resumeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps the turn correlation for reconciliation if the V2 manifest is not ready', async () => {
+    selectRows.mockResolvedValue([{ outputInline: blankDraft({ handoffToGate: 'approve' }) }]);
+    readV2ScorecardFiles.mockResolvedValue({ scorecard: null, reportMd: null });
+    await expect(recordInteractiveTurnFinished({ stepRunId: 's1', agentRunId: 'turn1' })).rejects.toThrow(/not available yet/);
+    expect(updateSet).not.toHaveBeenCalled();
+    expect(resumeStepRun).not.toHaveBeenCalled();
   });
 
   it('falls back to the thread when the artifact cannot be read', async () => {
@@ -809,7 +868,7 @@ describe('a finished turn', () => {
 
     await expect(
       recordInteractiveTurnFinished({ stepRunId: 'step-run-1', agentRunId: 'run-9' }),
-    ).resolves.toBe(false);
+    ).resolves.toBe('stale');
     expect(updateSet).not.toHaveBeenCalled();
   });
 
@@ -818,7 +877,7 @@ describe('a finished turn', () => {
 
     await expect(
       recordInteractiveTurnFinished({ stepRunId: 'step-run-1', agentRunId: 'run-9' }),
-    ).resolves.toBe(false);
+    ).resolves.toBe('stale');
     expect(updateSet).not.toHaveBeenCalled();
   });
 
@@ -829,13 +888,20 @@ describe('a finished turn', () => {
 
     await expect(
       recordInteractiveTurnFinished({ stepRunId: 'step-run-1', agentRunId: 'turn-run-1' }),
-    ).resolves.toBe(false);
+    ).resolves.toBe('stale');
   });
 });
 
 describe('the assignee decides', () => {
   const decide = (decision: 'approved' | 'rejected', userId = ASSIGNEE, feedback?: string) =>
     decideInteractiveProposal({ runId: 'run-1', stepRunId: 'step-run-1', userId, decision, feedback });
+
+  it.each(['approved', 'rejected'] as const)('does not accept an intake decision (%s)', async decision => {
+    selectRows.mockResolvedValue([openRow(blankDraft({ handoffToGate: 'approve', proposalText: 'draft', proposalOk: true }))]);
+    await expect(decide(decision)).rejects.toThrow(/next approval gate/);
+    expect(resumeStepRun).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
 
   it('resumes the step with the approved text, who approved, and the outcome', async () => {
     selectRows.mockResolvedValue([

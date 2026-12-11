@@ -5,8 +5,8 @@
  * parked run forward, are Mastra's job now, behind `playbookEngine/`. What stays is everything the
  * PRD makes Apex's — when a run may move at all, and the rows that record that it did.
  *
- * The rule is unchanged and is the reason this file still exists: **a run only ever moves forward
- * from a settled position**, meaning every step so far is `completed`. A step that is pending,
+ * Normally a run only moves forward from a settled position (every step so far is `completed`).
+ * Issue publication also has its own durable engine checkpoint and per-step claim. A step that is pending,
  * running or suspended means the run is mid-flight and advancing would run the step a gate exists
  * to gate; a step that failed or expired means the run is over, or is parked for a person.
  *
@@ -20,10 +20,13 @@
  * die between a step being resolved and the engine being told. `advanceStalledRuns` picks up
  * anything left settled-but-unfinished, which is why no caller here needs a retry of its own.
  */
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, exists, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { playbookDefinitionVersions, playbookRuns, playbookStepRuns } from '../db/schema';
 import * as playbookEngine from './playbookEngine';
+import { isIssueSet, issueSetRowPredicate } from './playbookSteps/issueSetExecution';
+import { isApprovalGateStepType } from './playbookSteps/registry';
+import { iterationIndex } from './playbookLoopCursor';
 import {
   PLAYBOOK_STEP_RUN_OPEN_STATUSES,
   type PlaybookGraph,
@@ -33,6 +36,7 @@ import {
 const TERMINAL_RUN_STATUSES = ['completed', 'cancelled', 'failed', 'expired'] as const;
 
 const OPEN_STEP_STATUSES: ReadonlySet<string> = new Set(PLAYBOOK_STEP_RUN_OPEN_STATUSES);
+const noLiveLease = sql<boolean>`(${playbookStepRuns.expiresAt} IS NULL OR ${playbookStepRuns.expiresAt} <= now())`;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -49,7 +53,9 @@ export type PlaybookAdvanceSkipReason =
   /** A step failed or expired. The run is over, or parked for a person to retry. */
   | 'step-not-completed'
   /** The run is settled but has no resolved step to carry on from. Nothing to tell the engine. */
-  | 'no-resume-point';
+  | 'no-resume-point'
+  /** The checkpoint is moving or the requested suspension was already resumed. */
+  | 'resume-deferred';
 
 export interface PlaybookAdvanceOutcome {
   /** True when the run moved: the engine carried it on, or it was marked completed. */
@@ -91,7 +97,11 @@ async function applyEngineOutcome(
   runId: string,
   outcome: playbookEngine.EngineOutcome
 ): Promise<PlaybookAdvanceOutcome> {
+  if (outcome.endedAs === 'deferred') {
+    return { advanced: false, reason: 'resume-deferred' };
+  }
   if (outcome.endedAs === 'failed') {
+    console.error('[playbook] Workflow execution failed:', { runId, error: outcome.error });
     await markRunFailed(runId);
     return { advanced: true, endedAs: 'failed' };
   }
@@ -194,7 +204,7 @@ export async function advanceRun(runId: string, stepId?: string): Promise<Playbo
   }
 
   const steps = await db
-    .select({ stepId: playbookStepRuns.stepId, status: playbookStepRuns.status })
+    .select({ stepId: playbookStepRuns.stepId, status: playbookStepRuns.status, noLiveLease })
     .from(playbookStepRuns)
     .where(eq(playbookStepRuns.runId, runId));
 
@@ -203,15 +213,28 @@ export async function advanceRun(runId: string, stepId?: string): Promise<Playbo
    * settled position: open statuses are mid-flight, and failed or expired ones are the end of the
    * line. Telling the two apart in the reason is for the caller's logs; neither advances.
    */
-  const blocking = steps.find((step) => step.status !== 'completed');
+  const unsettled = steps.filter(step => step.status !== 'completed');
+  const issueNode = (id: string) => {
+    const node = row.graph.nodes.find(n => n.id === iterationIndex(id).baseId);
+    return node && isIssueSet(node.stepType, node.config);
+  };
+  // A parked engine checkpoint can outlive its issue publisher. Only reclaim a running
+  // issue set with no live lease; failed_retryable waits for the explicit Retry action.
+  const abandoned = unsettled.find(step => step.status === 'running' && step.noLiveLease && issueNode(step.stepId));
+  const prepared = unsettled.find(step => step.status === 'pending' && issueNode(step.stepId));
+  // A gate may have prepared this connector's pending row for review. It is not a running
+  // publisher; resume the completed gate, never the unapproved pending connector.
+  const preparedGate = prepared && row.graph.nodes.find(n => isApprovalGateStepType(n.stepType)
+    && n.config?.gatedStepId === prepared.stepId && steps.some(s => s.stepId === n.id && s.status === 'completed'));
+  const blocking = unsettled.find(step => !(abandoned && OPEN_STEP_STATUSES.has(step.status))
+    && !(preparedGate && step === prepared));
   if (blocking) {
     return {
       advanced: false,
       reason: OPEN_STEP_STATUSES.has(blocking.status) ? 'step-open' : 'step-not-completed',
     };
   }
-
-  const from = stepId ?? (await resumePoint(runId));
+  const from = abandoned?.stepId ?? stepId ?? preparedGate?.id ?? (await resumePoint(runId));
   if (!from) return { advanced: false, reason: 'no-resume-point' };
 
   const outcome = await playbookEngine.resume({
@@ -235,16 +258,18 @@ export async function advanceRun(runId: string, stepId?: string): Promise<Playbo
  *
  * Deliberately Apex's own sweep rather than the engine's `restartAllActiveWorkflowRuns()`. A
  * blanket restart re-drives side effects, and a `cursor-agent` step re-driven blindly enqueues a
- * second agent run. This only ever resumes from a settled position, so the worst case is a no-op.
- *
- * Scoped to `running` because a `suspended` run is legitimately waiting and is the resume path's
- * business, not this one's.
+ * second agent run. Only a settled run or an abandoned issue-set checkpoint may advance.
  */
 export async function advanceStalledRuns(): Promise<number> {
+  const abandonedIssue = db.select({ id: playbookStepRuns.id }).from(playbookStepRuns).where(and(
+    eq(playbookStepRuns.runId, playbookRuns.id), issueSetRowPredicate(),
+    eq(playbookStepRuns.status, 'running'), noLiveLease,
+  ));
   const candidates = await db
     .select({ id: playbookRuns.id })
     .from(playbookRuns)
-    .where(eq(playbookRuns.status, 'running'));
+    // A parallel gate may have suspended the parent while an issue-set publisher was running.
+    .where(or(eq(playbookRuns.status, 'running'), and(eq(playbookRuns.status, 'suspended'), exists(abandonedIssue))));
 
   let advanced = 0;
   for (const candidate of candidates) {

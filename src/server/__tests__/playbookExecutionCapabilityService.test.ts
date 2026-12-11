@@ -91,6 +91,18 @@ describe('Playbook execution capability policy', () => {
     expect(policy.capabilities).toEqual(['repository-read', 'network-read', 'azure-cli']);
   });
 
+  it('only admits read tools for a gate handoff, including legacy Skills that would get a shell', () => {
+    const config = {
+      nodeId: 'draft', skillPath: 'skill.md', skillContent: skill,
+      mcpProfile: 'repository-read-only', enforce: true, readOnlyHandoff: true,
+    };
+    expect(resolvePlaybookAgentRunPolicy(config).capabilities).toEqual(['repository-read', 'network-read']);
+    expect(() => resolvePlaybookAgentRunPolicy({ ...config, skillContent: skill.replace('network-read', 'azure-cli') }))
+      .toThrow(/read-only tools/);
+    expect(() => resolvePlaybookAgentRunPolicy({ ...config, skillPath: 'maxview-incident-investigation/SKILL.md' }))
+      .toThrow(/read-only tools/);
+  });
+
   it('refuses a profile that is not read-only', () => {
     expect(() =>
       resolvePlaybookAgentRunPolicy({

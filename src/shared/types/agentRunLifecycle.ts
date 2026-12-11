@@ -58,6 +58,9 @@ export interface RunCheckResult {
   outcome: RunCheckOutcome;
 }
 
+/** Credential selection only. The key stays in the server's secret configuration. */
+export type CursorCloudCredential = 'github-playbook-service';
+
 /** Frozen at enqueue; never mutated (PBI-001 AC-d). */
 export interface ExecutionSnapshot {
   prompt: string;
@@ -108,10 +111,12 @@ export interface ExecutionSnapshot {
     /** Configured development skill, invoked as `/name` by the container CLI. */
     skillName?: string;
     /**
-     * `guided` jobs have no Azure DevOps work item and do not add the ai-code tag.
+     * `guided` jobs and GitHub issue Playbook steps have no Azure DevOps work item.
      * Omitted on older runs, which stay implementation runs.
      */
-    delivery?: 'implementation' | 'guided';
+    delivery?: 'implementation' | 'guided' | 'github-issue';
+    /** Keep the launch credential for later reads and cancellation. Absent for legacy runs. */
+    cursorCredential?: CursorCloudCredential;
     /**
      * Guided site reports set this so Cursor opens a pull request.
      * Older guided runs omit it and stay analysis-only.

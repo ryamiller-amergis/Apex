@@ -142,6 +142,38 @@ describe('what each mode requires of the node at publish', () => {
     const g = graph([{ id: 'x', stepType: 'cursor-agent', config: {} }]);
     expect(() => assertAgentTasksFitTheirSkills(g, [])).not.toThrow();
   });
+
+  const handoffGraph: PlaybookGraph = {
+    nodes: [
+      { id: 'chat', stepType: 'cursor-agent', config: { prompt: 'Draft it.', handoffToGate: 'approve' } },
+      { id: 'approve', stepType: 'approval-gate' },
+      { id: 'other', stepType: 'notify' },
+    ],
+    edges: [{ from: 'chat', to: 'approve' }],
+  };
+  const modes = [{ nodeId: 'chat', mode: 'interactive' as const }];
+  it('accepts a direct handoff without a static assignee only for a pinned interactive skill', () => {
+    expect(() => assertAgentTasksFitTheirSkills(handoffGraph, modes)).not.toThrow();
+    expect(getStepTypeDescriptor('cursor-agent').inputSchema.parse(handoffGraph.nodes[0].config).handoffToGate).toBe('approve');
+    expect(() => assertAgentTasksFitTheirSkills(handoffGraph, [])).toThrow(/interactive Skill/);
+    const wrongStep = handoffGraph.nodes.map(n => n.id === 'chat' ? { ...n, stepType: 'notify' } : n);
+    expect(() => assertAgentTasksFitTheirSkills({ ...handoffGraph, nodes: wrongStep }, modes)).toThrow(/interactive Agent task/);
+    for (const assignee of [{ assigneeUserId: 'user' }, { assigneeEmail: 'ba@example.com' }]) {
+      expect(() => assertAgentTaskConfigForMode('chat', { ...assignee, handoffToGate: 'approve' }, 'interactive'))
+        .toThrow(/Remove the static assignee/);
+    }
+  });
+
+  it('rejects a missing, mismatched, conditional or additional handoff connection', () => {
+    for (const edges of [
+      [], [{ from: 'chat', to: 'other' }], [{ from: 'chat', to: 'approve', condition: 'yes' }],
+      [...handoffGraph.edges, { from: 'chat', to: 'other' }],
+    ]) {
+      expect(() => assertAgentTasksFitTheirSkills({ ...handoffGraph, edges }, modes)).toThrow(/unconditional connection/);
+    }
+    const nodes = handoffGraph.nodes.map(n => n.id === 'approve' ? { ...n, stepType: 'notify' } : n);
+    expect(() => assertAgentTasksFitTheirSkills({ ...handoffGraph, nodes }, modes)).toThrow(/approval gate/);
+  });
 });
 
 describe('deadlines by mode', () => {

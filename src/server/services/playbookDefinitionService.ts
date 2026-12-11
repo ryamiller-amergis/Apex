@@ -589,9 +589,13 @@ export async function publishDraft(
     assertGraphWithinGuards(draft.graph);
     if (input.authoredInBuilder) {
       assertStepTitles(draft.graph);
-      const cloudNode = draft.graph.nodes.find((node) => node.stepType === 'cloud-agent');
-      const setupGap = cloudNode ? await cloudAgentPlaybookSetupGap(input.project) : null;
-      if (cloudNode && setupGap) throw new PlaybookGraphNodeRuleError(cloudNode.id, setupGap);
+      const cloudNodes = draft.graph.nodes.filter((node) => node.stepType === 'cloud-agent');
+      for (const source of [undefined, 'github-issue'] as const) {
+        const node = cloudNodes.find((candidate) => candidate.config?.source === source);
+        if (!node) continue;
+        const setupGap = await cloudAgentPlaybookSetupGap(input.project, source);
+        if (setupGap) throw new PlaybookGraphNodeRuleError(node.id, setupGap);
+      }
     }
     assertCursorAgentsUseReadOnlyMcp(draft.graph);
     const policies = await assertPlaybookCapabilitiesForPublish({

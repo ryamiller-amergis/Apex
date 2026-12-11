@@ -100,11 +100,18 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     ? step.outputInline
     : null;
   const proposalText = typeof draft?.proposalText === 'string' ? draft.proposalText : '';
+  const proposalReport = typeof draft?.proposalReportMd === 'string' ? draft.proposalReportMd : '';
+  const handoff = Boolean(draft?.handoffToGate);
   const proposalOk = draft?.proposalOk === true;
   const proposalReason = typeof draft?.proposalReason === 'string' ? draft.proposalReason : '';
   const lastTurnError = typeof draft?.lastTurnError === 'string' ? draft.lastTurnError : '';
   const turnCount = typeof draft?.turnCount === 'number' ? draft.turnCount : 0;
-  const conversation = chatting ? activity.data?.conversation ?? [] : [];
+  const messages = chatting ? activity.data?.conversation ?? [] : [];
+  const openingPrompt = step.inputInline?.proposalKind && typeof step.inputInline.prompt === 'string'
+    ? step.inputInline.prompt.trim() : '';
+  const firstMessage = messages[0];
+  const conversation = openingPrompt && firstMessage?.role === 'user' && firstMessage.text === openingPrompt
+    ? messages.slice(1) : messages;
   const agentWorking = Boolean(step.agentRunId) || interactiveTurn.isPending;
   // A finished turn with no proposal is the agent asking or talking, not a result to approve.
   const asking = chatting && turnCount > 0 && !proposalText && !lastTurnError && !agentWorking;
@@ -239,7 +246,8 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                 <div className={styles.decision} {...{ 'data-testid': 'playbook-interactive-chat' }}>
                   <div className={styles.chatHeader}>
                     <p className={styles.decisionLead}>
-                      Chat with the agent, then approve a result that passes its checks.
+                      {handoff ? 'Chat with the agent. The next approval gate reviews the finished proposal.'
+                        : 'Chat with the agent, then approve a result that passes its checks.'}
                     </p>
                     <div className={styles.detailToggles} role="group" aria-label="Show step detail">
                       {([['log', 'Log'], ['details', 'Input and output']] as const).map(([value, label]) => (
@@ -284,16 +292,21 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                   </ol>
                   {proposalText ? (
                     <div className={styles.proposal}>
-                      <span className={styles.proposalLabel}>Proposal to approve</span>
-                      <pre className={styles.decisionReport}>{proposalText}</pre>
+                      <span className={styles.proposalLabel}>{handoff ? 'Draft proposal' : 'Proposal to approve'}</span>
+                      {proposalReport ? (
+                        <div className={`${styles.decisionReport} ${styles.decisionReportRendered}`}>
+                          <MarkdownWithMermaid content={proposalReport} />
+                        </div>
+                      ) : <pre className={styles.decisionReport}>{proposalText}</pre>}
                     </div>
                   ) : null}
                   {asking ? (
                     <p className={styles.decisionMissing} role="status" {...{ 'data-testid': 'playbook-interactive-asking' }}>
-                      Agent is asking. Reply in the box below. Approve turns on when the agent sends a result marked ready for approval.
+                      {handoff ? 'Reply to the agent in the box below.'
+                        : 'Agent is asking. Reply in the box below. Approve turns on when the agent sends a result marked ready for approval.'}
                     </p>
                   ) : null}
-                  {proposalText && proposalReason && turnCount > 0 ? (
+                  {(proposalText || handoff) && proposalReason && turnCount > 0 ? (
                     <p className={styles.decisionError} role="alert">{proposalReason}</p>
                   ) : null}
                   {lastTurnError ? <p className={styles.decisionError} role="alert">{lastTurnError}</p> : null}
@@ -308,7 +321,9 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                             send();
                           }
                         }}
-                        placeholder={proposalText ? 'Ctrl+Enter to send. To reject, type what to change, then press Reject.' : 'Ctrl+Enter to send'}
+                        placeholder={proposalReport ? 'Type what to change, then select Request changes.'
+                          : !handoff && proposalText ? 'Ctrl+Enter to send. To reject, type what to change, then press Reject.'
+                            : 'Ctrl+Enter to send'}
                         aria-label="Message to the agent"
                         {...{ 'data-testid': 'playbook-interactive-message' }}
                       />
@@ -323,25 +338,27 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                     >
                       {interactiveTurn.isPending || step.agentRunId ? 'Working…' : 'Send'}
                     </button>
-                    <button
-                      type="button"
-                      className={styles.approve}
-                      disabled={interactiveDecision.isPending || !proposalOk}
-                      onClick={() => interactiveDecision.mutate({ decision: 'approved' })}
-                      {...{ 'data-testid': 'playbook-interactive-approve' }}
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.reject}
-                      disabled={!canReject}
-                      onClick={reject}
-                      title={proposalText && !chatMessage.trim() ? 'Type what to change first' : undefined}
-                      {...{ 'data-testid': 'playbook-interactive-reject' }}
-                    >
-                      Reject and send feedback
-                    </button>
+                    {!handoff && <>
+                      <button
+                        type="button"
+                        className={styles.approve}
+                        disabled={interactiveDecision.isPending || agentWorking || !proposalOk}
+                        onClick={() => interactiveDecision.mutate({ decision: 'approved' })}
+                        {...{ 'data-testid': 'playbook-interactive-approve' }}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.reject}
+                        disabled={!canReject}
+                        onClick={reject}
+                        title={proposalText && !chatMessage.trim() ? 'Type what to change first' : undefined}
+                        {...{ 'data-testid': 'playbook-interactive-reject' }}
+                      >
+                        {proposalReport ? 'Request changes' : 'Reject and send feedback'}
+                      </button>
+                    </>}
                   </div>
                   {interactiveTurn.isError ? (
                     <p className={styles.decisionError} role="alert">{interactiveTurn.error.message}</p>

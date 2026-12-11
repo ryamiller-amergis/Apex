@@ -2,6 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { PlaybookStepTypePaletteItem } from '../../../shared/types/playbook';
 import { PlaybookStepInspector } from '../PlaybookStepInspector';
 
+jest.mock('../../hooks/useProjectSkillConfig', () => ({
+  useAvailableModels: () => ({ data: [], isPending: false }),
+}));
+
 const palette: PlaybookStepTypePaletteItem[] = [
   {
     stepType: 'notify',
@@ -75,6 +79,26 @@ function renderBranch(issues?: string[]) {
     />,
   );
 }
+
+it('edits GitHub delivery without Azure work item fields and clears the issue when switching back', () => {
+  const onChange = jest.fn();
+  const node = {
+    id: 'deliver', stepType: 'cloud-agent',
+    config: { source: 'github-issue', issueNumber: '${input.issueNumber}', prompt: 'Approved plan' },
+  };
+  render(
+    <PlaybookStepInspector project="Apex" node={node} paletteItem={undefined} otherNodeIds={[]}
+      priorNodeIds={[]} allNodes={[node]} paletteItems={[]} canAuthor onChange={onChange}
+      onDelete={jest.fn()} onClose={jest.fn()} />,
+  );
+  expect(screen.queryByText('Override work item details')).not.toBeInTheDocument();
+  const issue = screen.getByLabelText('Issue number');
+  expect(issue).toHaveValue('${input.issueNumber}');
+  fireEvent.change(issue, { target: { value: '12' } });
+  expect(onChange).toHaveBeenLastCalledWith({ ...node.config, issueNumber: 12 });
+  fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'ado' } });
+  expect(onChange).toHaveBeenLastCalledWith({ prompt: 'Approved plan' });
+});
 
 it('names each value a step reads and whether it is available', () => {
   renderGate({

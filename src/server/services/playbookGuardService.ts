@@ -806,8 +806,8 @@ async function countActiveRuns(project: string): Promise<number> {
   return row?.value ?? 0;
 }
 
-async function countSuspendedRuns(project: string, excludeRunId?: string): Promise<number> {
-  const [row] = await db
+async function countSuspendedRuns(project: string, excludeRunId: string | undefined, executor: Pick<typeof db, 'select'>): Promise<number> {
+  const [row] = await executor
     .select({ value: count() })
     .from(playbookRuns)
     .where(
@@ -849,9 +849,10 @@ export async function assertActiveRunCapacity(project: string): Promise<void> {
  */
 export async function assertSuspendedRunCapacity(
   project: string,
-  excludeRunId?: string
+  excludeRunId?: string,
+  executor: Pick<typeof db, 'select'> = db,
 ): Promise<void> {
-  const suspended = await countSuspendedRuns(project, excludeRunId);
+  const suspended = await countSuspendedRuns(project, excludeRunId, executor);
   const ceiling = PLAYBOOK_GUARD_LIMITS.maxSuspendedRunsPerProject;
 
   if (suspended >= ceiling) {

@@ -2,11 +2,15 @@ const mockCreate = jest.fn();
 const mockSend = jest.fn();
 const mockDispose = jest.fn();
 const mockGetRun = jest.fn();
+const mockListRuns = jest.fn();
+const mockResume = jest.fn();
 
 jest.mock('@cursor/sdk', () => ({
   Agent: {
     create: (...args: unknown[]) => mockCreate(...args),
     getRun: (...args: unknown[]) => mockGetRun(...args),
+    listRuns: (...args: unknown[]) => mockListRuns(...args),
+    resume: (...args: unknown[]) => mockResume(...args),
   },
 }));
 
@@ -40,7 +44,11 @@ import {
   getCloudAgentRun,
   launchCloudAgent,
   observeCloudRun,
+  readCloudAgentConversation,
   sdkMessageToActivity,
+  sendFollowUpToCloudAgent,
+  steerCursorCloudAgentRun,
+  streamCloudAgentRun,
   toCloudRepoUrl,
 } from '../services/cursorCloudAgentClient';
 import type { SDKMessage } from '@cursor/sdk';
@@ -179,6 +187,7 @@ describe('cursorCloudAgentClient', () => {
         workItemTitle: 'Document Management',
       });
       expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
+        apiKey: 'user-key',
         cloud: expect.objectContaining({
           autoCreatePR: true,
           openAsCursorGithubApp: true,
@@ -296,33 +305,117 @@ describe('cursorCloudAgentClient', () => {
     }
   });
 
-  it('turns on autoCreatePR so Cursor opens the pull request', async () => {
-    const previous = process.env.CURSOR_USER_LEVEL_API_KEY;
-    process.env.CURSOR_USER_LEVEL_API_KEY = 'cursor-key';
-    mockDispose.mockResolvedValue(undefined);
-    mockSend.mockResolvedValue({ id: 'run-gh' });
-    mockCreate.mockResolvedValue({
-      agentId: 'bc-gh',
-      send: mockSend,
-      [Symbol.asyncDispose]: mockDispose,
+  describe('GitHub playbook service credential', () => {
+    const ref = {
+      project: 'Apex',
+      cloudAgentId: 'bc-gh',
+      cursorRunId: 'run-gh',
+      cursorCredential: 'github-playbook-service' as const,
+    };
+    const launch = {
+      project: ref.project,
+      cursorCredential: ref.cursorCredential,
+      prompt: 'Implement the approved issue',
+      model: 'composer-2.5',
+      skillProvider: 'github' as const,
+      skillRepo: 'amergis/Apex',
+      skillBranch: 'release',
+    };
+    let restoreEnv: () => void;
+
+    beforeEach(() => {
+      const replaced = jest.replaceProperty(process, 'env', {
+        ...process.env,
+        CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY: 'playbook-key',
+      });
+      restoreEnv = () => replaced.restore();
+      delete process.env.CURSOR_USER_LEVEL_API_KEY;
+      jest.clearAllMocks();
     });
 
-    try {
-      await launchCloudAgent({
-        project: 'Apex',
-        prompt: 'Implement the work item',
-        model: 'composer-2.5',
-        skillProvider: 'github',
-        skillRepo: 'amergis/Apex',
-        skillBranch: 'main',
+    afterEach(() => restoreEnv());
+
+    it('launches against the saved branch without a personal key and opens the PR as the GitHub App', async () => {
+      mockDispose.mockResolvedValue(undefined);
+      mockSend.mockResolvedValue({ id: ref.cursorRunId });
+      mockCreate.mockResolvedValue({
+        agentId: ref.cloudAgentId,
+        send: mockSend,
+        [Symbol.asyncDispose]: mockDispose,
+      });
+
+      await expect(launchCloudAgent(launch)).resolves.toMatchObject({
+        cloudAgentId: ref.cloudAgentId,
+        cursorRunId: ref.cursorRunId,
       });
       expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
-        cloud: expect.objectContaining({ autoCreatePR: true }),
+        apiKey: 'playbook-key',
+        cloud: {
+          repos: [{ url: 'https://github.com/amergis/Apex', startingRef: 'release' }],
+          autoCreatePR: true,
+          openAsCursorGithubApp: true,
+        },
       }));
-    } finally {
-      if (previous === undefined) delete process.env.CURSOR_USER_LEVEL_API_KEY;
-      else process.env.CURSOR_USER_LEVEL_API_KEY = previous;
-    }
+    });
+
+    it('reports the missing key without falling back to other Cursor keys', async () => {
+      process.env.CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY = ' ';
+      process.env.CURSOR_USER_LEVEL_API_KEY = 'user-key';
+      process.env.CURSOR_API_KEY = 'general-key';
+      process.env.CURSOR_TEAM_API_KEY = 'team-key';
+
+      const error = 'CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY is not set on the server.';
+      await expect(launchCloudAgent(launch)).rejects.toThrow(error);
+      await expect(getCloudAgentRun(ref)).rejects.toThrow(error);
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockGetRun).not.toHaveBeenCalled();
+    });
+
+    it('uses the service key for status, activity, steering, and cancellation', async () => {
+      const cancel = jest.fn().mockResolvedValue(undefined);
+      const steer = jest.fn().mockResolvedValue('complete_delivered');
+      mockGetRun.mockResolvedValue({
+        status: 'running',
+        supports: () => true,
+        stream: async function* () {
+          yield { type: 'status', run_id: ref.cursorRunId, status: 'RUNNING' };
+        },
+        cancel,
+        steer,
+      });
+
+      await expect(getCloudAgentRun(ref)).resolves.toMatchObject({ status: 'running' });
+      await expect(streamCloudAgentRun(ref).next()).resolves.toMatchObject({
+        value: { kind: 'status', status: 'running' },
+      });
+      await expect(steerCursorCloudAgentRun({ ...ref, prompt: 'Continue the work' })).resolves.toBe('delivered');
+      await cancelCursorCloudAgentRun(ref);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(mockGetRun.mock.calls).toEqual(Array.from({ length: 4 }, () => [
+        ref.cursorRunId, { runtime: 'cloud', agentId: ref.cloudAgentId, apiKey: 'playbook-key' },
+      ]));
+    });
+
+    it('uses the service key for conversation reads and follow-ups', async () => {
+      mockListRuns.mockResolvedValue({ items: [] });
+      mockSend.mockResolvedValue({ id: 'run-follow-up' });
+      mockDispose.mockResolvedValue(undefined);
+      mockResume.mockResolvedValue({
+        agentId: ref.cloudAgentId,
+        send: mockSend,
+        [Symbol.asyncDispose]: mockDispose,
+      });
+
+      await expect(readCloudAgentConversation(ref)).resolves.toEqual([]);
+      await expect(sendFollowUpToCloudAgent({ ...ref, prompt: launch.prompt, model: launch.model }))
+        .resolves.toMatchObject({ cursorRunId: 'run-follow-up' });
+      expect(mockListRuns).toHaveBeenCalledWith(ref.cloudAgentId, {
+        apiKey: 'playbook-key', runtime: 'cloud', limit: 10,
+      });
+      expect(mockResume).toHaveBeenCalledWith(ref.cloudAgentId, {
+        apiKey: 'playbook-key', model: { id: launch.model },
+      });
+    });
   });
 
   it('waits when a finished Cursor run has no git metadata yet', () => {

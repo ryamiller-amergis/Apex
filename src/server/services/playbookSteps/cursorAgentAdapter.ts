@@ -42,7 +42,8 @@ import {
   loadStoredProjectSkill,
   projectSkillVersionIdFromPath,
 } from '../playbookProjectSkillService';
-import { agentTaskModeOfSkill } from '../playbookAgentTaskMode';
+import { agentTaskModeOfSkill, assertAgentTaskConfigForMode, assertAgentTaskHandoffTarget } from '../playbookAgentTaskMode';
+import { iterationIndex } from '../playbookLoopCursor';
 import { startAgentTaskChat } from './agentTaskChat';
 import { parseStepInput } from './descriptorValidation';
 import { promptWithOutcomes } from './agentOutcome';
@@ -200,6 +201,7 @@ export async function executeCursorAgentStep(
     skillPath,
     skillContent,
     mcpProfile: config.mcpProfile,
+    readOnlyHandoff: Boolean(config.handoffToGate || config.reviewByInitiator),
     repository: skillConfig?.skillRepo ?? context.project,
     provider: skillConfig?.skillProvider,
     enforce: true,
@@ -207,8 +209,9 @@ export async function executeCursorAgentStep(
       ? { bundle: { skillVersionId: versionId, companions: stored.companions } }
       : {}),
   });
+  const graphNodeId = config.handoffToGate ? iterationIndex(context.stepId).baseId : context.stepId;
   const frozenPolicy = context.graph?.nodes.find(
-    (node) => node.id === context.stepId
+    (node) => node.id === graphNodeId
   )?.agentPolicy;
   if (
     frozenPolicy
@@ -229,10 +232,16 @@ export async function executeCursorAgentStep(
     ? { ...frozenPolicy, enforcement: 'enforce' as const }
     : resolvedPolicy;
 
-  // The Skill decides how an Agent task runs. An interactive Skill opens a chat with the assignee
-  // and waits for approval; any other Skill, or none, runs the agent on its own below. Each chat
-  // turn adds the outcome instruction itself, so the opening context carries the bare prompt.
-  if (agentTaskModeOfSkill(skillContent) === 'interactive') {
+  // The published node can choose how to run an upstream Skill. Each chat turn adds the outcome
+  // instruction itself, so the opening context carries the bare prompt.
+  const mode = agentTaskModeOfSkill(skillContent, config.agentMode);
+  if (config.handoffToGate || config.reviewByInitiator) {
+    assertAgentTaskConfigForMode(context.stepId, context.config, mode);
+  }
+  if (config.handoffToGate) {
+    assertAgentTaskHandoffTarget(context.graph, graphNodeId, config.handoffToGate);
+  }
+  if (mode === 'interactive') {
     return startAgentTaskChat({
       context,
       config,

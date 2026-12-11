@@ -9,11 +9,13 @@ import catalogFile from '../playbookTemplates/catalog.json';
 import interviewTemplate from '../playbookTemplates/interview.json';
 import designDocValidationTemplate from '../playbookTemplates/design-doc-validation.json';
 import buildFromPromptTemplate from '../playbookTemplates/build-from-prompt.json';
+import agentSkillsToPrTemplate from '../playbookTemplates/agent-skills-to-pr.json';
 
 const GRAPH_SOURCES: Record<string, unknown> = {
   'interview.json': interviewTemplate,
   'design-doc-validation.json': designDocValidationTemplate,
   'build-from-prompt.json': buildFromPromptTemplate,
+  'agent-skills-to-pr.json': agentSkillsToPrTemplate,
 };
 
 export class PlaybookTemplateCatalogError extends Error {

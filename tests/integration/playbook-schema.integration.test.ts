@@ -169,6 +169,7 @@ describe('VT-01 — migrations create the documented shape', () => {
       'expires_at',
       'gate_approval_mode',
       'gate_pool_key',
+      'github_issue_receipts',
       'id',
       'input_inline',
       'output_blob_ref',
@@ -187,6 +188,10 @@ describe('VT-01 — migrations create the documented shape', () => {
     expect(byName.output_blob_ref.data_type).toBe('jsonb');
     // Approval-gate and notify steps correlate to no agent run.
     expect(byName.agent_run_id.is_nullable).toBe('YES');
+    // The GitHub issue ledger is separate from input and output because Retry clears the output.
+    // It is null until an issue-filing step records its first receipt.
+    expect(byName.github_issue_receipts.data_type).toBe('jsonb');
+    expect(byName.github_issue_receipts.is_nullable).toBe('YES');
   });
 
   it('creates the documented indexes', async () => {

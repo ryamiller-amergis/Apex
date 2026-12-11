@@ -1,6 +1,7 @@
 import { parse as parseYaml } from 'yaml';
+import { GITHUB_ISSUES_KIND } from './githubIssueProposal';
 
-const OUTPUT_KINDS = new Set(['report@1', 'scorecard@1', 'decision@1', 'document@1']);
+const OUTPUT_KINDS = new Set(['report@1', 'scorecard@1', 'decision@1', 'document@1', GITHUB_ISSUES_KIND]);
 const SKILL_TYPES = new Set(['autonomous', 'interactive']);
 
 export interface PlaybookSkillFrontmatter {
@@ -58,7 +59,7 @@ export function parsePlaybookSkillFrontmatter(content: string): PlaybookSkillFro
     );
   }
   if (outputKindRaw && !OUTPUT_KINDS.has(outputKindRaw)) {
-    throw new PlaybookSkillFrontmatterError(`The output kind "${outputKindRaw}" is not one of the four kinds.`);
+    throw new PlaybookSkillFrontmatterError(`The output kind "${outputKindRaw}" is not supported.`);
   }
   const declaresCapabilities = Object.prototype.hasOwnProperty.call(record, 'playbook-capabilities');
   const rawCapabilities = record['playbook-capabilities'];
