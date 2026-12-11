@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apex — Unable to Connect</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f6f8;
+      color: #1f2937;
+    }
+    main {
+      max-width: 440px;
+      width: 100%;
+      margin: 24px;
+      padding: 32px;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    p {
+      margin: 0 0 16px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #4b5563;
+    }
+    .origin {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      color: #111827;
+      background: #f3f4f6;
+      padding: 6px 10px;
+      border-radius: 6px;
+      margin-bottom: 20px;
+      word-break: break-all;
+    }
+    button {
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 500;
+      color: #ffffff;
+      background: #2563eb;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    button:focus-visible {
+      outline: 2px solid #1d4ed8;
+      outline-offset: 2px;
+    }
+  </style>
+</head>
+<body>
+  <main data-testid="desktop-load-failed">
+    <h1>Unable to reach Apex</h1>
+    <p role="alert">
+      Apex could not be loaded right now. Check your network connection and try again.
+    </p>
+    <div class="origin" data-testid="desktop-load-failed-origin"></div>
+    <button type="button" id="retry-btn" data-testid="desktop-load-failed-retry">
+      Retry
+    </button>
+  </main>
+  <script>
+    const retryBtn = document.getElementById('retry-btn');
+    const originEl = document.querySelector('[data-testid="desktop-load-failed-origin"]');
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      if (retryBtn) {
+        retryBtn.focus();
+      }
+      if (window.apexDesktop && typeof window.apexDesktop.getInfo === 'function') {
+        try {
+          const info = await window.apexDesktop.getInfo();
+          if (originEl && info && info.originHost) {
+            originEl.textContent = info.originHost;
+          }
+          if (info && info.channel && info.channel !== 'prod') {
+            document.title = `Apex (${info.channel}) — Unable to Connect`;
+          }
+        } catch {
+          // Leave default text if bridge call fails.
+        }
+      }
+    });
+
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        if (window.apexDesktop && typeof window.apexDesktop.retryLoad === 'function') {
+          void window.apexDesktop.retryLoad();
+        }
+      });
+    }
+  </script>
+</body>
+</html>
