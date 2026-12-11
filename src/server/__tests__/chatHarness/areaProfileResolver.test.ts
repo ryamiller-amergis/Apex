@@ -491,10 +491,16 @@ describe('Safety rules (3-rule table-driven verification across all 12 areas)', 
       // Rule 1: Repository settings never load
       expect(profile.safety.settingSources).toEqual([]);
 
-      // Rule 2: Shell is disabled until SDK supports explicit env scrubbing
-      expect(profile.safety.shell).toBe('none');
-      expect(profile.disallowedTools).toContain('shell');
-      expect(profile.toolAllowlist).not.toContain('shell');
+      // Rule 2: Shell is disabled except for cab-release (which runs pwsh scripts)
+      if (area === 'cab-release') {
+        expect(profile.safety.shell).toBe('scrubbed');
+        expect(profile.disallowedTools).not.toContain('shell');
+        expect(profile.toolAllowlist).toContain('shell');
+      } else {
+        expect(profile.safety.shell).toBe('none');
+        expect(profile.disallowedTools).toContain('shell');
+        expect(profile.toolAllowlist).not.toContain('shell');
+      }
 
       // Rule 3: repositoryCode='none' areas exclude all repository read/search tools
       if (area === 'interview' || area === 'build-intake') {
