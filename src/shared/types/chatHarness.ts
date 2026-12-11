@@ -95,6 +95,7 @@ export const HARNESS_AREA_IDS = [
   'cab-release',
   'build-intake',
   'standup-participant',
+  'my-work-item',
 ] as const;
 
 export type HarnessAreaId = (typeof HARNESS_AREA_IDS)[number];
@@ -130,6 +131,7 @@ export const HARNESS_COMPOSER_CAPABILITIES: Readonly<
   'cab-release': { modelPicker: true, modeOptions: null, linkedContext: null },
   'build-intake': { modelPicker: true, modeOptions: null, linkedContext: null },
   'standup-participant': { modelPicker: true, modeOptions: null, linkedContext: null },
+  'my-work-item': { modelPicker: true, modeOptions: null, linkedContext: null },
 };
 
 export const HARNESS_COMMAND_KINDS = [
@@ -179,6 +181,7 @@ export const HARNESS_CONTEXT_KINDS = [
   'standup-session',
   'build-intake',
   'work-item',
+  'my-work-item',
 ] as const;
 
 export type HarnessContextKind = (typeof HARNESS_CONTEXT_KINDS)[number];

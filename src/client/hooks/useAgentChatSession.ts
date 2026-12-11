@@ -456,8 +456,13 @@ export function useAgentChatSession(
   // A persisted agent message is the completed response for this turn. The
   // terminal status event can arrive a little later, especially through the
   // actor lane; do not keep answers and the composer locked during that gap.
+  // If tool calls are already in progress after that message, the agent is
+  // still working on a multi-step turn and is not waiting for the user.
   const isWaitingForUser =
-    lastVisibleRole === 'agent' && !streamingText && !thinkingText;
+    lastVisibleRole === 'agent' &&
+    !streamingText &&
+    !thinkingText &&
+    toolProgress.length === 0;
   const isRunning = useHarnessRuntime
     ? runtimeState.status === 'running' &&
       !runtimeState.stopping &&

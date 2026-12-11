@@ -557,6 +557,22 @@ describe('AgentHarnessPanel — VT-43 all 12 harness areas preserve existing dat
         'standup-stop-btn',
       ],
     },
+    {
+      area: 'my-work-item',
+      testIdPrefix: 'my-work-item-chat',
+      expectedIdleTestIds: [
+        'my-work-item-chat-harness-panel',
+        'my-work-item-chat-transcript',
+        'my-work-item-chat-composer',
+        'my-work-item-chat-message-input',
+        'my-work-item-chat-send-btn',
+      ],
+      expectedRunningTestIds: [
+        'my-work-item-chat-streaming',
+        'my-work-item-chat-agent-progress',
+        'my-work-item-chat-stop-btn',
+      ],
+    },
   ];
 
   it('covers all 12 HARNESS_AREA_IDS exhaustively', () => {

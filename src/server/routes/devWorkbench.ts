@@ -58,6 +58,11 @@ import { buildLocalDevContext } from '../services/localDevContextService';
 import { getApexFeatureContext } from '../services/devWorkbenchFeatureContextService';
 import { getMyWorkItemContext } from '../services/myWorkItemContextService';
 import {
+  MyWorkItemNotFoundError,
+  openMyWorkItemChatThread,
+  parseMyWorkItemChatRef,
+} from '../services/myWorkItemChatService';
+import {
   attachCloudAgentEligibility,
   cancelCloudAgentRun,
   steerCloudAgentRun,
@@ -182,6 +187,43 @@ router.get('/workitems/:id/context', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('[dev-workbench] getWorkItemContext failed:', (err as Error).message);
     res.status(500).json({ error: 'Failed to fetch work item context' });
+  }
+});
+
+// POST /work-item-chat/thread — open or reuse the My Work chat for one row.
+// Inherits this router's dev-workbench:view and Developer group checks.
+router.post('/work-item-chat/thread', async (req: Request, res: Response) => {
+  try {
+    const body = req.body as { project?: unknown; ref?: unknown };
+    const project = typeof body.project === 'string' ? body.project.trim() : '';
+    if (!project) {
+      res.status(400).json({ error: 'project is required' });
+      return;
+    }
+    const ref = parseMyWorkItemChatRef(body.ref);
+    if (!ref) {
+      res.status(400).json({ error: 'ref must name an Azure DevOps work item or an app-native feature' });
+      return;
+    }
+    const appNative = isAppNativeRequirementsProject(project);
+    if (ref.kind === 'apex-feature' && !appNative) {
+      res.status(400).json({ error: 'Feature chat requires an app-native requirements project' });
+      return;
+    }
+    if (ref.kind === 'ado' && appNative) {
+      res.status(400).json({ error: 'This project uses app-native PRD requirements' });
+      return;
+    }
+
+    const result = await openMyWorkItemChatThread({ userId: getUserId(req), project, ref });
+    res.status(result.created ? 201 : 200).json(result);
+  } catch (err) {
+    if (err instanceof MyWorkItemNotFoundError) {
+      res.status(404).json({ error: 'Work item not found' });
+      return;
+    }
+    console.error('[dev-workbench] openWorkItemChat failed:', (err as Error).message);
+    res.status(500).json({ error: 'Failed to open work item chat' });
   }
 });
 

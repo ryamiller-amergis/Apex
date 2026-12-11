@@ -121,6 +121,12 @@ const LEGACY_KICKOFF_BY_AREA: Record<HarnessAreaId, ChatThreadKickoff> = {
     askApex: true,
     skillPath: '.cursor/skills/app-knowledge/SKILL.md',
   },
+  'my-work-item': {
+    project: 'Apex',
+    repo: 'AI-Pilot',
+    branch: 'main',
+    myWorkItem: { kind: 'ado', workItemId: 42 },
+  },
   'calendar-work-item': {
     project: 'Apex',
     repo: 'AI-Pilot',

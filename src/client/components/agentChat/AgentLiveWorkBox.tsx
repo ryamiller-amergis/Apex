@@ -22,6 +22,7 @@ export interface AgentLiveWorkBoxProps {
   progressPhase?: AgentRunPhase | null;
   toolProgress?: ToolProgress[];
   fallbackLabel?: string;
+  turnStartedAt?: number | null;
   testIdPrefix?: string;
   testIds?: AgentLiveWorkBoxTestIds;
   className?: string;
@@ -33,6 +34,7 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
   progressPhase = null,
   toolProgress = [],
   fallbackLabel = 'Working through your message',
+  turnStartedAt = null,
   testIdPrefix,
   testIds,
   className,
@@ -70,6 +72,7 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
           progressLabel={progressLabel}
           fallbackLabel={effectiveFallback}
           toolProgress={toolProgress}
+          turnStartedAt={turnStartedAt}
         />
       </p>
       {activity.length > 0 ? (
