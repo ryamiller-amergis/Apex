@@ -13,7 +13,7 @@
  * twice, affects zero rows and is reported as "already moved" rather than advancing the run a
  * second time. At-least-once delivery is the normal case, not the exceptional one.
  */
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { playbookRuns, playbookStepRuns } from '../../db/schema';
 import { executeIssueSetOnce, isIssueSet, issueSetOwnerWhere } from './issueSetExecution';
@@ -305,6 +305,8 @@ export async function resumeStepRun(input: {
   output?: Record<string, unknown>;
   /** Complete only this chat turn and remove its correlation in the same update. */
   expectedTurnRunId?: string;
+  /** Approve this version of an idle interactive draft, not a revision in progress. */
+  expectedIdleDraft?: Record<string, unknown>;
 }): Promise<boolean> {
   const completedAt = nowIso();
   const stored = await persistOutput(input.stepRunId, input.output, completedAt);
@@ -321,6 +323,8 @@ export async function resumeStepRun(input: {
       eq(playbookStepRuns.id, input.stepRunId),
       eq(playbookStepRuns.status, 'suspended'),
       input.expectedTurnRunId ? eq(playbookStepRuns.agentRunId, input.expectedTurnRunId) : undefined,
+      input.expectedIdleDraft ? isNull(playbookStepRuns.agentRunId) : undefined,
+      input.expectedIdleDraft ? eq(playbookStepRuns.outputInline, input.expectedIdleDraft) : undefined,
     )).returning({ runId: playbookStepRuns.runId });
     if (!moved) return null;
     await tx.update(playbookRuns)

@@ -41,9 +41,9 @@
     },
     {
       "templateKey": "agent-skills-to-pr",
-      "templateVersion": 4,
+      "templateVersion": 5,
       "displayName": "Agent Skills: Requirement to PR",
-      "summary": "Approve the proposed issues and spec. QA plans test coverage, delivery builds and tests the change, and a separate read-only review checks the open PR.",
+      "summary": "Describe a change in plain language. Review the issues, spec, and technical plan. Apex automates QA and verifies the approved documents in the pull request.",
       "category": "build",
       "tags": ["agent-skills", "github", "development", "pull-request"],
       "graphFile": "agent-skills-to-pr.json",

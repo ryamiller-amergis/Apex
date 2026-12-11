@@ -282,12 +282,12 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   const skills = usePlaybookSkills(project);
   const models = useAvailableModels();
   const skillPath = typeof config.skillPath === 'string' ? config.skillPath.replace(/^[/\\]+/, '') : undefined;
-  // The Skill decides how this task runs. An interactive Skill chats with an assignee and waits
-  // for approval; any other Skill, or none, runs on its own.
-  const interactive = (skills.data?.skills ?? []).some(
-    (skill) => skill.path.replace(/^[/\\]+/, '') === skillPath && skill.skillType === 'interactive',
-  );
+  const interactive = config.agentMode === 'interactive'
+    || (config.agentMode !== 'autonomous' && (skills.data?.skills ?? []).some(
+      (skill) => skill.path.replace(/^[/\\]+/, '') === skillPath && skill.skillType === 'interactive',
+    ));
   const handoff = Boolean(config.handoffToGate);
+  const initiatorChats = handoff || config.reviewByInitiator === true;
   const skillOptions: PlaybookPickerOption[] = (skills.data?.skills ?? []).map((skill) => ({
     value: skill.path,
     label: skillTitle(skill.name),
@@ -319,9 +319,11 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
         htmlFor={`${node.id}-skill`}
         hint={handoff
           ? 'The run initiator chats with this Skill. The next approval gate reviews the proposal.'
+          : initiatorChats
+          ? 'The run initiator chats with the agent and approves its result.'
           : interactive
-          ? 'This Skill is interactive. The assignee chats with the agent and approves its result.'
-          : 'Optional. A procedure the agent follows on top of your prompt. An interactive Skill makes this task a chat with a person.'}
+          ? 'The assignee chats with the agent and approves its result.'
+          : 'Optional. A procedure the agent follows on top of your prompt.'}
         {...{ 'data-testid': `playbook-field-${node.id}-skill` }}
       >
         <PlaybookOptionPicker
@@ -380,12 +382,12 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           {...{ 'data-testid': "playbook-inspector-field-model" }}
         />
       </Field>
-      {interactive && (!handoff || config.assigneeUserId || config.assigneeEmail) ? (
+      {interactive && (!initiatorChats || config.assigneeUserId || config.assigneeEmail) ? (
         <Field
           label="Assignee"
           htmlFor={`${node.id}-assignee`}
-          required={!handoff}
-          hint={handoff ? 'Clear the assignee: this task chats with the run initiator.'
+          required={!initiatorChats}
+          hint={initiatorChats ? 'Clear the assignee: this task chats with the run initiator.'
             : 'The person who chats with the agent and approves its result. They need to sign in to Apex and be able to run Playbooks.'}
           {...{ 'data-testid': `playbook-field-${node.id}-assignee` }}
         >

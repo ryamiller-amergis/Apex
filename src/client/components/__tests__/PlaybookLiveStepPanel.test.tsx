@@ -122,6 +122,28 @@ describe('PlaybookLiveStepPanel', () => {
     expect(mockTurn.mutate).toHaveBeenCalledWith('Include CSV.', expect.anything());
   });
 
+  it('hides the automatic kickoff and lets the requester revise the rendered spec', () => {
+    mockConversation = [
+      { id: 'seed', role: 'user', text: 'Internal routing prompt.', at: '2026-11-24T19:21:00.000Z' },
+      { id: 'a1', role: 'agent', text: 'The spec is ready.', at: '2026-11-24T19:22:00.000Z' },
+    ];
+    renderPanel(agentStep({
+      inputInline: { prompt: 'Internal routing prompt.', proposalKind: 'delivery-documents@1' },
+      outputInline: {
+        threadId: 'thread-1', assigneeUserId: 'user-1', turnCount: 1, proposalOk: true,
+        proposalText: '{"files":[]}', proposalReportMd: '# Approved scope\n\nExport selected releases.',
+      },
+    }));
+    expect(screen.queryByText('Internal routing prompt.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Export selected releases/)).toBeInTheDocument();
+    expect(screen.getByTestId('playbook-interactive-approve')).toBeEnabled();
+    fireEvent.change(screen.getByTestId('playbook-interactive-message'), { target: { value: 'Include the current sort order.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }));
+    expect(mockDecision.mutate).toHaveBeenCalledWith({
+      decision: 'rejected', feedback: 'Include the current sort order.',
+    }, expect.anything());
+  });
+
   it('says the agent is starting instead of showing a queued agent', () => {
     renderPanel(agentStep());
     openLog();

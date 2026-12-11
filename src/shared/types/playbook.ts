@@ -562,6 +562,12 @@ export interface CursorAgentStepConfig {
   threadId?: string;
   /** Immediate approval-gate node id. The initiator chats; only the gate asks for approval. */
   handoffToGate?: string;
+  /** Execution mode for a node that needs to run an upstream Skill without changing its metadata. */
+  agentMode?: 'interactive' | 'autonomous';
+  /** Typed proposal for an interactive task. Defaults to the Skill's output kind. */
+  proposalKind?: 'github-issues@1' | 'delivery-documents@1';
+  /** The run initiator chats, requests revisions, and approves the result in this step. */
+  reviewByInitiator?: boolean;
   /** Required for interactive tasks without a handoff: the person who chats and approves. */
   assigneeUserId?: string;
   assigneeEmail?: string;
@@ -590,6 +596,9 @@ export type CloudAgentStepConfig = CloudAgentStepOptions & ({
   issueUrl?: string;
   /** The approved specification and implementation plan, usually bound from earlier steps. */
   prompt: string;
+  /** Reviewed Markdown files, bound from the spec and planning steps as JSON packages. */
+  specification?: string;
+  implementationPlan?: string;
 });
 
 export interface ApprovalGateStepConfig {

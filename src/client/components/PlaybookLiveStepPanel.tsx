@@ -100,12 +100,18 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     ? step.outputInline
     : null;
   const proposalText = typeof draft?.proposalText === 'string' ? draft.proposalText : '';
+  const proposalReport = typeof draft?.proposalReportMd === 'string' ? draft.proposalReportMd : '';
   const handoff = Boolean(draft?.handoffToGate);
   const proposalOk = draft?.proposalOk === true;
   const proposalReason = typeof draft?.proposalReason === 'string' ? draft.proposalReason : '';
   const lastTurnError = typeof draft?.lastTurnError === 'string' ? draft.lastTurnError : '';
   const turnCount = typeof draft?.turnCount === 'number' ? draft.turnCount : 0;
-  const conversation = chatting ? activity.data?.conversation ?? [] : [];
+  const messages = chatting ? activity.data?.conversation ?? [] : [];
+  const openingPrompt = step.inputInline?.proposalKind && typeof step.inputInline.prompt === 'string'
+    ? step.inputInline.prompt.trim() : '';
+  const firstMessage = messages[0];
+  const conversation = openingPrompt && firstMessage?.role === 'user' && firstMessage.text === openingPrompt
+    ? messages.slice(1) : messages;
   const agentWorking = Boolean(step.agentRunId) || interactiveTurn.isPending;
   // A finished turn with no proposal is the agent asking or talking, not a result to approve.
   const asking = chatting && turnCount > 0 && !proposalText && !lastTurnError && !agentWorking;
@@ -287,7 +293,11 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                   {proposalText ? (
                     <div className={styles.proposal}>
                       <span className={styles.proposalLabel}>{handoff ? 'Draft proposal' : 'Proposal to approve'}</span>
-                      <pre className={styles.decisionReport}>{proposalText}</pre>
+                      {proposalReport ? (
+                        <div className={`${styles.decisionReport} ${styles.decisionReportRendered}`}>
+                          <MarkdownWithMermaid content={proposalReport} />
+                        </div>
+                      ) : <pre className={styles.decisionReport}>{proposalText}</pre>}
                     </div>
                   ) : null}
                   {asking ? (
@@ -311,7 +321,9 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                             send();
                           }
                         }}
-                        placeholder={!handoff && proposalText ? 'Ctrl+Enter to send. To reject, type what to change, then press Reject.' : 'Ctrl+Enter to send'}
+                        placeholder={proposalReport ? 'Type what to change, then select Request changes.'
+                          : !handoff && proposalText ? 'Ctrl+Enter to send. To reject, type what to change, then press Reject.'
+                            : 'Ctrl+Enter to send'}
                         aria-label="Message to the agent"
                         {...{ 'data-testid': 'playbook-interactive-message' }}
                       />
@@ -330,7 +342,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                       <button
                         type="button"
                         className={styles.approve}
-                        disabled={interactiveDecision.isPending || !proposalOk}
+                        disabled={interactiveDecision.isPending || agentWorking || !proposalOk}
                         onClick={() => interactiveDecision.mutate({ decision: 'approved' })}
                         {...{ 'data-testid': 'playbook-interactive-approve' }}
                       >
@@ -344,7 +356,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                         title={proposalText && !chatMessage.trim() ? 'Type what to change first' : undefined}
                         {...{ 'data-testid': 'playbook-interactive-reject' }}
                       >
-                        Reject and send feedback
+                        {proposalReport ? 'Request changes' : 'Reject and send feedback'}
                       </button>
                     </>}
                   </div>

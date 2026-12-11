@@ -10,6 +10,7 @@ import { db } from '../db/drizzle';
 import { brainstormRepositories, projectSkillSettings } from '../db/schema';
 import { parseGitHubIssueProposal } from './githubIssueProposal';
 import { publishGitHubIssueSet } from './githubIssueSet';
+import { normalizeDeliveryMarkdown, parseApprovedDeliveryDocuments, type PlaybookDeliveryDocument } from './playbookDeliveryDocuments';
 
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 const GITHUB_API_VERSION = '2022-11-28';
@@ -533,8 +534,41 @@ const REVIEW_DIFF_MAX_CHARS = 64_000;
 const REVIEW_BODY_MAX_CHARS = 8_000;
 const GITHUB_COMMIT_SHA = /^[a-f0-9]{40}$/i;
 
+async function verifyPullRequestDocuments(input: {
+  base: string;
+  repository: string;
+  pullRequestUrl: string;
+  body: string;
+  headSha: string;
+  headRef: unknown;
+  documents: PlaybookDeliveryDocument[];
+}): Promise<string[]> {
+  const { base, repository, pullRequestUrl, body, headSha, headRef, documents } = input;
+  const links = new Set(body.match(/https:\/\/github\.com\/[^\s()[\]<>`"']+/g) ?? []);
+  const refs = [headSha, ...(typeof headRef === 'string' && headRef ? [headRef, encodeURIComponent(headRef)] : [])];
+  return Promise.all(documents.map(async ({ path, markdown }) => {
+    const blob = `https://github.com/${repository}/blob/`;
+    const link = refs.map(ref => `${blob}${ref}/${path}`).find(url => links.has(url));
+    if (!link) throw new GitHubConnectorError(`${pullRequestUrl} does not link the approved document ${path} from its PR description.`);
+
+    let file: { type?: unknown; encoding?: unknown; content?: unknown } | null;
+    try {
+      file = await githubApiGet(`${base}/contents/${encodePathSegments(path, 'Document path')}?ref=${headSha}`) as typeof file;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new GitHubConnectorError(`Could not read the approved document ${path} at ${headSha} in ${pullRequestUrl}: ${reason}`);
+    }
+    if (file?.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string'
+      || normalizeDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8')) !== normalizeDeliveryMarkdown(markdown)) {
+      throw new GitHubConnectorError(`${pullRequestUrl} does not contain the approved content for ${path} at ${headSha}.`);
+    }
+    return `${blob}${headSha}/${path}`;
+  }));
+}
+
 async function getPullRequestReviewInput(context: GitHubOperationContext): Promise<string> {
   const rawUrl = required(context.parameters, 'pullRequestUrl', 'Pull request URL');
+  const documents = parseApprovedDeliveryDocuments(context.parameters.specification, context.parameters.implementationPlan);
   const match = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/([1-9]\d*)\/?$/.exec(rawUrl);
   if (!match || !Number.isSafeInteger(Number(match[3]))) {
     throw new GitHubConnectorError('Use a GitHub pull request URL: https://github.com/owner/repo/pull/123.');
@@ -548,6 +582,7 @@ async function getPullRequestReviewInput(context: GitHubOperationContext): Promi
     pr = (await githubApiGet(`${base}/pulls/${match[3]}`)) as Record<string, unknown>;
     if (!pr || typeof pr !== 'object') throw new GitHubConnectorError('Missing pull request metadata.');
   } catch (error) {
+    if (documents.length) throw error;
     return json({
       pullRequestUrl,
       diffStatus: 'unavailable',
@@ -567,8 +602,14 @@ async function getPullRequestReviewInput(context: GitHubOperationContext): Promi
   };
   if (typeof baseSha !== 'string' || !GITHUB_COMMIT_SHA.test(baseSha)
     || typeof headSha !== 'string' || !GITHUB_COMMIT_SHA.test(headSha)) {
+    if (documents.length) throw new GitHubConnectorError(`Could not verify approved documents in ${pullRequestUrl}: GitHub did not return valid commit IDs.`);
     return json({ ...summary, diffStatus: 'unavailable', reason: 'GitHub did not return valid base and head commit IDs.' });
   }
+
+  const verifiedDocuments = documents.length > 0 ? await verifyPullRequestDocuments({
+    base, repository: `${owner}/${repo}`, pullRequestUrl, body, headSha,
+    headRef: (pr.head as { ref?: unknown } | undefined)?.ref, documents,
+  }) : undefined;
 
   // Compare immutable commits so the diff and check results describe the same PR revision.
   const diffUrl = new URL(`${base}/compare/${baseSha}...${headSha}`, GITHUB_API_ORIGIN);
@@ -592,6 +633,7 @@ async function getPullRequestReviewInput(context: GitHubOperationContext): Promi
     || '';
   return json({
     ...summary, baseSha, checksSummary, diffStatus, reason,
+    ...(verifiedDocuments ? { verifiedDocuments } : {}),
     diff: unavailable ? '' : diff.slice(0, REVIEW_DIFF_MAX_CHARS),
   });
 }

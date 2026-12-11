@@ -6,7 +6,7 @@ import { resolvePlaybookBindings } from '../services/playbookBindingResolver';
 import { loadPlaybookSkillContent, resolvePlaybookGraphAgentPolicies } from '../services/playbookExecutionCapabilityService';
 import { assertAgentTasksFitTheirSkills } from '../services/playbookAgentTaskMode';
 import { GITHUB_ISSUES_KIND, parseGitHubIssueProposal } from '../services/githubIssueProposal';
-import { parsePlaybookSkillFrontmatter } from '../services/playbookSkillFrontmatter';
+import { DELIVERY_DOCUMENTS_KIND } from '../services/playbookDeliveryDocuments';
 import { checkInteractiveProposal, handoffProposalOutput } from '../services/playbookSteps/interactiveProposal';
 import { splitProposalMarker } from '../services/playbookSteps/proposalMarker';
 import { listPlaybookSkillOptions } from '../services/playbookSkillCatalogService';
@@ -20,11 +20,10 @@ const context = {
   steps: {
     intake: { output: proposal },
     issues: { issueNumber: 23, issueUrl: 'https://github.com/acme/apex/issues/23', issueLinks: 'Primary #23: Export releases — https://github.com/acme/apex/issues/23' },
-    spec: { output: 'spec/SPEC-export-releases.md\n\nAcceptance criteria' },
-    plan: { output: 'Implementation plan' },
+    spec: { output: JSON.stringify({ files: [{ path: 'spec/SPEC-export-releases.md', markdown: '# Acceptance criteria' }] }) },
+    plan: { output: JSON.stringify({ files: [{ path: 'tasks/release-plan.md', markdown: '# Implementation plan' }] }) },
     qa: { output: 'QA plan: verify persistence after reload' },
     approve: { decision: 'approved', note: 'Keep existing URLs' },
-    'spec-review': { decision: 'approved', note: 'Preserve the current filters' },
     deliver: { pullRequestUrl: 'https://github.com/acme/apex/pull/42' },
     'pr-evidence': { result: '{"headSha":"reviewed-commit","diff":"actual-diff"}', truncated: true },
   },
@@ -37,15 +36,14 @@ function bind(id: string, data = context) {
 
 describe('Agent Skills: Requirement to PR', () => {
   it('needs no launch form and gates external writes on approval, not just a completed review', () => {
-    expect(template.templateVersion).toBe(4);
+    expect(template.templateVersion).toBe(5);
     expect(template.runInputSchema).toBeUndefined();
     expect(JSON.stringify(graph)).not.toContain('${input.');
     expect(collectGraphIssues(graph)).toEqual([]);
     expect(() => assertGraphWithinGuards(graph)).not.toThrow();
     expect(graph.edges.map(({ from, to }) => `${from}:${to}`)).toEqual([
       'intake:approve', 'approve:decision', 'decision:issues', 'decision:declined',
-      'issues:spec', 'spec:spec-review', 'spec-review:spec-decision',
-      'spec-decision:plan', 'spec-decision:spec-declined', 'plan:qa', 'qa:deliver',
+      'issues:spec', 'spec:plan', 'plan:qa', 'qa:deliver',
       'deliver:pr-created', 'pr-created:pr-evidence', 'pr-created:no-pr',
       'pr-evidence:pr-review', 'pr-review:report',
     ]);
@@ -53,35 +51,36 @@ describe('Agent Skills: Requirement to PR', () => {
       condition: { sourceStepId: 'approve', field: 'decision', operator: 'eq', value: 'approved' },
       whenTrue: 'file', whenFalse: 'stop',
     });
-    expect(bind('spec-decision')).toMatchObject({
-      condition: { sourceStepId: 'spec-review', field: 'decision', operator: 'eq', value: 'approved' },
-      whenTrue: 'plan',
-      whenFalse: 'stop',
-    });
+    for (const id of ['spec', 'plan']) {
+      expect(bind(id)).toMatchObject({
+        agentMode: 'interactive', reviewByInitiator: true, proposalKind: DELIVERY_DOCUMENTS_KIND,
+      });
+    }
     expect(findUngatedLeavesApexSteps({
       ...graph, edges: [...graph.edges, { from: 'intake', to: 'issues' }, { from: 'intake', to: 'deliver' }],
     })).toEqual(['issues', 'deliver']);
   });
 
   it('files the reviewed proposal and uses the identifiers returned by GitHub', () => {
-    expect(bind('intake')).toMatchObject({ handoffToGate: 'approve' });
+    expect(bind('intake')).toMatchObject({ handoffToGate: 'approve', proposalKind: GITHUB_ISSUES_KIND });
     expect(bind('issues')).toEqual({ integration: 'github', operation: 'create-issue-set', parameters: { proposal } });
     expect(bind('spec').prompt).toContain(proposal);
     expect(bind('spec').prompt).toContain(context.steps.issues.issueLinks);
     expect(bind('spec').prompt).toContain('delta spec: link the original');
     expect(bind('plan').prompt).toContain(context.steps.spec.output);
     const qa = bind('qa');
-    expect(qa.mcpProfile).toBe('repository-read-only');
-    for (const text of [context.steps.spec.output, context.steps.plan.output, 'real-database integration test', 'focused Playwright test']) {
+    expect(qa).toMatchObject({ agentMode: 'autonomous', mcpProfile: 'repository-read-only' });
+    for (const text of [context.steps.spec.output, context.steps.plan.output, 'real-database tests', 'focused Playwright test']) {
       expect(qa.prompt).toContain(text);
     }
     const delivery = bind('deliver');
-    expect(delivery).toMatchObject({ source: 'github-issue', issueNumber: 23, issueUrl: context.steps.issues.issueUrl });
+    expect(delivery).toMatchObject({
+      source: 'github-issue', issueNumber: 23, issueUrl: context.steps.issues.issueUrl,
+      specification: context.steps.spec.output, implementationPlan: context.steps.plan.output,
+    });
     for (const text of [
-      context.steps.spec.output, context.steps.plan.output, context.steps.qa.output,
-      context.steps.approve.note, context.steps['spec-review'].note, context.steps.issues.issueLinks,
-      'Commit the reviewed specification as Markdown', 'link the committed spec', 'PR merge checklist',
-      'write and run the focused Playwright test', 'Review the diff',
+      context.steps.qa.output, context.steps.issues.issueLinks, 'Link the filed issues and approved documents',
+      'Run required automated checks', 'Do not substitute claims or manual QA', 'review the diff',
     ]) {
       expect(delivery.prompt).toContain(text);
     }
@@ -95,11 +94,14 @@ describe('Agent Skills: Requirement to PR', () => {
     });
     expect(bind('pr-evidence')).toEqual({
       integration: 'github', operation: 'get-pull-request-review-input',
-      parameters: { pullRequestUrl: context.steps.deliver.pullRequestUrl },
+      parameters: {
+        pullRequestUrl: context.steps.deliver.pullRequestUrl,
+        specification: context.steps.spec.output, implementationPlan: context.steps.plan.output,
+      },
     });
     const review = bind('pr-review');
     expect(review.skillPath).toBe('agent-skills/skills/code-review-and-quality/SKILL.md');
-    expect(review.mcpProfile).toBe('repository-read-only');
+    expect(review).toMatchObject({ agentMode: 'autonomous', mcpProfile: 'repository-read-only' });
     for (const text of [
       context.steps.deliver.pullRequestUrl, context.steps['pr-evidence'].result,
       'connector truncated: true', context.steps.spec.output, context.steps.qa.output,
@@ -107,18 +109,20 @@ describe('Agent Skills: Requirement to PR', () => {
     ]) expect(review.prompt).toContain(text);
   });
 
-  it('publishes with the packaged interactive intake and actual upstream skills', async () => {
+  it('publishes with upstream skills and no Skill picker during intake', async () => {
     const policies = await resolvePlaybookGraphAgentPolicies({ graph, enforce: true, repository: 'acme/apex', provider: 'github' });
     expect(() => assertAgentTasksFitTheirSkills(graph, policies)).not.toThrow();
-    expect(policies.find(({ nodeId }) => nodeId === 'intake')?.mode).toBe('interactive');
+    expect(Object.fromEntries(policies.map(({ nodeId, mode }) => [nodeId, mode]))).toEqual({
+      intake: 'interactive', spec: 'interactive', plan: 'interactive', qa: 'autonomous', 'pr-review': 'autonomous',
+    });
+    const intake = bind('intake');
+    expect(intake.skillPath).toBe('agent-skills/skills/using-agent-skills/SKILL.md');
+    expect(intake.prompt).toContain('never ask me to choose a skill');
+    expect(intake.prompt).toContain('if the request is concrete, do not force an interview');
     const readSkills = graph.nodes.filter(({ stepType }) => stepType === 'cursor-agent');
-    const cloudSkills = String(bind('deliver').prompt).match(/agent-skills\/skills\/[\w-]+\/SKILL\.md/g) ?? [];
-    expect(cloudSkills).toEqual([
-      'using-agent-skills', 'incremental-implementation', 'test-driven-development',
-      'browser-testing-with-devtools', 'accessibility-engineering', 'documentation-and-adrs',
-      'code-review-and-quality', 'git-workflow-and-versioning',
-    ].map((skill) => `agent-skills/skills/${skill}/SKILL.md`));
-    const paths = [...readSkills.map(({ config }) => String(config?.skillPath)), ...cloudSkills];
+    const routingSkills = String(intake.prompt).match(/agent-skills\/skills\/[\w-]+\/SKILL\.md/g);
+    expect(routingSkills).toEqual(['interview-me', 'idea-refine'].map((skill) => `agent-skills/skills/${skill}/SKILL.md`));
+    const paths = [...readSkills.map(({ config }) => String(config?.skillPath)), ...routingSkills!];
     const options = await listPlaybookSkillOptions();
     for (const path of paths) {
       expect(options).toContainEqual(expect.objectContaining({ path, runnable: true }));
@@ -126,15 +130,21 @@ describe('Agent Skills: Requirement to PR', () => {
     }
   });
 
-  it('accepts the example proposal in the packaged intake instructions', async () => {
-    const skill = await loadPlaybookSkillContent(String(bind('intake').skillPath));
-    const example = skill.match(/```json\n[\s\S]+?\n```\nREADY FOR APPROVAL/)![0];
-    const { marked, text } = splitProposalMarker(example);
+  it('validates issue drafts and preserves the exact documents used for review and delivery', () => {
+    const { marked, text } = splitProposalMarker(`\`\`\`json\n${proposal}\n\`\`\`\nREADY FOR APPROVAL`);
     expect(marked).toBe(true);
-    const kind = parsePlaybookSkillFrontmatter(skill).outputKind;
-    expect(kind).toBe(GITHUB_ISSUES_KIND);
+    const kind = String(bind('intake').proposalKind);
     expect(checkInteractiveProposal({ text, kind })).toEqual({ ok: true });
     expect(parseGitHubIssueProposal(handoffProposalOutput(text, kind).output)).toHaveLength(1);
     expect(checkInteractiveProposal({ text: '```json\n{"title":"Missing body"}\n```', kind })).toMatchObject({ ok: false });
+    const spec = `Review this spec.\n\`\`\`json\n${context.steps.spec.output}\n\`\`\``;
+    expect(checkInteractiveProposal({ text: spec, kind: DELIVERY_DOCUMENTS_KIND })).toEqual({ ok: true });
+    expect(handoffProposalOutput(spec, DELIVERY_DOCUMENTS_KIND)).toEqual({
+      output: context.steps.spec.output,
+      reportMd: '**File: `spec/SPEC-export-releases.md`**\n\n# Acceptance criteria',
+    });
+    expect(checkInteractiveProposal({
+      text: '```json\n{"files":[{"path":"../SPEC.md","markdown":"# Spec"}]}\n```', kind: DELIVERY_DOCUMENTS_KIND,
+    })).toMatchObject({ ok: false });
   });
 });

@@ -30,16 +30,23 @@ const user = 'requirement-test-user';
 const repo = 'example/requirement';
 const issue = { title: 'Export filtered releases', body: 'Export only releases matching the selected filters.' };
 const child = { title: 'Handle empty exports', body: 'Include the header even when there are no matches.' };
-const spec = 'spec/SPEC-export-releases.md\n\nSpecification: preserve the selected release filters.';
-const plan = 'Plan: pass the selected filters to the export query.';
+const specFile = { path: 'spec/SPEC-export-releases.md', markdown: '# Specification\nPreserve the selected release filters.' };
+const planFiles = [
+  { path: 'tasks/export-plan.md', markdown: '# Plan\nPass the selected filters to the export query.' },
+  { path: 'tasks/export-todo.md', markdown: '# Tasks\n- [ ] Verify the filtered query.' },
+];
+const spec = JSON.stringify({ files: [specFile] });
+const plan = JSON.stringify({ files: planFiles });
 const qa = 'QA plan: use Playwright to check matching releases and an empty export.';
-const specNote = 'Preserve the current sort order.';
+const marked = (payload: string) => `\`\`\`json\n${payload}\n\`\`\`\nREADY FOR APPROVAL`;
 const issueUrl = (number: number) => `https://github.com/${repo}/issues/${number}`;
 const prUrl = `https://github.com/${repo}/pull/503`;
 const baseSha = 'a'.repeat(40);
 const headSha = 'b'.repeat(40);
 const diff = 'diff --git a/export.ts b/export.ts\n+exportFilteredReleases();';
 const review = `Reviewed ${prUrl} at ${headSha}. Playwright reported passed; CI is still running.`;
+const fileLinks = [specFile, ...planFiles].map(file => `https://github.com/${repo}/blob/${headSha}/${file.path}`);
+const prBody = `Playwright: passed\n${fileLinks.map(link => `[Approved document](${link})`).join('\n')}`;
 
 let scratch: ScratchDatabase;
 let client: pg.Client;
@@ -91,7 +98,7 @@ beforeAll(async () => {
   // Installing an editable draft does not launch a cloud agent or require a delivery repository.
   await client.query(`UPDATE feature_flags SET enabled=false WHERE key='my-work-cloud-agent'`);
   const installed = await post('/templates/agent-skills-to-pr/install', {}, 201);
-  expect(installed.definition.templateVersion).toBe(4);
+  expect(installed.definition.templateVersion).toBe(5);
   definitionId = installed.definition.id;
   const settings = await client.query(`INSERT INTO project_skill_settings
     (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)
@@ -175,20 +182,27 @@ async function readyForDecision(related: boolean) {
   return { runId, decide: (decision: string) => post(`/runs/${runId}/steps/${gate.id}/decision`, { decision }, 200) };
 }
 
-async function readyForSpecDecision(runId: string) {
-  await finishTurn(runId, 'spec', spec);
-  const gate = await step(runId, 'spec-review');
-  expect(gate.status).toBe('suspended');
-  return (decision: string, comment?: string) =>
-    post(`/runs/${runId}/steps/${gate.id}/decision`, { decision, comment }, 200);
+async function readyForDocumentDecision(runId: string, stepId: 'spec' | 'plan') {
+  await finishTurn(runId, stepId, marked(stepId === 'spec' ? spec : plan));
+  const task = await step(runId, stepId);
+  expect(task.status).toBe('suspended');
+  expect(task.output_inline).toMatchObject({
+    assigneeUserId: user, proposalOk: true, proposalReportMd: expect.stringContaining(stepId === 'spec' ? specFile.path : planFiles[0].path),
+  });
+  return (decision: string, feedback?: string) =>
+    post(`/runs/${runId}/steps/${task.id}/interactive-decision`, { decision, feedback }, 200);
 }
 
 function mockPullRequestEvidence() {
   github
     .mockResolvedValueOnce(Response.json({
-      number: 503, body: 'Playwright: passed', html_url: prUrl,
+      number: 503, body: prBody, html_url: prUrl,
       head: { sha: headSha }, base: { sha: baseSha },
-    }))
+    }));
+  for (const { markdown } of [specFile, ...planFiles]) {
+    github.mockResolvedValueOnce(Response.json({ type: 'file', encoding: 'base64', content: Buffer.from(markdown).toString('base64') }));
+  }
+  github
     .mockResolvedValueOnce(new Response(diff))
     .mockResolvedValueOnce(Response.json({
       total_count: 1, check_runs: [{ name: 'CI', status: 'in_progress' }],
@@ -222,7 +236,7 @@ async function waitForBlockedCheckpointClaims(count: number) {
 it.each([
   { name: 'one issue', numbers: [137] },
   { name: 'a primary and related issue', numbers: [211, 389] },
-])('delivers $name in one PR after issue approval, spec approval, and QA', async ({ numbers }) => {
+])('delivers $name with approved files and automated QA in one PR', async ({ numbers }) => {
   const { runId, decide } = await readyForDecision(numbers.length > 1);
   const items = [issue, child].slice(0, numbers.length);
   // These numbers originate only in GitHub's replies, not the proposal or any step output fixture.
@@ -240,18 +254,19 @@ it.each([
   expect(filed).toMatchObject({ issueNumber: numbers[0], issueUrl: links[0] });
   for (const link of links) expect(filed.issueLinks).toContain(link);
   expect((await step(runId, 'spec')).input_inline.prompt).toContain(filed.issueLinks);
-  const decideSpec = await readyForSpecDecision(runId);
+  const decideSpec = await readyForDocumentDecision(runId, 'spec');
   await advance.advanceStalledRuns();
   await expectNoPlanning(runId);
-  expect(await decideSpec('approved', specNote)).toMatchObject({ outcome: 'recorded' });
+  expect(await decideSpec('approved')).toMatchObject({ outcome: 'recorded' });
   expect(await decideSpec('approved')).toMatchObject({ outcome: 'already-decided' });
   const planPrompt = (await step(runId, 'plan')).input_inline.prompt;
   expect(planPrompt).toContain(spec);
   expect(planPrompt).toContain(filed.issueLinks);
-  expect(planPrompt).toContain(specNote);
-  await finishTurn(runId, 'plan', plan);
+  const decidePlan = await readyForDocumentDecision(runId, 'plan');
+  expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
+  await decidePlan('approved');
   const qaPrompt = (await step(runId, 'qa')).input_inline.prompt;
-  for (const text of [spec, plan, specNote, filed.issueLinks]) expect(qaPrompt).toContain(text);
+  for (const text of [spec, plan, filed.issueLinks]) expect(qaPrompt).toContain(text);
   expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
 
   cursor.launchCloudAgent.mockResolvedValue({ cloudAgentId: `cursor-${runId}`, cursorRunId: `turn-${runId}`, jobName: 'cursor-sdk' });
@@ -264,9 +279,10 @@ it.each([
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
   const [delivery] = cursor.launchCloudAgent.mock.calls[0];
   expect(delivery).toMatchObject({ skillRepo: repo, skillBranch: 'main', autoCreatePr: true, workItemTitle: `${repo}#${numbers[0]}` });
-  for (const text of [spec, plan, qa, specNote, ...links]) expect(delivery.prompt).toContain(text);
-  expect(delivery.prompt).toMatch(/in the PR link the primary issue and every related issue/i);
-  expect(delivery.prompt).toContain('write and run the focused Playwright test');
+  for (const document of [specFile, ...planFiles]) expect(delivery.prompt).toContain(JSON.stringify(document));
+  for (const text of [qa, ...links]) expect(delivery.prompt).toContain(text);
+  expect(delivery.prompt).toContain('Link the filed issues and approved documents');
+  expect(delivery.prompt).toContain('focused Playwright and real-database tests');
   mockPullRequestEvidence();
   cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/requirement', prUrl });
   await cloud.reconcileRunningCloudAgentRuns();
@@ -274,7 +290,7 @@ it.each([
   expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
   const { result } = (await step(runId, 'pr-evidence')).output_inline;
   expect(JSON.parse(result)).toMatchObject({
-    headSha, baseSha, diff, body: 'Playwright: passed', diffStatus: 'complete',
+    headSha, baseSha, diff, body: prBody, diffStatus: 'complete', verifiedDocuments: fileLinks,
     checksSummary: { pending: 1 },
   });
   const reviewStep = await step(runId, 'pr-review');
@@ -289,7 +305,7 @@ it.each([
   for (const link of links) expect(notice.rows[0].body).toContain(link);
   const completed = await client.query('SELECT step_id,status FROM playbook_step_runs WHERE run_id=$1 ORDER BY created_at', [runId]);
   expect(completed.rows).toEqual([
-    'intake', 'approve', 'decision', 'issues', 'spec', 'spec-review', 'spec-decision', 'plan', 'qa', 'deliver',
+    'intake', 'approve', 'decision', 'issues', 'spec', 'plan', 'qa', 'deliver',
     'pr-created', 'pr-evidence', 'pr-review', 'report',
   ]
     .map(step_id => ({ step_id, status: 'completed' })));
@@ -297,6 +313,7 @@ it.each([
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
   expect(github.mock.calls.slice(numbers.length).map(([url, opts]) => [String(url), opts?.method])).toEqual([
     [`https://api.github.com/repos/${repo}/pulls/503`, 'GET'],
+    ...[specFile, ...planFiles].map(({ path }) => [`https://api.github.com/repos/${repo}/contents/${path}?ref=${headSha}`, 'GET']),
     [`https://api.github.com/repos/${repo}/compare/${baseSha}...${headSha}`, 'GET'],
     [`https://api.github.com/repos/${repo}/commits/${headSha}/check-runs?per_page=100`, 'GET'],
   ]);
@@ -306,9 +323,8 @@ it('retries delivery after the service key is configured without filing the issu
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 137 }));
   await decide('approved');
-  const decideSpec = await readyForSpecDecision(runId);
-  await decideSpec('approved', specNote);
-  await finishTurn(runId, 'plan', plan);
+  await (await readyForDocumentDecision(runId, 'spec'))('approved');
+  await (await readyForDocumentDecision(runId, 'plan'))('approved');
 
   const keyError = 'CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY is not set on the server.';
   cursor.launchCloudAgent.mockRejectedValueOnce(new Error(keyError));
@@ -336,7 +352,8 @@ it('retries delivery after the service key is configured without filing the issu
     expect(retried[0]).toMatchObject({
       cursorCredential: 'github-playbook-service', prompt: first[0].prompt,
     });
-    for (const text of [spec, plan, qa, specNote, issueUrl(137)]) expect(retried[0].prompt).toContain(text);
+    for (const document of [specFile, ...planFiles]) expect(retried[0].prompt).toContain(JSON.stringify(document));
+    for (const text of [qa, issueUrl(137)]) expect(retried[0].prompt).toContain(text);
     expect((await step(runId, 'deliver')).agent_run_id).not.toBe(delivery.agent_run_id);
     expect(github).toHaveBeenCalledTimes(1);
   } finally {
@@ -355,8 +372,8 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 137 }));
   await decide('approved');
-  const decideSpec = await readyForSpecDecision(runId);
-  await decideSpec('approved');
+  await (await readyForDocumentDecision(runId, 'spec'))('approved');
+  const decidePlan = await readyForDocumentDecision(runId, 'plan');
 
   // Hold the winner before it creates the QA row, so the loser cannot rely on that row.
   const checkpointLock = await pool.connect();
@@ -370,7 +387,7 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
     }
     return begin(input);
   });
-  let terminalEvent: ReturnType<typeof finishTurn> | undefined;
+  let planApproval: ReturnType<typeof decidePlan> | undefined;
   let sweep: ReturnType<typeof advance.advanceStalledRuns> | undefined;
   try {
     // Both callers must read the same suspension and reach the engine's PostgreSQL claim.
@@ -379,7 +396,7 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
       const { rowCount } = await checkpointLock.query(`SELECT 1 FROM playbook_engine.mastra_workflow_snapshot
         WHERE workflow_name=$1 AND run_id=$2 FOR UPDATE`, [`apex-playbook-${runId}`, runId]);
       expect(rowCount).toBe(1);
-      terminalEvent = finishTurn(runId, 'plan', plan);
+      planApproval = decidePlan('approved');
       await waitForBlockedCheckpointClaims(1);
       sweep = advance.advanceStalledRuns();
       await waitForBlockedCheckpointClaims(2);
@@ -389,7 +406,7 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
 
     await Promise.race([
       enteringQA.promise,
-      terminalEvent.then(() => { throw new Error('The plan event did not reach QA.'); }),
+      planApproval.then(() => { throw new Error('The plan approval did not reach QA.'); }),
     ]);
     expect(await sweep).toBe(0);
     expect(await advance.advanceStalledRuns()).toBe(0);
@@ -398,7 +415,7 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
     checkpointLock.release();
     releaseQA.resolve();
     intercept.mockRestore();
-    await Promise.all([terminalEvent, sweep]);
+    await Promise.all([planApproval, sweep]);
   }
 
   // Save the QA output but skip the terminal handler's advance, simulating a restart at that point.
@@ -434,20 +451,22 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
   expect(github).toHaveBeenCalledTimes(1);
 }, 60_000);
 
-it('keeps filed issues open and stops delivery after the specification is rejected', async () => {
+it('keeps the existing issues and lets the requester revise the spec before any planning starts', async () => {
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 619 }));
   await decide('approved');
-  const decideSpec = await readyForSpecDecision(runId);
-  expect(await decideSpec('rejected')).toMatchObject({ outcome: 'recorded' });
-  expect(await decideSpec('approved')).toMatchObject({ outcome: 'already-decided' });
+  const decideSpec = await readyForDocumentDecision(runId, 'spec');
+  expect(await decideSpec('rejected', 'Preserve the current sort order.')).toMatchObject({ outcome: 'recorded' });
+  const draft = await step(runId, 'spec');
+  expect(draft.output_inline).toMatchObject({ proposalOk: false, rejectedRevisions: 1 });
+  await post(`/runs/${runId}/steps/${draft.id}/interactive-decision`, { decision: 'approved' }, 400);
   await advance.advanceStalledRuns();
   await expectNoPlanning(runId);
   expect(github).toHaveBeenCalledTimes(1);
-  const declined = await step(runId, 'spec-declined');
-  expect(declined.status).toBe('completed');
-  expect(declined.input_inline.body).toContain(issueUrl(619));
-  expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
+  const revised = JSON.stringify({ files: [{ ...specFile, markdown: `${specFile.markdown}\nPreserve the current sort order.` }] });
+  await finishTurn(runId, 'spec', marked(revised));
+  expect(await decideSpec('approved')).toMatchObject({ outcome: 'recorded' });
+  expect((await step(runId, 'plan')).input_inline.prompt).toContain(revised);
 }, 60_000);
 
 it('does not file issues or dispatch delivery after a rejection, even on redelivery or a sweep', async () => {

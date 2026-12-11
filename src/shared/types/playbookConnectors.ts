@@ -298,10 +298,12 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
       {
         id: 'get-pull-request-review-input',
         label: 'Get pull request review input',
-        description: 'The description, diff, and available checks for a GitHub pull request revision.',
+        description: 'The description, diff, and available checks for a GitHub pull request revision. Verifies approved documents when provided.',
         access: 'read',
         fields: [
           { key: 'pullRequestUrl', label: 'Pull request URL', required: true, hint: 'https://github.com/owner/repo/pull/123' },
+          { key: 'specification', label: 'Approved specification', hint: 'Bind the approved specification document package.' },
+          { key: 'implementationPlan', label: 'Approved implementation plan', hint: 'Bind the approved implementation plan document package.' },
         ],
       },
       {

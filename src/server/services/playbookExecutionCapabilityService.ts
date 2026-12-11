@@ -276,14 +276,14 @@ export async function resolvePlaybookGraphAgentPolicies(input: {
     const skillContent = stored?.content ?? await loadPlaybookSkillContent(skillPath);
     policies.push({
       nodeId: node.id,
-      mode: agentTaskModeOfSkill(skillContent),
+      mode: agentTaskModeOfSkill(skillContent, node.config?.agentMode),
       policy: resolvePlaybookAgentRunPolicy({
         nodeId: node.id,
         skillPath,
         skillContent,
         mcpProfile:
           typeof node.config?.mcpProfile === 'string' ? node.config.mcpProfile : undefined,
-        readOnlyHandoff: node.config?.handoffToGate !== undefined,
+        readOnlyHandoff: node.config?.handoffToGate !== undefined || node.config?.reviewByInitiator === true,
         repository: input.repository,
         provider: input.provider,
         enforce: input.enforce,

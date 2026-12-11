@@ -401,8 +401,8 @@ describe('GitHub read and write operations', () => {
     const baseSha = 'a'.repeat(40);
     const headSha = 'b'.repeat(40);
     const metadata = { number: 9, head: { sha: headSha }, base: { sha: baseSha }, body: 'Author says Playwright passed.' };
-    const read = (pullRequestUrl = url) => GITHUB_OPERATIONS['get-pull-request-review-input']({
-      project: 'Apex', scope: SCOPE, parameters: { pullRequestUrl },
+    const read = (pullRequestUrl = url, documents?: Record<string, string>) => GITHUB_OPERATIONS['get-pull-request-review-input']({
+      project: 'Apex', scope: SCOPE, parameters: { pullRequestUrl, ...documents },
     });
 
     it('gets the diff and checks for the same immutable revision', async () => {
@@ -428,6 +428,46 @@ describe('GitHub read and write operations', () => {
         [`https://api.github.com/repos/acme/api/commits/${headSha}/check-runs?per_page=100`, 'GET'],
       ]);
       expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('accept')).toBe('application/vnd.github.diff');
+    });
+
+    const spec = { path: 'spec/SPEC-export.md', markdown: '# Approved scope\n\nAn exact second paragraph.' };
+    const plan = { path: 'tasks/export-plan.md', markdown: '# Technical plan' };
+    const documents = {
+      specification: JSON.stringify({ files: [spec] }),
+      implementationPlan: JSON.stringify({ files: [plan] }),
+    };
+    const matchedLink = (path: string, ref = headSha) => `https://github.com/acme/api/blob/${ref}/${path}`;
+    const bodyWithLinks = `[Spec](${matchedLink(spec.path)})\n[Plan](${matchedLink(plan.path, 'cursor/export')})`;
+    const asGitHubFile = (markdown: string) => respond({
+      type: 'file', encoding: 'base64', content: Buffer.from(markdown).toString('base64'),
+    });
+
+    it('verifies the approved files and links at the same immutable head as the diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond({ ...metadata, head: { ...metadata.head, ref: 'cursor/export' }, body: bodyWithLinks }))
+        .mockResolvedValueOnce(asGitHubFile(spec.markdown.replace(/\n/g, '\r\n') + '\r\n'))
+        .mockResolvedValueOnce(asGitHubFile(plan.markdown))
+        .mockResolvedValueOnce(respond('diff --git a/file.ts b/file.ts\n+test();', { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }));
+
+      expect(JSON.parse(await read(url, documents))).toMatchObject({
+        headSha, verifiedDocuments: [matchedLink(spec.path), matchedLink(plan.path)], diffStatus: 'complete',
+      });
+      expect(fetchMock.mock.calls.slice(1, 3).map(([target]) => String(target))).toEqual([
+        `https://api.github.com/repos/acme/api/contents/${spec.path}?ref=${headSha}`,
+        `https://api.github.com/repos/acme/api/contents/${plan.path}?ref=${headSha}`,
+      ]);
+    });
+
+    it.each([
+      { body: metadata.body, file: asGitHubFile(spec.markdown), reason: 'does not link' },
+      { body: bodyWithLinks, file: respond({ message: 'Not Found' }, { status: 404 }), reason: 'Could not read the approved document' },
+      { body: bodyWithLinks, file: asGitHubFile('# Unapproved text'), reason: 'does not contain the approved content' },
+    ])('refuses to report delivery when the PR $reason', async ({ body, file, reason }) => {
+      fetchMock.mockResolvedValueOnce(respond({ ...metadata, head: { ...metadata.head, ref: 'cursor/export' }, body }));
+      if (body === bodyWithLinks) fetchMock.mockResolvedValueOnce(file).mockResolvedValueOnce(asGitHubFile(plan.markdown));
+      await expect(read(url, documents)).rejects.toThrow(reason);
+      expect(fetchMock.mock.calls.every(([target]) => !String(target).includes('/compare/'))).toBe(true);
     });
 
     it.each([
