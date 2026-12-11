@@ -86,6 +86,7 @@ export function useApplyPlaybookTemplate(project: string, definitionId: string) 
         queryKey: playbookDefinitionKeys.detail(project, definitionId),
       });
       void queryClient.invalidateQueries({ queryKey: ['playbook-template', project] });
+      void queryClient.invalidateQueries({ queryKey: ['playbook-templates', project] });
     },
   });
 }

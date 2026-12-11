@@ -125,9 +125,23 @@ describe('Agent Skills: Requirement to PR', () => {
     const paths = [...readSkills.map(({ config }) => String(config?.skillPath)), ...routingSkills!];
     const options = await listPlaybookSkillOptions();
     for (const path of paths) {
-      expect(options).toContainEqual(expect.objectContaining({ path, runnable: true }));
+      expect(options).toContainEqual(expect.objectContaining({ path, runnable: true, skillType: null }));
       await expect(loadPlaybookSkillContent(path)).resolves.toContain(`name: ${path.split('/')[2]}`);
     }
+    // Earlier drafts using these upstream skills without an agentMode override remain autonomous
+    // and publishable without a static assignee.
+    const legacyDraft = {
+      nodes: [
+        { id: 'spec', stepType: 'cursor-agent', config: { skillPath: 'agent-skills/skills/spec-driven-development/SKILL.md', mcpProfile: 'repository-read-only', prompt: 'Draft spec.' } },
+        { id: 'plan', stepType: 'cursor-agent', config: { skillPath: 'agent-skills/skills/planning-and-task-breakdown/SKILL.md', mcpProfile: 'repository-read-only', prompt: 'Draft plan.' } },
+        { id: 'qa', stepType: 'cursor-agent', config: { skillPath: 'agent-skills/skills/test-driven-development/SKILL.md', mcpProfile: 'repository-read-only', prompt: 'Draft QA.' } },
+        { id: 'pr-review', stepType: 'cursor-agent', config: { skillPath: 'agent-skills/skills/code-review-and-quality/SKILL.md', mcpProfile: 'repository-read-only', prompt: 'Review PR.' } },
+      ],
+      edges: [],
+    };
+    const legacyPolicies = await resolvePlaybookGraphAgentPolicies({ graph: legacyDraft, enforce: true, repository: 'acme/apex', provider: 'github' });
+    expect(legacyPolicies.map(({ mode }) => mode)).toEqual(['autonomous', 'autonomous', 'autonomous', 'autonomous']);
+    expect(() => assertAgentTasksFitTheirSkills(legacyDraft, legacyPolicies)).not.toThrow();
   });
 
   it('validates issue drafts and preserves the exact documents used for review and delivery', () => {

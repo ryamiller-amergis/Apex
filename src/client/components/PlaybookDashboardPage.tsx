@@ -14,6 +14,7 @@ import { usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
 import { usePlaybookRuns, useStartPlaybookRun } from '../hooks/usePlaybookRuns';
 import { PlaybookRunList } from './PlaybookRunList';
 import { PlaybookShareTemplatePanel } from './PlaybookShareTemplatePanel';
+import { PlaybookTemplateUpdateBanner } from './PlaybookTemplateUpdateBanner';
 import { nodeSubtitle, orderedSteps, stepMeta } from './playbookStepCatalog';
 import {
   computeRunStats,
@@ -346,6 +347,9 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
       ) : null}
       {runError ? <p className={styles.errorBanner} role="alert">{runError}</p> : null}
       {deleteError ? <p className={styles.errorBanner} role="alert">{deleteError}</p> : null}
+      {canAuthor ? (
+        <PlaybookTemplateUpdateBanner project={project} detail={data} data-testid="playbook-template-update" />
+      ) : null}
 
       <dl className={styles.tiles} {...{ 'data-testid': 'playbook-dashboard-stats' }}>
         {tiles.map((tile) => (
