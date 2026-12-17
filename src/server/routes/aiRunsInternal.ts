@@ -78,6 +78,15 @@ function localMcpUrl(
       }
       return `${base}/mcp/calendar-assistant/${descriptor.calendarSessionId}`;
     }
+    case 'incident-triage': {
+      if (!descriptor.incidentTriageThreadId) {
+        throw new InteractiveToolProxyError(
+          'incident-triage proxy requires incidentTriageThreadId',
+          400,
+        );
+      }
+      return `${base}/mcp/incident-triage/${descriptor.incidentTriageThreadId}`;
+    }
     case 'maxview':
       return `${base}/mcp/maxview`;
     case 'mcp-server':

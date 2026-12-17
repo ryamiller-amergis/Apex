@@ -50,6 +50,7 @@ export function inferHarnessArea(
   if (kickoff.agentModule === 'brainstorm') return 'brainstorm';
   if (kickoff.askApex === true) return 'ask-apex';
   if (kickoff.myWorkItem) return 'my-work-item';
+  if (kickoff.incidentTriageIncidentId !== undefined) return 'incident-triage-assistant';
   if (
     kickoff.assistantType === 'calendar-work-item' ||
     kickoff.agentModule === 'calendarAssistant' ||

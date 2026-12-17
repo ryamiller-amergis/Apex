@@ -2913,6 +2913,20 @@ describe('document assistant MCP wiring', () => {
     expect(repositoryReading).toBe(false);
   });
 
+  it('mounts the incident triage MCP for an incident chat, bound to its thread', () => {
+    const kickoff = baseKickoff({ incidentTriageIncidentId: 'incident-1' });
+
+    const servers = buildMcpServers(
+      kickoff,
+      'http://localhost:3001/mcp/ado-skills',
+      { incidentTriageThreadId: 'thread-incident-1' }
+    );
+
+    expect(servers['incident-triage']).toEqual({
+      url: 'http://localhost:3001/mcp/incident-triage/thread-incident-1',
+    });
+  });
+
   it('AC-0 keeps normal GitHub and ADO chat callers repository-reading', () => {
     expect(isRepositoryReadingChatCaller(baseKickoff(), false)).toBe(true);
     expect(

@@ -683,6 +683,7 @@ export function buildMcpServers(
   options?: {
     maxviewEnabled?: boolean;
     calendarSessionId?: string;
+    incidentTriageThreadId?: string;
     restrictRepoSearch?: boolean;
     groundingProfileId?: GroundingProfileId;
     enableRepoBrowse?: boolean;
@@ -727,6 +728,12 @@ export function buildMcpServers(
       url: `http://localhost:${port}/mcp/calendar-assistant/${options.calendarSessionId}`,
     };
     return servers;
+  }
+
+  if (kickoff.incidentTriageIncidentId && options?.incidentTriageThreadId) {
+    servers['incident-triage'] = {
+      url: `http://localhost:${port}/mcp/incident-triage/${options.incidentTriageThreadId}`,
+    };
   }
 
   // Integration threads expose one connection's read operations and nothing else.
@@ -862,6 +869,7 @@ export async function prepareRepositoryReadRuntime(options: {
   sandboxCwd: string;
   maxviewEnabled?: boolean;
   calendarSessionId?: string;
+  incidentTriageThreadId?: string;
   restrictRepoSearch?: boolean;
   requireAdoTools?: boolean;
   userId?: string;
@@ -913,6 +921,7 @@ export async function prepareRepositoryReadRuntime(options: {
   const mcpServers = buildMcpServers(options.kickoff, options.adoSkillsUrl, {
     maxviewEnabled: options.maxviewEnabled,
     calendarSessionId: options.calendarSessionId,
+    incidentTriageThreadId: options.incidentTriageThreadId,
     restrictRepoSearch: options.restrictRepoSearch,
     groundingProfileId,
     enableRepoBrowse: !nativeReads && !suppressProviderRepoMcp,
@@ -5068,6 +5077,7 @@ async function sendMessageLegacy(
     sandboxCwd: state.thread.workspaceDir,
     maxviewEnabled,
     calendarSessionId,
+    incidentTriageThreadId: state.thread.id,
     restrictRepoSearch: state.isInterviewThread,
     requireAdoTools:
       turnHasExplicitAdoWriteIntent ||

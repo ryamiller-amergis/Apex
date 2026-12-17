@@ -1103,6 +1103,14 @@ function frozenMcpDescriptors(
       enableRepoBrowse: false,
     });
   }
+  if (thread.kickoff.incidentTriageIncidentId) {
+    descriptors.push({
+      kind: 'internal-proxy',
+      serverName: 'incident-triage',
+      incidentTriageThreadId: thread.id,
+      enableRepoBrowse: false,
+    });
+  }
   // Document assistants stage edits through ado-skills `update_*` tools, and
   // QA Lab Ask Apex edits cases through its `qa_lab_*` tools.
   if (hasAdoCapability || thread.kickoff.qaLabSuiteId || resolveDocumentAssistantType(thread.kickoff)) {

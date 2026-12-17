@@ -7496,6 +7496,35 @@ export class AzureDevOpsService {
   }
 
   /**
+   * Creates a Production Issue work item in this project, optionally assigned to a person.
+   */
+  async createProductionIssueWorkItem(spec: {
+    title: string;
+    descriptionHtml: string;
+    severity: string;
+    reportedBy?: string | null;
+    assignedTo?: string | null;
+  }): Promise<{ id: number; url: string }> {
+    const witApi = await this.connection.getWorkItemTrackingApi();
+    const orgUrl = this.organization.replace(/\/$/, '');
+    const patch: any[] = [
+      { op: 'add', path: '/fields/System.Title', value: spec.title },
+      { op: 'add', path: '/fields/System.Description', value: spec.descriptionHtml },
+      { op: 'add', path: '/fields/Microsoft.VSTS.Common.Severity', value: spec.severity },
+      { op: 'add', path: '/fields/Custom.CustomerImpact', value: 'None' },
+    ];
+    if (typeof spec.reportedBy === 'string' && spec.reportedBy.trim() !== '') {
+      patch.push({ op: 'add', path: '/fields/Custom.ReportedBy', value: spec.reportedBy.trim() });
+    }
+    if (typeof spec.assignedTo === 'string' && spec.assignedTo.trim() !== '') {
+      patch.push({ op: 'add', path: '/fields/System.AssignedTo', value: spec.assignedTo.trim() });
+    }
+    const wi = await witApi.createWorkItem({}, patch, this.project, 'Production Issue');
+    if (!wi?.id) throw new Error(`Failed to create Production Issue "${spec.title}"`);
+    return { id: wi.id, url: `${orgUrl}/${encodeURIComponent(this.project)}/_workitems/edit/${wi.id}` };
+  }
+
+  /**
    * Read-only lookup of a candidate Bug parent's area path, team project, and work item type.
    * Returns `null` if the work item does not exist (404) or has no fields.
    */

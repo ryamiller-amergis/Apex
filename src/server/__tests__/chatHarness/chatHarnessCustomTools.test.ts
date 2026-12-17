@@ -710,8 +710,8 @@ describe('W3-B / S8 — Custom tools through the tool proxy (TBI-012, PBI-009)',
   });
 
   describe('VT-31 / TBI-012 DoD-3 / BR-001 — Auto-review never approves any write tool', () => {
-    it('enforces ask mode and autoReview: false for every write tool across all 13 AREA_PROFILES', () => {
-      expect(AREA_PROFILES.size).toBe(13);
+    it('enforces ask mode and autoReview: false for every write tool across all 14 AREA_PROFILES', () => {
+      expect(AREA_PROFILES.size).toBe(14);
       let totalWriteTools = 0;
 
       for (const areaId of HARNESS_AREA_IDS) {

@@ -413,6 +413,22 @@ describe('durable interactive turn contracts', () => {
     expect(isDurableInteractiveTurnSpecification(candidate)).toBe(false);
   });
 
+  it('accepts an incident triage internal proxy bound to a thread', () => {
+    expect(
+      isDurableInteractiveTurnSpecification({
+        ...validSpecification,
+        mcpServers: [
+          {
+            kind: 'internal-proxy',
+            serverName: 'incident-triage',
+            incidentTriageThreadId: THREAD_ID,
+            enableRepoBrowse: false,
+          },
+        ],
+      }),
+    ).toBe(true);
+  });
+
   it('keeps semantic strings outside UUID validation', () => {
     expect(
       isDurableInteractiveTurnSpecification({

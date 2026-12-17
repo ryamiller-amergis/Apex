@@ -222,6 +222,24 @@ export async function insertMessage(
 
 // ── listThreadsByUser ─────────────────────────────────────────────────────────
 
+export async function findLatestIncidentAssistantThreadId(
+  userId: string,
+  project: string,
+  incidentId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: chatThreads.id })
+    .from(chatThreads)
+    .where(and(
+      eq(chatThreads.userId, userId),
+      sql`${chatThreads.kickoff}->>'project' = ${project}`,
+      sql`${chatThreads.kickoff}->>'incidentTriageIncidentId' = ${incidentId}`,
+    ))
+    .orderBy(desc(chatThreads.lastActivityAt))
+    .limit(1);
+  return row?.id ?? null;
+}
+
 export async function listThreadsByUser(
   userId: string,
   opts?: { limit?: number; offset?: number; project?: string },
