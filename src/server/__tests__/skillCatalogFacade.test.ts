@@ -41,7 +41,7 @@ describe('GitHub repository targeting in skillCatalogFacade', () => {
     await expect(
       getSkillFile(
         'Apex',
-        'ryamiller-amergis/Apex',
+        'amergis-is/Apex',
         '/.cursor/skills/grill-with-docs/SKILL.md',
         'main',
         'github',
@@ -52,7 +52,7 @@ describe('GitHub repository targeting in skillCatalogFacade', () => {
       'Apex',
       '/.cursor/skills/grill-with-docs/SKILL.md',
       'main',
-      'ryamiller-amergis',
+      'amergis-is',
     );
   });
 
@@ -61,7 +61,7 @@ describe('GitHub repository targeting in skillCatalogFacade', () => {
 
     await searchRepoCode(
       'Apex',
-      'ryamiller-amergis/Apex',
+      'amergis-is/Apex',
       'counter',
       'main',
       10,
@@ -72,7 +72,7 @@ describe('GitHub repository targeting in skillCatalogFacade', () => {
       'Apex',
       'counter',
       'main',
-      'ryamiller-amergis',
+      'amergis-is',
       10,
     );
   });

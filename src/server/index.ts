@@ -84,6 +84,8 @@ import standupRouter from './routes/standup';
 import featureFlagRoutes from './routes/featureFlags';
 import observabilityRoutes from './routes/observability';
 import featureRequestRoutes from './routes/featureRequests';
+import productRequestRoutes from './routes/productRequests';
+import { startProductRequestEvaluationScheduler } from './services/productRequest/evaluationRuns';
 import apexWorkItemsRoutes from './routes/apexWorkItems';
 import askApexRoutes from './routes/askApex';
 import { standupScheduler } from './services/standupScheduler';
@@ -278,6 +280,7 @@ app.use('/api/feature-flags', ensureAuthenticated, featureFlagRoutes);
 app.use('/api/observability', ensureAuthenticated, observabilityRoutes);
 app.use('/api/ui-lab', ensureAuthenticated, uiLabRoutes);
 app.use('/api/feature-requests', ensureAuthenticated, featureRequestRoutes);
+app.use('/api/product-requests', ensureAuthenticated, productRequestRoutes);
 app.use('/api/apex-work-items', ensureAuthenticated, apexWorkItemsRoutes);
 app.use('/api/profile', ensureAuthenticated, profileRoutes);
 app.use('/api/ask-apex', ensureAuthenticated, askApexRoutes);
@@ -480,6 +483,8 @@ const server = app.listen(PORT, () => {
   startBuildQueueScheduler();
   server.once('close', stopBuildQueueScheduler);
   console.log('Build queue scheduler started');
+
+  server.once('close', startProductRequestEvaluationScheduler());
 
   bootstrapAdmin();
 

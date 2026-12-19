@@ -157,7 +157,7 @@ ai_platform_v2_interactive_image        = "acrapexltprd.azurecr.io/apex-ai-runs-
 ai_platform_v2_documents_v2_image       = "acrapexltprd.azurecr.io/apex-ai-runs-documents-v2:dacf65534619ee8871779221f65be130a1465f21"
 ai_platform_v2_visual_image             = "acrapexltprd.azurecr.io/apex-ai-runs-visual:dacf65534619ee8871779221f65be130a1465f21"
 ai_platform_v2_orchestrator_image       = "acrapexltprd.azurecr.io/apex-ai-orchestrator:c974e5dc09f4a6ccd8bdff782c00e55f42345cf4"
-github_org                              = "ryamiller-amergis"
+github_org                              = "amergis-is"
 
 # People and pipeline identities that run apply (Key Vault Secrets Officer on kv-apex-ai-prd).
 ai_runs_key_vault_secrets_officer_ids = [

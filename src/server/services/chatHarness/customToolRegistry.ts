@@ -15,6 +15,7 @@ import type {
   FrozenInteractiveToolGrant,
 } from '../../../shared/types/durableInteractiveTurn';
 import { AREA_PROFILES } from './areaProfiles';
+import { canvasOutput } from '../productRequest/canvasContract';
 
 export const PROPOSAL_RECORDED_MESSAGE =
   'Proposal recorded — waiting for explicit user confirmation';
@@ -46,7 +47,7 @@ export interface CustomToolExecutionContext {
 }
 
 export interface CustomToolProposalResult {
-  status: 'proposal_recorded' | 'completed';
+  status: 'proposal_recorded' | 'applied' | 'completed';
   proposalId?: string;
   toolName: string;
   proxyTarget: string;
@@ -102,11 +103,14 @@ export class CustomToolRegistryError extends Error {
 }
 
 export interface CustomToolDispatchDeps {
-  /** Persists a staged write proposal; may return an override proposalId from DB. */
+  /**
+   * Persists a write proposal; may return an override proposalId from DB. A receipt with
+   * `appliedMessage` means the area already applied the write, so no confirmation is requested.
+   */
   recordProposal?: (
     record: CustomToolProposalRecord,
     context: CustomToolExecutionContext,
-  ) => Promise<{ proposalId?: string } | void> | { proposalId?: string } | void;
+  ) => Promise<{ proposalId?: string; appliedMessage?: string } | void> | { proposalId?: string; appliedMessage?: string } | void;
   /** Executes a read-only (`writes: false`) area custom tool (e.g. qa-lab read tools). */
   executeRead?: (
     registration: RegisteredCustomTool,
@@ -255,6 +259,17 @@ function validateArgsForTarget(
   args: Record<string, unknown>,
 ): void {
   switch (proxyTarget) {
+    case 'product-intake/render-canvas':
+      if (JSON.stringify(args).length > 40000 || !canvasOutput.safeParse(args).success) {
+        throw new CustomToolRegistryError('INVALID_TOOL_ARGS', 'Supply one complete decision canvas under 40,000 characters.');
+      }
+      return;
+    case 'product-intake/propose-edit':
+      if (requireNonEmptyString(args, 'instruction', proxyTarget).length > 2000 || Object.keys(args).length !== 2 ||
+          !isPlainObject(args.changes) || !Object.keys(args.changes).length || JSON.stringify(args).length > 40000) {
+        throw new CustomToolRegistryError('INVALID_TOOL_ARGS', 'Provide a short edit instruction and the changed proposal fields only.');
+      }
+      break;
     case 'ado-skills/propose-work-item-write':
       requireEnumField(
         args,
@@ -480,6 +495,10 @@ export async function dispatchHarnessCustomTool(
     createdAt,
   };
 
+  if (registration.area === 'product-intake' && !deps.recordProposal) {
+    throw new CustomToolRegistryError('MISSING_PROPOSAL_STORE', 'Cannot stage this suggestion.', 503);
+  }
+  let appliedMessage: string | undefined;
   if (deps.recordProposal) {
     const receipt = await deps.recordProposal(record, context);
     if (receipt?.proposalId && receipt.proposalId.trim().length > 0) {
@@ -488,17 +507,18 @@ export async function dispatchHarnessCustomTool(
         proposalId: receipt.proposalId.trim(),
       };
     }
+    appliedMessage = receipt?.appliedMessage;
   }
 
   return {
-    status: 'proposal_recorded',
+    status: appliedMessage ? 'applied' : 'proposal_recorded',
     proposalId: record.proposalId,
     toolName: registration.toolName,
     proxyTarget: registration.proxyTarget,
-    requiresConfirmation: true,
+    requiresConfirmation: !appliedMessage,
     confirmEndpoint: record.confirmEndpoint,
     ...(record.requiresChoice ? { requiresChoice: record.requiresChoice } : {}),
-    message: PROPOSAL_RECORDED_MESSAGE,
+    message: appliedMessage ?? PROPOSAL_RECORDED_MESSAGE,
     proposal: {
       proposalId: record.proposalId,
       area: record.area,

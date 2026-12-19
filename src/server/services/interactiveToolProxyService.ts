@@ -369,7 +369,35 @@ export async function invokeInteractiveToolProxy(
         specification,
         now,
       );
-      const { toolName, args } = parseCustomToolBody(descriptor, body);
+      const proposal = descriptor.proxyTarget === 'product-intake/propose-edit' ||
+        descriptor.proxyTarget === 'product-intake/render-canvas';
+      const rpc = proposal && isPlainRecord(body) && typeof body.method === 'string' ? body : null;
+      const reply = (result: unknown) => ({ jsonrpc: '2.0', id: rpc?.id ?? null, result });
+      // Durable actors mount run-bound MCP URLs. Advertise only this turn's frozen tool.
+      if (rpc) {
+        const tool = specification.harness?.customTools.find((t) => t.proxyTarget === descriptor.proxyTarget);
+        if (!tool || specification.harness?.area !== 'product-intake') {
+          throw new InteractiveToolProxyError('Missing proposal tool', 403);
+        }
+        const params = isPlainRecord(rpc.params) ? rpc.params : {};
+        switch (rpc.method) {
+          case 'initialize':
+            return reply({
+              protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-03-26',
+              capabilities: { tools: {} }, serverInfo: { name: descriptor.serverName, version: '1.0.0' },
+            });
+          case 'notifications/initialized': return {};
+          case 'ping': return reply({});
+          case 'tools/list':
+            return reply({ tools: [{ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }] });
+          case 'tools/call':
+            if (params.name !== tool.name) throw new InteractiveToolProxyError('Unknown proposal tool', 400);
+            break;
+          default:
+            return { jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: 'Method not found' } };
+        }
+      }
+      const { toolName, args } = parseCustomToolBody(descriptor, rpc ? rpc.params : body);
       const context: CustomToolExecutionContext = {
         attempt: {
           runId: claims.runId,
@@ -387,11 +415,24 @@ export async function invokeInteractiveToolProxy(
       };
 
       try {
+        if (proposal && !request.invokeCustomTool) {
+          const harness = specification.harness;
+          if (harness?.area !== 'product-intake' || harness.operation === 'summarize') {
+            throw new InteractiveToolProxyError('Unavailable proposal tool', 403);
+          }
+          const { recordProposalEdit, renderPrivateCanvas } = await import('./productRequest/proposalChat');
+          const result = await dispatchHarnessCustomTool(context, {
+            recordProposal: (record) => recordProposalEdit(record, harness.productIntakeRevision),
+            executeRead: (_, invocation) => renderPrivateCanvas(invocation, harness.productIntakeRevision),
+          });
+          return rpc ? reply({ content: [{ type: 'text', text: result.data ? JSON.stringify(result.data) : result.message }] }) : result;
+        }
         return request.invokeCustomTool
           ? await request.invokeCustomTool(context)
           : await dispatchHarnessCustomTool(context);
       } catch (error) {
         if (error instanceof CustomToolRegistryError) {
+          if (rpc) return reply({ isError: true, content: [{ type: 'text', text: error.message }] });
           throw new InteractiveToolProxyError(error.message, error.status);
         }
         throw error;

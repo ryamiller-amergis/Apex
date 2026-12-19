@@ -65,7 +65,8 @@ async function resolveChatSubject(project: string, threadId: string, userId: str
     .from(chatThreads)
     .where(eq(chatThreads.id, threadId))
     .limit(1);
-  if (!row || row.userId !== userId || row.kickoff?.project !== project) {
+  // Project feedback reports include excerpts. A private proposal must not appear there.
+  if (!row || row.userId !== userId || row.kickoff?.project !== project || row.kickoff.productIntake) {
     throw new WorkflowMessageFeedbackError(404, 'SUBJECT_NOT_FOUND', 'Chat not found.');
   }
   return { threadId, open: true };

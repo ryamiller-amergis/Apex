@@ -1,6 +1,8 @@
-import { bigint, bigserial, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, real, smallint, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, customType, date, index, integer, json, jsonb, numeric, pgTable, primaryKey, real, smallint, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
+import type { PlanningRates } from '../../shared/utils/deliveryPlan';
+import type { PrivateCanvas } from '../services/productRequest/canvasCache';
 import type { RepoProvider, RepoRole, RunType } from '../../shared/types/runGrounding';
 import type {
   QaAdoGenerationContext,
@@ -5214,4 +5216,222 @@ export const brainstormCitationsRelations = relations(brainstormCitations, ({ on
 
 export const brainstormActionsRelations = relations(brainstormActions, ({ one }) => ({
   session: one(brainstormSessions, { fields: [brainstormActions.sessionId], references: [brainstormSessions.id] }),
+}));
+
+// ── Request a Product (V1) ────────────────────────────────────────────────────
+// Spec: design-docs/request-a-product.md. Migration: 20261217100000_product-requests-intake.sql
+
+export const productRequests = pgTable('product_requests', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requesterOid: text('requester_oid').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  requesterName: text('requester_name').notNull(),
+  department: text('department').notNull(),
+  title: text('title').notNull(),
+  status: text('status').notNull().default('draft'),
+  answers: jsonb('answers').$type<Record<string, unknown>>().notNull().default({}),
+  submissionIntentKey: text('submission_intent_key'),
+  draftRevision: integer('draft_revision').notNull().default(0),
+  activeProposalVersionId: uuid('active_proposal_version_id').references(
+    (): AnyPgColumn => productProposalVersions.id,
+    { onDelete: 'set null' },
+  ),
+  submittedAt: timestamp('submitted_at', { withTimezone: true, mode: 'string' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  submissionIntentUq: uniqueIndex('uq_product_requests_submission_intent').on(t.submissionIntentKey),
+  requesterIdx: index('idx_product_requests_requester').on(t.requesterOid, t.createdAt),
+  statusIdx: index('idx_product_requests_status').on(t.status, t.createdAt),
+}));
+
+export const productRequestAttachments = pgTable('product_request_attachments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  uploadedBy: text('uploaded_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  fileName: text('file_name').notNull(),
+  contentType: text('content_type').notNull(),
+  byteSize: integer('byte_size').notNull(),
+  storagePath: text('storage_path').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  requestIdx: index('idx_product_request_attachments_request').on(t.requestId),
+}));
+
+/** Admin screenshots for Ask Apex (SHOT-01). Never sent to requesters or evaluations. */
+export const productRequestScreenshots = pgTable('product_request_screenshots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  uploadedBy: text('uploaded_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  fileName: text('file_name').notNull(),
+  contentType: text('content_type').notNull(),
+  byteSize: integer('byte_size').notNull(),
+  storagePath: text('storage_path').notNull(),
+  description: text('description').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  requestIdx: index('idx_product_request_screenshots_request').on(t.requestId, t.createdAt),
+}));
+
+export const productRequestEvaluationRuns = pgTable('product_request_evaluation_runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  attemptNumber: integer('attempt_number').notNull(),
+  status: text('status').notNull(),
+  inputSnapshot: jsonb('input_snapshot').$type<Record<string, unknown>>().notNull().default({}),
+  result: jsonb('result').$type<Record<string, unknown>>(),
+  errorCategory: text('error_category'),
+  requestedBy: text('requested_by').references(() => appUsers.oid, { onDelete: 'restrict' }),
+  allowFileText: boolean('allow_file_text').notNull().default(false),
+  bedrockModelId: text('bedrock_model_id'),
+  failureDetail: text('failure_detail'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'string' }),
+}, (t) => ({
+  attemptUq: uniqueIndex('uq_product_request_evaluation_runs_attempt').on(t.requestId, t.attemptNumber),
+  requestIdx: index('idx_product_request_evaluation_runs_request').on(t.requestId, t.attemptNumber),
+  openIdx: index('idx_product_request_evaluation_runs_open').on(t.createdAt).where(sql`${t.status} IN ('pending', 'running')`),
+}));
+
+export const productRequestCanvases = pgTable('product_request_canvases', {
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => appUsers.oid, { onDelete: 'cascade' }),
+  evaluationId: uuid('evaluation_id').references(() => productRequestEvaluationRuns.id, { onDelete: 'cascade' }),
+  evaluationKey: text('evaluation_key').notNull().generatedAlwaysAs(sql`COALESCE(evaluation_id::text, '')`),
+  revision: integer('revision').notNull(),
+  // JSON preserves object key order for the canvasView ID.
+  canvas: json('canvas').$type<PrivateCanvas>().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.requestId, t.userId, t.evaluationKey, t.revision] }),
+  revisionCheck: check('product_request_canvases_revision_check', sql`${t.revision} >= 0`),
+}));
+
+export const productRequestMessages = pgTable('product_request_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  authorOid: text('author_oid').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  kind: text('kind').notNull(),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  requestIdx: index('idx_product_request_messages_request').on(t.requestId, t.createdAt),
+}));
+
+/** AI edit suggestions for the working draft, pinned to the evaluation and draft revision. */
+export const productProposalSuggestions = pgTable('product_proposal_suggestions', {
+  id: uuid('id').primaryKey(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  requestedBy: text('requested_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  instruction: text('instruction').notNull(),
+  baseRevision: integer('base_revision').notNull(),
+  bedrockModelId: text('bedrock_model_id'),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }),
+  contextEvaluationId: uuid('context_evaluation_id').references(() => productRequestEvaluationRuns.id, { onDelete: 'set null' }),
+  status: text('status').notNull().default('pending'),
+  content: jsonb('content').$type<Record<string, unknown>>(),
+  failureDetail: text('failure_detail'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'string' }),
+}, (t) => ({
+  requestIdx: index('idx_product_proposal_suggestions_request').on(t.requestId, t.createdAt),
+  pendingIdx: index('idx_product_proposal_suggestions_pending').on(t.createdAt).where(sql`${t.status} = 'pending'`),
+}));
+
+export const productProposalDrafts = pgTable('product_proposal_drafts', {
+  requestId: uuid('request_id').primaryKey().references(() => productRequests.id, { onDelete: 'cascade' }),
+  revision: integer('revision').notNull().default(1),
+  content: jsonb('content').$type<Record<string, unknown>>().notNull(),
+  planningRates: jsonb('planning_rates').$type<PlanningRates>().notNull().default({}),
+  sourceEvaluationRunId: uuid('source_evaluation_run_id').references(() => productRequestEvaluationRuns.id, { onDelete: 'set null' }),
+  updatedBy: text('updated_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
+export const productProposalHistory = pgTable('product_proposal_history', {
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  revision: integer('revision').notNull(),
+  content: jsonb('content').$type<Record<string, unknown>>().notNull(),
+  planningRates: jsonb('planning_rates').$type<PlanningRates>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull(),
+  updatedBy: text('updated_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.requestId, t.revision] }),
+  revisionCheck: check('product_proposal_history_revision_check', sql`${t.revision} >= 1`),
+}));
+
+/** Sent proposal versions. Rows are immutable after insert (database trigger). */
+export const productProposalVersions = pgTable('product_proposal_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  versionNumber: integer('version_number').notNull(),
+  content: jsonb('content').$type<Record<string, unknown>>().notNull(),
+  sentBy: text('sent_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  sentAt: timestamp('sent_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  numberUq: uniqueIndex('uq_product_proposal_versions_number').on(t.requestId, t.versionNumber),
+}));
+
+export const productProposalDecisions = pgTable('product_proposal_decisions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  proposalVersionId: uuid('proposal_version_id').notNull().references(() => productProposalVersions.id, { onDelete: 'restrict' }),
+  decision: text('decision').notNull(),
+  decidedBy: text('decided_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  comment: text('comment'),
+  decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  oneAcceptUq: uniqueIndex('uq_product_proposal_decisions_one_accept')
+    .on(t.proposalVersionId)
+    .where(sql`${t.decision} = 'accepted'`),
+}));
+
+export const productProvisioningOperations = pgTable('product_provisioning_operations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id').notNull().references(() => productRequests.id, { onDelete: 'cascade' }),
+  proposalVersionId: uuid('proposal_version_id').notNull().references(() => productProposalVersions.id, { onDelete: 'restrict' }),
+  status: text('status').notNull(),
+  adoProjectId: text('ado_project_id'),
+  adoProjectUrl: text('ado_project_url'),
+  membership: jsonb('membership').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  lastErrorCategory: text('last_error_category'),
+  projectName: text('project_name'),
+  adoOrganization: text('ado_organization'),
+  adoOperationId: text('ado_operation_id'),
+  createdBy: text('created_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  versionUq: uniqueIndex('uq_product_provisioning_operations_version').on(t.proposalVersionId),
+}));
+
+export const productRequestsRelations = relations(productRequests, ({ one, many }) => ({
+  requester: one(appUsers, { fields: [productRequests.requesterOid], references: [appUsers.oid] }),
+  attachments: many(productRequestAttachments),
+  screenshots: many(productRequestScreenshots),
+  canvases: many(productRequestCanvases),
+  proposalHistory: many(productProposalHistory),
+  versions: many(productProposalVersions),
+}));
+
+export const productRequestCanvasesRelations = relations(productRequestCanvases, ({ one }) => ({
+  request: one(productRequests, { fields: [productRequestCanvases.requestId], references: [productRequests.id] }),
+  user: one(appUsers, { fields: [productRequestCanvases.userId], references: [appUsers.oid] }),
+  evaluation: one(productRequestEvaluationRuns, { fields: [productRequestCanvases.evaluationId], references: [productRequestEvaluationRuns.id] }),
+}));
+
+export const productProposalHistoryRelations = relations(productProposalHistory, ({ one }) => ({
+  request: one(productRequests, { fields: [productProposalHistory.requestId], references: [productRequests.id] }),
+  author: one(appUsers, { fields: [productProposalHistory.updatedBy], references: [appUsers.oid] }),
+}));
+
+export const productRequestScreenshotsRelations = relations(productRequestScreenshots, ({ one }) => ({
+  request: one(productRequests, { fields: [productRequestScreenshots.requestId], references: [productRequests.id] }),
+}));
+
+export const productRequestAttachmentsRelations = relations(productRequestAttachments, ({ one }) => ({
+  request: one(productRequests, { fields: [productRequestAttachments.requestId], references: [productRequests.id] }),
+}));
+
+export const productProposalVersionsRelations = relations(productProposalVersions, ({ one }) => ({
+  request: one(productRequests, { fields: [productProposalVersions.requestId], references: [productRequests.id] }),
 }));

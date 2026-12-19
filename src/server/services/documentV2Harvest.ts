@@ -53,8 +53,13 @@ import {
 } from './observabilityPoDigestRuns';
 import {
   OBSERVABILITY_PO_DIGEST_RESULT_FILE,
+  PRODUCT_REQUEST_RESULT_FILE,
   SKILL_LEARNING_RESULT_FILE,
 } from '../../shared/types/aiRunV2DocumentSpec';
+import {
+  applyProductRequestRunCompleted,
+  applyProductRequestRunFailed,
+} from './productRequest/evaluationRuns';
 
 const HARVEST_BATCH_SIZE = 100;
 const MAX_HARVEST_FAILURES = 3;
@@ -98,6 +103,17 @@ const defaultObservabilityDigests: ObservabilityDigestHarvest = {
   applyFailed: applyObservabilityPoDigestFailed,
 };
 
+/** Request a Product evaluations and AI draft edits; the run id names the owning row. */
+export type ProductRequestHarvest = Readonly<{
+  applyCompleted: (input: { runId: string; outputDir: string }) => Promise<void>;
+  applyFailed: (input: { runId: string; reason: string }) => Promise<void>;
+}>;
+
+const defaultProductRequests: ProductRequestHarvest = {
+  applyCompleted: applyProductRequestRunCompleted,
+  applyFailed: applyProductRequestRunFailed,
+};
+
 export type DocumentV2HarvestDependencies = Readonly<{
   finishedAttempts?: FinishedAttemptReader;
   artifacts?: ArtifactReader;
@@ -114,6 +130,7 @@ export type DocumentV2HarvestDependencies = Readonly<{
   ) => Promise<void>;
   skillReplays?: SkillReplayHarvest;
   observabilityDigests?: ObservabilityDigestHarvest;
+  productRequests?: ProductRequestHarvest;
   batchSize?: number;
   tempRoot?: string;
 }>;
@@ -185,6 +202,8 @@ function isExpectedArtifactPath(
       return segments.length === 1 && name === SKILL_LEARNING_RESULT_FILE;
     case 'observability-po-digest':
       return segments.length === 1 && name === OBSERVABILITY_PO_DIGEST_RESULT_FILE;
+    case 'product-request':
+      return segments.length === 1 && name === PRODUCT_REQUEST_RESULT_FILE;
     default: {
       const unhandled: never = workflowClass;
       throw new Error(`Unsupported document workflow: ${String(unhandled)}`);
@@ -288,6 +307,7 @@ async function applyAttempt(
   evaluationJobs: NonNullable<DocumentV2HarvestDependencies['evaluationJobs']>,
   skillReplays: SkillReplayHarvest,
   observabilityDigests: ObservabilityDigestHarvest,
+  productRequests: ProductRequestHarvest,
 ): Promise<void> {
   if (skillReplays.owns(attempt.threadId)) {
     await skillReplays.applyCompleted({
@@ -348,6 +368,12 @@ async function applyAttempt(
         outputDir: path.join(workspacePath, '.ai-pilot', 'output'),
       });
       return;
+    case 'product-request':
+      await productRequests.applyCompleted({
+        runId: attempt.runId,
+        outputDir: path.join(workspacePath, '.ai-pilot', 'output'),
+      });
+      return;
     default: {
       const unhandled: never = attempt.workflowClass;
       throw new Error(`Unsupported document workflow: ${String(unhandled)}`);
@@ -397,6 +423,7 @@ export async function harvestFinishedV2Documents(
   const skillReplays = dependencies.skillReplays ?? defaultSkillReplays;
   const observabilityDigests =
     dependencies.observabilityDigests ?? defaultObservabilityDigests;
+  const productRequests = dependencies.productRequests ?? defaultProductRequests;
   const failWorkflow =
     dependencies.failWorkflow
     ?? (async (attempt, reason) => {
@@ -406,6 +433,10 @@ export async function harvestFinishedV2Documents(
       }
       if (attempt.workflowClass === 'observability-po-digest') {
         await observabilityDigests.applyFailed({ runId: attempt.runId, reason });
+        return;
+      }
+      if (attempt.workflowClass === 'product-request') {
+        await productRequests.applyFailed({ runId: attempt.runId, reason });
         return;
       }
       if (attempt.workflowClass === 'walkthrough-smart-tagging') {
@@ -477,6 +508,7 @@ export async function harvestFinishedV2Documents(
           evaluationJobs,
           skillReplays,
           observabilityDigests,
+          productRequests,
         );
       }
 

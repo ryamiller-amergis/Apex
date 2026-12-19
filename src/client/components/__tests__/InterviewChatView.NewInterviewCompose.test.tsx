@@ -313,6 +313,20 @@ describe('NewInterviewCompose — title required', () => {
     });
   });
 
+  it.each(['MaxView', 'Other'])('prefills a discovery brief only for its chosen project (%s)', (project) => {
+    render(
+      <MemoryRouter initialEntries={[{
+        pathname: '/backlog/interview/new',
+        state: { productDiscovery: { project, title: 'Returns', brief: 'Compare two return workflows.' } },
+      }]}>
+        <InterviewChatView />
+      </MemoryRouter>,
+    );
+    expect(screen.getByLabelText(/title/i)).toHaveValue(project === 'MaxView' ? 'Returns' : '');
+    expect(screen.getByPlaceholderText(/describe what you'd like/i)).toHaveValue(project === 'MaxView' ? 'Compare two return workflows.' : '');
+    expect(startChatMutateAsync).not.toHaveBeenCalled();
+  });
+
   it('prefills the title and description from a feature request', () => {
     renderFeatureRequestCompose();
 

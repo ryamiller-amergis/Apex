@@ -38,6 +38,19 @@ export interface BedrockUsageContext {
   userId?: string;
 }
 
+interface BedrockTextOptions {
+  modelId?: string;
+  maxTokens?: number;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  systemPrompt?: string;
+  temperature?: number;
+  /** Opt in only for models that support native structured output. */
+  outputSchema?: Record<string, unknown>;
+  /** Images sent with the prompt. Only for vision-capable models. */
+  images?: ImageInput[];
+}
+
 const client = new BedrockRuntimeClient({
   region: process.env.AWS_REGION ?? 'us-east-1',
 });
@@ -2100,11 +2113,11 @@ Respond ONLY with the JSON fenced block — no other text.
 
 /* ── Bedrock invocation ───────────────────────────────────── */
 
-interface ImageInput {
+export interface ImageInput {
   base64: string;
   mediaType: 'image/png' | 'image/jpeg' | 'image/webp';
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
 }
 
 /**
@@ -2141,6 +2154,7 @@ async function invokeModel(
   maxTokens: number = 4096,
   timeoutMs?: number,
   usageCtx?: BedrockUsageContext,
+  options?: BedrockTextOptions,
 ): Promise<string> {
   const textBlock = { type: 'text', text: prompt };
 
@@ -2160,6 +2174,9 @@ async function invokeModel(
   const payload = {
     anthropic_version: 'bedrock-2023-05-31',
     max_tokens: maxTokens,
+    ...(options?.systemPrompt ? { system: options.systemPrompt } : {}),
+    ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
+    ...(options?.outputSchema ? { output_config: { format: { type: 'json_schema', schema: options.outputSchema } } } : {}),
     messages: [{ role: 'user', content }],
   };
 
@@ -2196,7 +2213,7 @@ async function invokeModel(
       }
     },
     {
-      maxRetries: MODEL_INVOKE_MAX_ATTEMPTS,
+      maxRetries: options?.maxAttempts ?? MODEL_INVOKE_MAX_ATTEMPTS,
       initialDelay: MODEL_INVOKE_INITIAL_BACKOFF_MS,
       jitter: true,
       shouldRetry: isBedrockThrottleError,
@@ -2254,15 +2271,16 @@ async function invokeModel(
 export async function invokeBedrockText(
   prompt: string,
   usageCtx: BedrockUsageContext,
-  options: { modelId?: string; maxTokens?: number } = {},
+  options: BedrockTextOptions = {},
 ): Promise<string> {
   return invokeModel(
     prompt,
-    undefined,
+    options.images?.length ? options.images : undefined,
     options.modelId ?? MODEL_ID,
     options.maxTokens ?? 4096,
-    undefined,
+    options.timeoutMs,
     usageCtx,
+    options,
   );
 }
 

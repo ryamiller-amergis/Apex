@@ -146,11 +146,11 @@ describe('repoCacheService', () => {
     const remote = await resolveGitRemote(
       'github',
       'Apex',
-      'ryamiller-amergis/Apex',
+      'amergis-is/Apex',
     );
 
     expect(remote.url).toBe(
-      'https://github.com/ryamiller-amergis/Apex.git',
+      'https://github.com/amergis-is/Apex.git',
     );
   });
 

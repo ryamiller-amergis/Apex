@@ -16,6 +16,8 @@ export type ThreadAccess = 'owner' | 'read';
 export interface ThreadAccessResult {
   access: ThreadAccess;
   thread: ChatThread;
+  /** Set only after the environment admin, owner, request and evaluation checks. */
+  verifiedProductIntake?: true;
 }
 
 type ThreadLinkKind =
@@ -123,6 +125,13 @@ export async function resolveThreadAccess(
   const thread = (await getThread(threadId)) ?? (await loadFullThread(threadId));
   if (!thread) return null;
 
+  if (thread.harnessArea === 'product-intake' || thread.kickoff.productIntake !== undefined) {
+    const { verifyProposalThread } = await import('./productRequest/proposalChat');
+    return await verifyProposalThread(userId, thread)
+      ? { access: 'owner', thread, verifiedProductIntake: true }
+      : null;
+  }
+
   // Runs before the owner shortcut so the flag, project and policy bind the creator too.
   if (isBrainstormThread(thread)) {
     const access = await resolveBrainstormThreadAccess(userId, threadId);
@@ -174,6 +183,9 @@ export async function resolveThreadAccess(
 export async function canWriteThread(userId: string, threadId: string): Promise<boolean> {
   const thread = await loadFullThread(threadId);
   if (!thread) return false;
+
+  // Only harness commands can write a private proposal thread.
+  if (thread.harnessArea === 'product-intake' || thread.kickoff.productIntake !== undefined) return false;
 
   // Brainstorm writes go through /api/brainstorm only.
   if (isBrainstormThread(thread)) return false;

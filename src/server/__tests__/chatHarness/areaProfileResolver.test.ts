@@ -150,10 +150,11 @@ describe('VT-32 / TBI-008 DoD-0 / PBI-010 AC-0: resolveAreaProfile for all 12 ar
     'build-intake': 'interview',
     'standup-participant': 'home-chat',
     'my-work-item': 'assistant',
+    'product-intake': 'assistant',
   };
 
-  it('registers all 13 HARNESS_AREA_IDS in AREA_PROFILES with no extras', () => {
-    expect(AREA_PROFILES.size).toBe(13);
+  it('registers all HARNESS_AREA_IDS in AREA_PROFILES with no extras', () => {
+    expect(AREA_PROFILES.size).toBe(HARNESS_AREA_IDS.length);
     expect([...AREA_PROFILES.keys()].sort()).toEqual([...HARNESS_AREA_IDS].sort());
   });
 
@@ -504,7 +505,7 @@ describe('Safety rules (3-rule table-driven verification across all 12 areas)', 
       }
 
       // Rule 3: repositoryCode='none' areas exclude all repository read/search tools
-      if (area === 'interview' || area === 'build-intake') {
+      if (area === 'interview' || area === 'build-intake' || area === 'product-intake') {
         expect(profile.safety.repositoryCode).toBe('none');
         for (const repoTool of REPOSITORY_CODE_TOOLS) {
           expect(profile.toolAllowlist).not.toContain(repoTool);
@@ -519,7 +520,7 @@ describe('Safety rules (3-rule table-driven verification across all 12 areas)', 
 
 describe('VT-05 / VT-06 / VT-09 (PBI-007 AC-0, PBI-008 AC-0..2, TBI-007 DoD-0..3): exact @cursor/sdk ToolName enforcement', () => {
   it('VT-05: all 13 AREA_PROFILES pass assertAreaProfile, disallow "shell" when shell="none", and list only valid SDK ToolName values', () => {
-    expect(AREA_PROFILES.size).toBe(13);
+    expect(AREA_PROFILES.size).toBe(HARNESS_AREA_IDS.length);
     for (const [area, profile] of AREA_PROFILES.entries()) {
       expect(() => assertAreaProfile(profile)).not.toThrow();
       if (profile.safety.shell === 'none') {

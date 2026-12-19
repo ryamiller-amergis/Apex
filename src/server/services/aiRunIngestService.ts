@@ -978,6 +978,20 @@ async function getInteractiveActorBootstrap(
     );
   }
 
+  const proposal = attempt.specSnapshot.harness?.area === 'product-intake';
+  if (proposal) {
+    // A turn can wait for a user slot after admission. Recheck before sending evidence to the worker.
+    if (existing.threadId !== attempt.specSnapshot.threadId || existing.projectId !== attempt.specSnapshot.projectId) {
+      throw new AiRunIngestError('Proposal context changed', 'AI_RUN_ILLEGAL_TRANSITION');
+    }
+    const { currentProposalBinding } = await import('./productRequest/proposalChat');
+    const binding = await currentProposalBinding(existing.threadId, attempt.specSnapshot.userId);
+    const harness = attempt.specSnapshot.harness;
+    if (!binding || (harness?.operation !== 'summarize' && binding.revision !== harness?.productIntakeRevision)) {
+      throw new AiRunIngestError('Proposal context changed', 'AI_RUN_ILLEGAL_TRANSITION');
+    }
+  }
+
   const absoluteDeadlineAt = existing.timeoutAt?.trim();
   if (!absoluteDeadlineAt) {
     throw new AiRunIngestError(
@@ -1059,7 +1073,7 @@ async function getInteractiveActorBootstrap(
     mcpServers,
     projectId: existing.projectId,
     requestId: existing.id,
-    toolAllowlist,
+    toolAllowlist: proposal ? getAreaProfile('product-intake').toolAllowlist : toolAllowlist,
     disallowedTools,
     settingSources,
     sandbox,

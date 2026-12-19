@@ -261,10 +261,18 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   }, [isWorking]);
 
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView?.({
+    const end = transcriptEndRef.current;
+    // The intake assistant is sticky beside a separate, scrollable document.
+    // scrollIntoView would also move the review page on every streamed token.
+    if (area === 'product-intake') {
+      const transcript = end?.parentElement;
+      if (transcript) transcript.scrollTop = transcript.scrollHeight;
+      return;
+    }
+    end?.scrollIntoView?.({
       behavior: streamingText ? 'auto' : 'smooth',
     });
-  }, [transcriptItems.length, streamingText, isWorking]);
+  }, [area, transcriptItems.length, streamingText, isWorking]);
 
   const handleDraftChange = useCallback(
     (nextValue: string) => {

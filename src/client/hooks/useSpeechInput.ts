@@ -19,6 +19,7 @@ type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
  * composed text (base + final + interim) on every recognition update.
  */
 export function useSpeechInput(onTranscript: (text: string) => void) {
+  const [isStarting, setIsStarting] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isSpeechSupported, setIsSpeechSupported] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
@@ -46,9 +47,10 @@ export function useSpeechInput(onTranscript: (text: string) => void) {
     rec.interimResults = true;
     rec.lang = navigator.language || 'en-US';
 
-    rec.onstart = () => { setIsListening(true); setSpeechError(null); };
-    rec.onend   = () => { setIsListening(false); };
+    rec.onstart = () => { setIsStarting(false); setIsListening(true); setSpeechError(null); };
+    rec.onend   = () => { setIsStarting(false); setIsListening(false); };
     rec.onerror = (e) => {
+      setIsStarting(false);
       const code = e.error ?? 'unknown';
       if (code === 'not-allowed') {
         setSpeechError('Microphone access is blocked. Allow microphone permissions and try again.');
@@ -83,17 +85,21 @@ export function useSpeechInput(onTranscript: (text: string) => void) {
   const toggle = useCallback((currentInput: string) => {
     const rec = recognitionRef.current;
     if (!rec) return;
-    if (isListening) { rec.stop(); return; }
+    if (isStarting || isListening) { rec.stop(); return; }
     baseRef.current = currentInput;
     setSpeechError(null);
-    try { rec.start(); } catch {
+    try {
+      setIsStarting(true);
+      rec.start();
+    } catch {
+      setIsStarting(false);
       setSpeechError('Could not start voice transcription. Please try again.');
     }
-  }, [isListening]);
+  }, [isStarting, isListening]);
 
   const stop = useCallback(() => {
     recognitionRef.current?.stop();
   }, []);
 
-  return { isListening, isSpeechSupported, speechError, toggle, stop };
+  return { isStarting, isListening, isSpeechSupported, speechError, toggle, stop };
 }

@@ -458,7 +458,7 @@ describe('listThreadsByUser', () => {
     expect(result).toEqual([]);
   });
 
-  it('hides threads owned by validation, design-doc and test-case jobs', async () => {
+  it('hides private proposal threads and threads owned by validation, design-doc and test-case jobs', async () => {
     const chain = buildSelectChain([]);
     (db.select as jest.Mock).mockReturnValue(chain);
 
@@ -466,6 +466,8 @@ describe('listThreadsByUser', () => {
 
     const query = new PgDialect().sqlToQuery(chain.where.mock.calls[0][0] as SQL);
     const where = query.sql;
+    expect(where).toContain("IS DISTINCT FROM 'product-intake'");
+    expect(where).toContain("->'productIntake' IS NULL");
     expect(where).toContain('not (');
     expect(where).toContain("bt.kickoff->>'freeformContext'");
     expect(query.params).toEqual(expect.arrayContaining([

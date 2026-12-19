@@ -83,7 +83,7 @@ function makeThread(overrides: Partial<ChatThread> = {}): ChatThread {
   };
 }
 
-function makeResolvedProfile(area: 'agent-home' | 'brainstorm' | 'calendar-work-item' | 'cab-release' = 'agent-home'): ResolvedAreaProfile {
+function makeResolvedProfile(area: ResolvedAreaProfile['profile']['area'] = 'agent-home'): ResolvedAreaProfile {
   const profile = getAreaProfile(area);
   return {
     profile,
@@ -239,6 +239,7 @@ function makeInMemoryCommandRepository(options?: {
 function makeHandlerHarness(overrides: {
   thread?: ChatThread | null;
   threadAccess?: 'owner' | 'read';
+  getAreaHooks?: ChatHarnessCommandHandlerDeps['getAreaHooks'];
   canWrite?: boolean;
   permissions?: Set<string>;
   runState?: ThreadRunState;
@@ -295,7 +296,7 @@ function makeHandlerHarness(overrides: {
   const getUserPermissionsMock = jest.fn(async () => currentPermissions);
   const getThreadRunStateMock = jest.fn(async () => currentRunState);
   const resolveAreaProfileMock = jest.fn(async (area: string) =>
-    makeResolvedProfile(area as 'agent-home' | 'brainstorm' | 'calendar-work-item' | 'cab-release'),
+    makeResolvedProfile(area as ResolvedAreaProfile['profile']['area']),
   );
   const resolveToolGrantMock = jest.fn(async () =>
     overrides.toolGrantResult ?? { ok: true as const, toolGrant: null },
@@ -319,6 +320,7 @@ function makeHandlerHarness(overrides: {
     canWriteThread: canWriteThreadMock,
     getUserPermissions: getUserPermissionsMock,
     resolveAreaProfile: resolveAreaProfileMock,
+    getAreaHooks: overrides.getAreaHooks,
     resolveToolGrant: resolveToolGrantMock,
     getThreadRunState: getThreadRunStateMock,
     admitTurn: admitMock,
@@ -370,6 +372,42 @@ describe('W3-A / S6 — chatHarnessCommandHandler & supporting modules', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('requires a verified private owner and passes fresh Product Intake context without project permissions or ADO', async () => {
+    const thread = makeThread({
+      harnessArea: 'product-intake',
+      kickoff: { project: 'Apex', repo: '', productIntake: { requestId: CMD_4, evaluationId: null } },
+    });
+    const h = makeHandlerHarness({
+      thread, canWrite: false, permissions: new Set(),
+      getAreaHooks: (area) => area === 'product-intake' ? {
+        beforeSend: async () => ({ productIntake: { revision: 2, context: 'saved draft' } }),
+        beforeRetry: async () => ({ productIntake: { revision: 3, context: 'updated draft' } }),
+      } : undefined,
+    });
+    const send = {
+      threadId: THREAD_ID, userId: USER_ID, transport: 'socket' as const,
+      body: { commandId: CMD_1, kind: 'send', text: 'Review it' },
+    };
+    await expect(h.handler.handle(send)).resolves.toMatchObject({ status: 'rejected' });
+    expect(h.mem.insertCalls).toHaveLength(0);
+    const verified = { thread, access: 'owner', verifiedProductIntake: true } as const;
+    await expect(canCommandThread(USER_ID, verified, getAreaProfile('agent-home'))).resolves.toBe(false);
+    h.resolveThreadAccessMock.mockResolvedValue(verified);
+    await h.handler.handle(send);
+    await h.handler.handle({
+      ...send, transport: 'http', body: { commandId: CMD_2, kind: 'retry', runId: FAILED_RUN_ID },
+    });
+    expect(h.admitMock).toHaveBeenCalledWith(expect.objectContaining({
+      text: 'Review it', productIntake: { revision: 2, context: 'saved draft' },
+      harness: expect.objectContaining({ area: 'product-intake' }),
+    }));
+    expect(h.retryMock).toHaveBeenCalledWith(expect.objectContaining({
+      productIntake: { revision: 3, context: 'updated draft' },
+    }));
+    expect(h.getUserPermissionsMock).not.toHaveBeenCalled();
+    expect(h.resolveToolGrantMock).not.toHaveBeenCalled();
   });
 
   // ── VT-01 / PBI-004 AC-0 / TBI-009 DoD-0 (S-1, S-3, S-4) ───────────────────

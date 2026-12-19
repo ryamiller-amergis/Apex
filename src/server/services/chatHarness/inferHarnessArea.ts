@@ -47,6 +47,7 @@ export function inferHarnessArea(
   }
 
   const { kickoff } = thread;
+  if (kickoff.productIntake) return 'product-intake';
   if (kickoff.agentModule === 'brainstorm') return 'brainstorm';
   if (kickoff.askApex === true) return 'ask-apex';
   if (kickoff.myWorkItem) return 'my-work-item';

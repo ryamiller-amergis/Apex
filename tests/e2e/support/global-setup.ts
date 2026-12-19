@@ -73,6 +73,14 @@ export default async function globalSetup(): Promise<void> {
     await client.query(
       "UPDATE app_users SET show_changelog_on_login = false WHERE oid LIKE 'dev-mock-oid-%'",
     );
+    //    Mark the current release as seen too, so a new changelog version does not show
+    //    the What's New banner and shift the layout under a pending click.
+    await client.query(
+      `UPDATE app_users
+          SET last_seen_changelog_version = (SELECT value FROM app_settings WHERE key = 'current_changelog_version')
+        WHERE oid LIKE 'dev-mock-oid-%'
+          AND EXISTS (SELECT 1 FROM app_settings WHERE key = 'current_changelog_version')`,
+    );
 
     // 2. Seed the standard groups and dev-persona memberships. Groups are
     //    created via the app/API in real environments (not migrations), so a

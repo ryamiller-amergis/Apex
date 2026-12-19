@@ -144,8 +144,8 @@ describe('normalizeConfiguredRepository', () => {
 
   it('leaves organization/repo GitHub values unchanged', () => {
     expect(
-      normalizeConfiguredRepository('github', 'ryamiller-amergis/Apex', 'amergis'),
-    ).toBe('ryamiller-amergis/Apex');
+      normalizeConfiguredRepository('github', 'amergis-is/Apex', 'amergis'),
+    ).toBe('amergis-is/Apex');
   });
 
   it('leaves Azure DevOps repo names unchanged', () => {

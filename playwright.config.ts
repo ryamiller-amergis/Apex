@@ -150,6 +150,8 @@ export default defineConfig({
       command: 'ts-node -P tsconfig.server.json src/server/index.ts',
       port: 3001,
       reuseExistingServer: !process.env.CI,
+      // ts-node type-checks the whole server on a cold start, which can pass the 60s default.
+      timeout: 180_000,
       env: {
         E2E_MODE: 'true',
         NODE_ENV: 'test',
@@ -167,6 +169,7 @@ export default defineConfig({
       command: 'vite --config vite.config.ts --host 127.0.0.1',
       port: 3000,
       reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
       env: {
         VITE_TEAMS: 'false',
       },

@@ -3274,7 +3274,7 @@ export async function searchThreadSummaries(
 export function listThreads(userId: string): ChatThread[] {
   return Array.from(threads.values())
     .map((s) => s.thread)
-    .filter((t) => t.userId === userId)
+    .filter((t) => t.userId === userId && t.harnessArea !== 'product-intake' && !t.kickoff.productIntake)
     .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
 }
 
@@ -7147,6 +7147,12 @@ export async function closeThread(threadId: string): Promise<void> {
         return;
       }
     }
+  }
+
+  // The durable harness owns the proposal status and session binding. This cache has no workspace.
+  if (state.thread.harnessArea === 'product-intake') {
+    forgetThread(threadId);
+    return;
   }
 
   // Persist status=closed so history survives idle eviction and server restarts.

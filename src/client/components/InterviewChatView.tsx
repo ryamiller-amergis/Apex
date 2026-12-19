@@ -362,6 +362,7 @@ export const InterviewAgentMessage: React.FC<InterviewAgentMessageProps> = ({ te
 
 interface NewInterviewLocationState {
   featureRequest?: FeatureRequestInterviewPrefill;
+  productDiscovery?: { project: string; title: string; brief: string };
 }
 
 interface ExistingInterviewLocationState {
@@ -397,11 +398,12 @@ function buildLinkedContextFailureSummary(
 const NewInterviewCompose: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const featureRequest = (location.state as NewInterviewLocationState | null)?.featureRequest;
+  const { featureRequest, productDiscovery } = (location.state as NewInterviewLocationState | null) ?? {};
   const brainstormSessionId = new URLSearchParams(location.search).get('brainstormSessionId')?.trim() || null;
   const { selectedProject, selectedSkillSettingsId, can } = useAppShell();
-  const [input, setInput] = useState(() => buildFeatureRequestInterviewPrefillText(featureRequest));
-  const [title, setTitle] = useState(() => featureRequest?.title ?? '');
+  const discovery = productDiscovery?.project === selectedProject ? productDiscovery : undefined;
+  const [input, setInput] = useState(() => discovery?.brief ?? buildFeatureRequestInterviewPrefillText(featureRequest));
+  const [title, setTitle] = useState(() => discovery?.title ?? featureRequest?.title ?? '');
   const [titleTouched, setTitleTouched] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);

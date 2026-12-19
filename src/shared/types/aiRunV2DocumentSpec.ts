@@ -30,6 +30,7 @@ export const AI_RUN_V2_DOCUMENT_WORKFLOW_CLASSES = [
   'evaluation-promptfoo',
   'skill-learning',
   'observability-po-digest',
+  'product-request',
 ] as const satisfies readonly BackgroundWorkflowClass[];
 
 const JUDGE_SCRATCH_PATHS: readonly string[] = Object.values(WORKFLOW_EVALUATION_SCRATCH_PATHS);
@@ -52,6 +53,19 @@ const OBSERVABILITY_PO_DIGEST_SCRATCH_PATH_LIST: readonly string[] = Object.valu
   OBSERVABILITY_PO_DIGEST_SCRATCH_PATHS,
 );
 
+/**
+ * Inputs and the one result file of a `product-request` run (Request a Product evaluation or
+ * AI draft edit). The intake answers go in `.ai-pilot/kickoff-context.md`.
+ */
+export const PRODUCT_REQUEST_SCRATCH_PATHS = {
+  outputSchema: '.ai-pilot/product-request/output-schema.json',
+  referenceFiles: '.ai-pilot/product-request/reference-files.md',
+  currentDraft: '.ai-pilot/product-request/current-draft.json',
+  editInstruction: '.ai-pilot/product-request/edit-instruction.md',
+} as const;
+export const PRODUCT_REQUEST_RESULT_FILE = 'product-request-result.json';
+const PRODUCT_REQUEST_SCRATCH_PATH_LIST: readonly string[] = Object.values(PRODUCT_REQUEST_SCRATCH_PATHS);
+
 /** Workflows whose single JSON result the worker checks against `outputSchema` before upload. */
 export function documentWorkflowResultFile(workflowClass: BackgroundWorkflowClass): string | null {
   switch (workflowClass) {
@@ -61,6 +75,8 @@ export function documentWorkflowResultFile(workflowClass: BackgroundWorkflowClas
       return SKILL_LEARNING_RESULT_FILE;
     case 'observability-po-digest':
       return OBSERVABILITY_PO_DIGEST_RESULT_FILE;
+    case 'product-request':
+      return PRODUCT_REQUEST_RESULT_FILE;
     case 'prd':
     case 'adr':
     case 'design-doc':
@@ -108,7 +124,7 @@ export type AiRunV2DocumentSpecification = Readonly<{
   groundedSha?: string;
   repository?: string;
   provider?: SkillProvider;
-  /** Required for `evaluation-judge`, `skill-learning` and `observability-po-digest`; refused for every other workflow. */
+  /** Required for `evaluation-judge`, `skill-learning`, `observability-po-digest` and `product-request`; refused for every other workflow. */
   outputSchema?: Record<string, unknown>;
   /** Required for `evaluation-judge` and refused for every other workflow. */
   evaluation?: WorkflowEvaluationRunIdentity;
@@ -145,6 +161,7 @@ export function documentWorkflowRequiresRepository(
     case 'evaluation-promptfoo':
     case 'skill-learning':
     case 'observability-po-digest':
+    case 'product-request':
       return false;
     default: {
       const unhandled: never = workflowClass;
@@ -191,6 +208,8 @@ export function isAllowedDocumentScratchInputPath(
       return SKILL_LEARNING_SCRATCH_PATH_LIST.includes(value);
     case 'observability-po-digest':
       return OBSERVABILITY_PO_DIGEST_SCRATCH_PATH_LIST.includes(value);
+    case 'product-request':
+      return PRODUCT_REQUEST_SCRATCH_PATH_LIST.includes(value);
     case 'design-doc':
     case 'validation':
     case 'walkthrough-smart-tagging':
@@ -230,6 +249,11 @@ export function hasRequiredScratchInputs(
       return SKILL_LEARNING_SCRATCH_PATH_LIST.every((value) => paths.includes(value));
     case 'observability-po-digest':
       return OBSERVABILITY_PO_DIGEST_SCRATCH_PATH_LIST.every((value) => paths.includes(value));
+    case 'product-request':
+      return (
+        paths.includes('.ai-pilot/kickoff-context.md')
+        && paths.includes(PRODUCT_REQUEST_SCRATCH_PATHS.outputSchema)
+      );
     case 'evaluation-promptfoo':
       // Promptfoo has its own specification; the document guard never accepts it.
       return false;
@@ -367,6 +391,7 @@ export function isAiRunV2DocumentSpecification(
   } else if (
     candidate.workflowClass === 'skill-learning'
     || candidate.workflowClass === 'observability-po-digest'
+    || candidate.workflowClass === 'product-request'
   ) {
     if (!isJudgeOutputSchema(candidate.outputSchema)) return false;
     if (candidate.evaluation !== undefined) return false;

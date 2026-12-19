@@ -1,5 +1,32 @@
 [
   {
+    "version": "1.46.0",
+    "date": "2026-12-18",
+    "title": "Request a Product",
+    "changes": [
+      {
+        "type": "feature",
+        "description": "Anyone can request a new product from the project picker: answer a short questionnaire, attach files, submit, and follow the request on its own status page"
+      },
+      {
+        "type": "feature",
+        "description": "Platform Admins get a product request queue with an AI evaluation and draft proposal for each request. They can edit the draft, ask AI for an edit, ask the requester a question, send a proposal, or decline"
+      },
+      {
+        "type": "feature",
+        "description": "Requesters can accept a proposal or ask for changes. Accepting confirms the plan only and does not approve funding, staffing, or a delivery date"
+      },
+      {
+        "type": "feature",
+        "description": "When Azure DevOps provisioning is turned on and an accepted proposal needs a new project, a Platform Admin can create it as a private project and add the requester and Platform Admins who already belong to the organization. Nobody is invited from outside"
+      },
+      {
+        "type": "improvement",
+        "description": "Column headers in admin data grids are easier to read in dark themes"
+      }
+    ]
+  },
+  {
     "version": "1.45.0",
     "date": "2026-12-17",
     "title": "Playbooks Part 4: Run Console, Loops, Teams Approvals, and Live Agent Harness",

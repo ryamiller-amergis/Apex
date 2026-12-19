@@ -236,6 +236,7 @@ export async function listThreadsByUser(
     sql`NOT EXISTS (SELECT 1 FROM brainstorm_sessions WHERE brainstorm_sessions.chat_thread_id = ${chatThreads.id})`,
     not(backgroundWorkflowThreadCondition(sql`${chatThreads.id}`)),
     sql`(${chatThreads.kickoff}->>'askApex') IS DISTINCT FROM 'true'`,
+    sql`${chatThreads.harnessArea} IS DISTINCT FROM 'product-intake' AND ${chatThreads.kickoff}->'productIntake' IS NULL`,
     // My Work item chats open from their row, not from Home history.
     sql`${chatThreads.kickoff}->'myWorkItem' IS NULL`,
   ];
@@ -328,6 +329,7 @@ export async function searchThreads(
         )
         AND NOT ${backgroundWorkflowThreadCondition(sql`t.id`)}
         AND (t.kickoff->>'askApex') IS DISTINCT FROM 'true'
+        AND t.harness_area IS DISTINCT FROM 'product-intake' AND t.kickoff->'productIntake' IS NULL
         ${projectFilter}
         ${flaggedFilter}
     ),

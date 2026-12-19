@@ -3,10 +3,12 @@ import path from 'node:path';
 import type { DurableInteractiveTurnSpecification } from '../../shared/types/durableInteractiveTurn';
 import type { ChatThread } from '../../shared/types/chat';
 import {
+  cloneSpecificationForRetry,
   createDurableInteractiveTurnRepository,
   type PreparedDurableInteractiveTurn,
 } from '../services/durableInteractiveTurnRepository';
 import { createDurableInteractiveTurnService } from '../services/durableInteractiveTurnService';
+import { getAreaProfile } from '../services/chatHarness/areaProfiles';
 
 const THREAD_ID = '10000000-0000-4000-8000-000000000001';
 const TURN_ID = '20000000-0000-4000-8000-000000000001';
@@ -913,8 +915,13 @@ function durableServiceHarness(options?: {
     attachmentStore,
     resolveThreadAccess: jest.fn().mockResolvedValue({
       access: 'owner',
+      verifiedProductIntake: options?.thread?.harnessArea === 'product-intake' ? true : undefined,
       thread: options?.thread ?? authoritativeThread(),
     }),
+    loadRetrySource: async () => admitted.length ? {
+      interactiveClass: admitted[0].interactiveClass,
+      specification: admitted[0].specification,
+    } : null,
     resolveSkillConfig: jest.fn().mockResolvedValue({
       quickSkillPills: [
         {
@@ -1374,6 +1381,48 @@ describe('durable interactive turn service', () => {
       code: 'INTERACTIVE_V2_MAXVIEW_UNAVAILABLE',
     });
     expect(repository.admit).not.toHaveBeenCalled();
+  });
+
+  it('keeps Product Intake context private and replaces both prompts on retry', async () => {
+    const { service, admitted, repository } = durableServiceHarness({
+      maxviewCapability: 'unavailable',
+      thread: authoritativeThread({
+        harnessArea: 'product-intake', harnessVersion: 1,
+        kickoff: { project: 'Apex', repo: '', productIntake: { requestId: THREAD_ID, evaluationId: null } },
+      }),
+    });
+    const input = {
+      threadId: THREAD_ID, userId: USER_ID, workflowClass: 'assistant' as const,
+      turnId: TURN_ID, text: 'What is missing?', harness: getAreaProfile('product-intake'),
+      productIntake: { revision: 1, context: 'private-old-context' },
+    };
+    await expect(service.admit({ ...input, harness: getAreaProfile('agent-home') })).rejects.toMatchObject({ status: 404 });
+    await service.admit(input);
+    const { specification: frozen, messageText } = admitted[0];
+    expect(messageText).toBe(input.text);
+    expect(frozen.currentMessage.text).toBe(input.text);
+    expect(frozen.currentPrompt).toContain('private-old-context');
+    expect(frozen.currentPrompt).toContain('propose_product_edit');
+    expect(frozen.grounding).toBeNull();
+    expect(frozen.toolGrant).toMatchObject({ allowedOperations: [], encryptedAdoToken: null });
+    expect(frozen.mcpServers).toEqual([
+      expect.objectContaining({ kind: 'custom-tool', proxyTarget: 'product-intake/propose-edit' }),
+      expect.objectContaining({ kind: 'custom-tool', proxyTarget: 'product-intake/render-canvas', writes: false }),
+    ]);
+    expect(() => cloneSpecificationForRetry(frozen, null, frozen.deadlines)).toThrow('current draft');
+    repository.retry.mockResolvedValue({ status: 'queued', runId: RUN_ID, turnId: TURN_ID, interactiveClass: 'fast' });
+    await service.retry({
+      threadId: THREAD_ID, userId: USER_ID, runId: RUN_ID,
+      productIntake: { revision: 2, context: 'private-new-context' },
+    });
+    const retry = repository.retry.mock.calls[0][0];
+    const refreshed = cloneSpecificationForRetry(frozen, retry.refreshedToolGrant, retry.refreshedDeadlines, undefined, retry.refreshedProposal);
+    expect(refreshed.harness?.productIntakeRevision).toBe(2);
+    for (const prompt of [refreshed.currentPrompt, refreshed.recreationPrompt]) {
+      expect(prompt).toContain('private-new-context');
+      expect(prompt).toContain(input.text);
+      expect(prompt).not.toContain('private-old-context');
+    }
   });
 
   it('admits a My Work item chat on the fast worker when MaxView is unavailable', async () => {

@@ -15,6 +15,8 @@
  * - PRD review (/backlog/prd/:id)
  * - Calendar (/calendar)
  * - Notifications preferences (/notifications)
+ * - Request a Product (/request-a-product with the form and the requester response,
+ *   /request-a-product/admin, /request-a-product/admin/:id with the provisioning dialog)
  */
 import net from 'node:net';
 import AxeBuilder from '@axe-core/playwright';
@@ -152,6 +154,78 @@ test.describe('Accessibility audits @a11y', () => {
     await expect(mainNav(page)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible();
     await assertNoSeriousViolations(page, '/notifications (Preferences)');
+  });
+
+  test('/request-a-product has no critical a11y violations', async ({ page, loginAsPersona }) => {
+    await suppressSseStreams(page);
+    await suppressBetaAnnouncement(page);
+    await loginAsPersona('ba');
+    // The header bell badge fails contrast in dark themes; that shared-shell finding is tracked separately.
+    await page.request.patch('/api/notifications/read-all');
+    await page.goto('/request-a-product', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Request a product', level: 1 })).toBeVisible();
+    await assertNoSeriousViolations(page, '/request-a-product');
+    await page.getByTestId('start-product-request').click();
+    await expect(page.getByTestId('product-request-form')).toBeVisible();
+    await page.getByLabel('Data sensitivity', { exact: true }).selectOption('internal-only');
+    await assertNoSeriousViolations(page, '/request-a-product (request form)');
+  });
+
+  test('/request-a-product/admin, the review page, and the provisioning dialog have no critical a11y violations', async ({
+    page,
+    loginAsPersona,
+    e2eApi,
+  }) => {
+    await suppressSseStreams(page);
+    await suppressBetaAnnouncement(page);
+    await loginAsPersona('ba');
+    const created = await page.request.post('/api/product-requests');
+    const { id } = (await created.json()) as { id: string };
+    await page.request.put(`/api/product-requests/${id}`, {
+      data: {
+        title: '[E2E] A11y audit request',
+        department: 'Operations',
+        request: 'A roster planning tool for shift leads.',
+        problem: 'Rosters take two days to build by hand.',
+        existingSolution: 'Shared spreadsheets.',
+        audience: 'internal',
+        dataSensitivity: 'internal-only',
+      },
+    });
+    const submitted = await page.request.post(`/api/product-requests/${id}/submit`, {
+      data: { submissionIntentKey: `a11y-${Date.now()}` },
+    });
+    expect(submitted.ok()).toBe(true);
+    await SeedApi.completeProductRequestEvaluation(e2eApi, id, 'build');
+    await SeedApi.grantProductRequestAdmin(e2eApi, 'po-dev@localhost');
+
+    await loginAsPersona('product-owner');
+    await page.request.patch('/api/notifications/read-all');
+    await page.goto('/request-a-product/admin', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('product-request-queue-row').first()).toBeVisible();
+    await assertNoSeriousViolations(page, '/request-a-product/admin (queue)');
+
+    await page.goto(`/request-a-product/admin/${id}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('draft-view')).toBeVisible();
+    await assertNoSeriousViolations(page, '/request-a-product/admin/:id (review)');
+
+    await page.getByTestId('send-proposal').click();
+    await expect(page.getByTestId('review-status')).toHaveText('Waiting for requester');
+
+    await loginAsPersona('ba');
+    await page.request.patch('/api/notifications/read-all');
+    await page.goto(`/request-a-product?request=${id}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('accept-proposal')).toBeVisible();
+    await assertNoSeriousViolations(page, '/request-a-product?request=:id (requester response)');
+    await page.getByTestId('accept-proposal').click();
+    await expect(page.getByTestId('request-status')).toHaveText('Accepted');
+
+    await loginAsPersona('product-owner');
+    await page.request.patch('/api/notifications/read-all');
+    await page.goto(`/request-a-product/admin/${id}`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('open-provision-dialog').click();
+    await expect(page.getByTestId('provision-organization')).toBeVisible();
+    await assertNoSeriousViolations(page, '/request-a-product/admin/:id (provisioning dialog)');
   });
 });
 

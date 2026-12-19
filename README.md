@@ -105,7 +105,7 @@ Optional for AI agent flows: `CURSOR_API_KEY` and Bedrock vars must be present i
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/ryamiller-amergis/Apex.git
+git clone https://github.com/amergis-is/Apex.git
 cd Apex
 npm install
 ```

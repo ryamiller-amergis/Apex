@@ -1,0 +1,1356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Proposal Hub — Phase 1 Core App Prototype</title>
+  <style>
+    :root {
+      --bg-page: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-sidebar: #0f172a;
+      --bg-sidebar-hover: #1e293b;
+      --bg-sidebar-active: #2563eb;
+      --bg-subtle: #f1f5f9;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --text-inverse: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --success: #15803d;
+      --success-soft: #dcfce7;
+      --warning: #b45309;
+      --warning-soft: #fef3c7;
+      --danger: #b91c1c;
+      --danger-soft: #fee2e2;
+      --info: #0369a1;
+      --info-soft: #e0f2fe;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-page);
+      color: var(--text-primary);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 248px;
+      flex-shrink: 0;
+      background: var(--bg-sidebar);
+      color: var(--text-inverse);
+      display: flex;
+      flex-direction: column;
+      padding: 20px 14px;
+    }
+
+    .brand {
+      padding: 4px 10px 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 16px;
+    }
+
+    .brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      background: #3b82f6;
+      display: inline-block;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+
+    .nav-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #64748b;
+      padding: 0 10px 8px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 10px 12px;
+      border: none;
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-btn:hover {
+      background: var(--bg-sidebar-hover);
+      color: #ffffff;
+    }
+
+    .nav-btn.active {
+      background: var(--bg-sidebar-active);
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .nav-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 14px 10px 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      color: #94a3b8;
+    }
+
+    .sidebar-footer strong {
+      color: #e2e8f0;
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    /* Main Column */
+    .main-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Bar */
+    .topbar {
+      height: 60px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .breadcrumb {
+      font-size: 13px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .breadcrumb strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .select, .input, .textarea {
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .select:focus, .input:focus, .textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid #bfdbfe;
+    }
+
+    /* Page Body */
+    .page {
+      padding: 24px 28px 40px;
+      max-width: 1280px;
+      width: 100%;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .page-subtitle {
+      margin: 4px 0 0;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+    }
+
+    .kpi-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .kpi-pill {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 8px 14px;
+      box-shadow: var(--shadow-sm);
+      min-width: 112px;
+    }
+
+    .kpi-value {
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .kpi-label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* Context Banner */
+    .context-strip {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: var(--radius-md);
+      padding: 14px 18px;
+      margin-bottom: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .context-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-weight: 600;
+      font-size: 15px;
+    }
+
+    .context-meta {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin-top: 3px;
+    }
+
+    .context-right {
+      text-align: right;
+    }
+
+    .context-value {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .context-due {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .badge-neutral { background: var(--bg-subtle); color: var(--text-secondary); }
+    .badge-success { background: var(--success-soft); color: var(--success); }
+    .badge-warning { background: var(--warning-soft); color: var(--warning); }
+    .badge-danger  { background: var(--danger-soft); color: var(--danger); }
+    .badge-info    { background: var(--info-soft); color: var(--info); }
+
+    /* Cards & Grids */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+
+    .card-header {
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #fcfdff;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .card-body {
+      padding: 18px;
+    }
+
+    .grid-2-1 {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .grid-1-2 {
+      display: grid;
+      grid-template-columns: 1fr 2fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .app-shell { flex-direction: column; }
+      .sidebar { width: 100%; }
+      .grid-2-1, .grid-1-2 { grid-template-columns: 1fr; }
+    }
+
+    /* Buttons */
+    .btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover { background: var(--bg-subtle); }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-sm {
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-secondary);
+    }
+
+    .btn-ghost:hover {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    /* Table */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .table-wrap {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow-x: auto;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 20px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th {
+      text-align: left;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      background: #f8fafc;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    tbody tr.clickable {
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+
+    tbody tr.clickable:hover { background: #f8fafc; }
+    tbody tr.selected { background: var(--accent-soft); }
+
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* Tasks */
+    .task-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .task-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .task-row:first-child { padding-top: 0; }
+
+    .task-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      cursor: pointer;
+    }
+
+    .task-left input[type="checkbox"] {
+      margin-top: 3px;
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .task-title { font-weight: 500; font-size: 13.5px; }
+    .task-title.done { text-decoration: line-through; color: var(--text-muted); font-weight: 400; }
+    .task-meta { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .task-due { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+
+    /* Progress Bar */
+    .progress-block { margin-bottom: 14px; }
+    .progress-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .progress-track {
+      height: 8px;
+      background: var(--bg-subtle);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    .progress-fill.green { background: #16a34a; }
+
+    /* Callout */
+    .callout {
+      background: var(--info-soft);
+      border: 1px solid #bae6fd;
+      color: #0c4a6e;
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      font-size: 13px;
+      margin-top: 14px;
+    }
+
+    .callout strong { display: block; margin-bottom: 3px; }
+
+    /* Switch */
+    .rule-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .rule-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .rule-row:first-child { padding-top: 0; }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 38px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+
+    .switch input { opacity: 0; width: 0; height: 0; }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: #cbd5e1;
+      border-radius: 999px;
+      transition: 0.2s;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      height: 16px;
+      width: 16px;
+      left: 3px;
+      bottom: 3px;
+      background: white;
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider::before { transform: translateX(16px); }
+
+    /* Feed */
+    .alert-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid #6366f1;
+      border-radius: var(--radius-md);
+      padding: 13px 16px;
+      margin-bottom: 10px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .alert-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .alert-title { font-weight: 600; font-size: 13.5px; margin-bottom: 3px; }
+    .alert-body { font-size: 13px; color: var(--text-secondary); }
+
+    .section-h { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+    .list-clean { margin: 0; padding-left: 18px; color: var(--text-secondary); }
+    .list-clean li { margin-bottom: 6px; }
+    .stack-gap { display: flex; flex-direction: column; gap: 16px; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title"><span class="brand-dot"></span>Proposal Hub</div>
+        <div class="brand-sub">Proposals Team Workspace</div>
+      </div>
+
+      <div class="nav-label">Phase 1 Core App</div>
+      <nav class="nav-list" id="navList"></nav>
+
+      <div class="sidebar-footer">
+        <strong>Clickable Prototype</strong>
+        Phase 1 (Weeks 3–8) · Built for Proposal team review
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumb">
+          <span>Proposal Hub</span>
+          <span>/</span>
+          <strong id="crumbLabel">Pipeline &amp; Queue</strong>
+        </div>
+        <div class="topbar-right">
+          <select id="globalBidSelect" class="select" style="min-width: 260px;"></select>
+          <div class="avatar" title="Jessica Eblan">JE</div>
+        </div>
+      </header>
+
+      <main class="page">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title" id="pageTitle">Pipeline &amp; Work Queue</h1>
+            <p class="page-subtitle" id="pageSubtitle"></p>
+          </div>
+          <div class="kpi-row" id="kpiRow"></div>
+        </div>
+
+        <div class="context-strip" id="contextStrip"></div>
+        <div id="tabContent"></div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const PROPOSALS = [
+      {
+        id: "rfp-104",
+        code: "RFP-2026-104",
+        client: "Midwest Health System",
+        title: "Enterprise Managed IT & Cloud Modernization",
+        stage: "Qualification",
+        owner: "Jessica Eblan",
+        salesLead: "M. Alvarez",
+        financeLead: "R. Patel",
+        contractsLead: "S. Cho",
+        estValue: "$2.4M",
+        dueDate: "Jan 6, 2027",
+        daysLeft: 14,
+        cycleDay: 7,
+        completedTasks: 6,
+        totalTasks: 15,
+        aiScore: 84,
+        riskBadge: "badge-success",
+        responsiveLinked: true,
+      },
+      {
+        id: "rfp-107",
+        code: "RFP-2026-107",
+        client: "Great Lakes Logistics",
+        title: "Warehouse Network Refresh & Security Operations",
+        stage: "Drafting",
+        owner: "Dan Windsor",
+        salesLead: "K. Brooks",
+        financeLead: "R. Patel",
+        contractsLead: "T. Nguyen",
+        estValue: "$1.1M",
+        dueDate: "Dec 29, 2026",
+        daysLeft: 6,
+        cycleDay: 15,
+        completedTasks: 11,
+        totalTasks: 15,
+        aiScore: 76,
+        riskBadge: "badge-warning",
+        responsiveLinked: true,
+      },
+      {
+        id: "rfp-112",
+        code: "RFP-2026-112",
+        client: "State of Ohio DOT",
+        title: "Field Telemetry Support & Data Platform",
+        stage: "Intake",
+        owner: "Jessica Eblan",
+        salesLead: "D. Ortiz",
+        financeLead: "L. Kim",
+        contractsLead: "S. Cho",
+        estValue: "$3.8M",
+        dueDate: "Jan 12, 2027",
+        daysLeft: 19,
+        cycleDay: 2,
+        completedTasks: 2,
+        totalTasks: 15,
+        aiScore: 62,
+        riskBadge: "badge-info",
+        responsiveLinked: false,
+      },
+      {
+        id: "rfp-099",
+        code: "RFP-2026-099",
+        client: "Northstar Financial Group",
+        title: "Core Compliance Portal & Audit Automation",
+        stage: "Red Team Review",
+        owner: "Dan Windsor",
+        salesLead: "M. Alvarez",
+        financeLead: "L. Kim",
+        contractsLead: "T. Nguyen",
+        estValue: "$1.7M",
+        dueDate: "Dec 21, 2026",
+        daysLeft: 3,
+        cycleDay: 18,
+        completedTasks: 14,
+        totalTasks: 15,
+        aiScore: 89,
+        riskBadge: "badge-danger",
+        responsiveLinked: true,
+      },
+    ];
+
+    const SCORECARDS = {
+      "rfp-104": [
+        { id: "fit", label: "Strategic & Capability Fit", weight: 30, aiScore: 90, rationale: "Matches 4 active healthcare cloud modernization engagements in our Midwest portfolio." },
+        { id: "relationship", label: "Client Relationship & Access", weight: 20, aiScore: 80, rationale: "Sales held two discovery calls with CIO staff in Q3; no formal incumbent lock-in." },
+        { id: "margin", label: "Pricing & Margin Viability", weight: 20, aiScore: 82, rationale: "Estimated $2.4M budget aligns with target 32% gross margin band." },
+        { id: "timeline", label: "21-Day Bid Capacity", weight: 15, aiScore: 85, rationale: "14 days remaining; core Proposals and Finance owners have capacity." },
+        { id: "contract", label: "Contract & Compliance Risk", weight: 15, aiScore: 78, rationale: "Standard HIPAA BAA terms; one liability cap clause needs Contracts redline." },
+      ],
+      "rfp-107": [
+        { id: "fit", label: "Strategic & Capability Fit", weight: 30, aiScore: 82, rationale: "Strong network refresh track record; SOC monitoring scope is standard." },
+        { id: "relationship", label: "Client Relationship & Access", weight: 20, aiScore: 70, rationale: "New logo; limited pre-RFP contact with IT operations." },
+        { id: "margin", label: "Pricing & Margin Viability", weight: 20, aiScore: 74, rationale: "Hardware pass-through lowers blended margin; services margin is healthy." },
+        { id: "timeline", label: "21-Day Bid Capacity", weight: 15, aiScore: 68, rationale: "6 days left with holiday overlap; tight turnaround for Red Team." },
+        { id: "contract", label: "Contract & Compliance Risk", weight: 15, aiScore: 84, rationale: "Standard commercial MSA with no unusual SLA penalties." },
+      ],
+      "rfp-112": [
+        { id: "fit", label: "Strategic & Capability Fit", weight: 30, aiScore: 68, rationale: "Data platform fits well; field telemetry hardware requires a subcontractor." },
+        { id: "relationship", label: "Client Relationship & Access", weight: 20, aiScore: 52, rationale: "Public-sector cold RFP; incumbent has held contract for 6 years." },
+        { id: "margin", label: "Pricing & Margin Viability", weight: 20, aiScore: 60, rationale: "State rate caps compress senior architect billing rates." },
+        { id: "timeline", label: "21-Day Bid Capacity", weight: 15, aiScore: 75, rationale: "19 days remaining; early enough to qualify before committing full team." },
+        { id: "contract", label: "Contract & Compliance Risk", weight: 15, aiScore: 58, rationale: "Public-sector bonding and MBE/WBE subcontracting targets required." },
+      ],
+      "rfp-099": [
+        { id: "fit", label: "Strategic & Capability Fit", weight: 30, aiScore: 92, rationale: "Direct match to our financial compliance automation reference architecture." },
+        { id: "relationship", label: "Client Relationship & Access", weight: 20, aiScore: 90, rationale: "Existing client expansion; executive sponsor requested our proposal." },
+        { id: "margin", label: "Pricing & Margin Viability", weight: 20, aiScore: 86, rationale: "Pre-negotiated MSA rate card applies." },
+        { id: "timeline", label: "21-Day Bid Capacity", weight: 15, aiScore: 84, rationale: "14 of 15 tasks complete; final Red Team sign-off today." },
+        { id: "contract", label: "Contract & Compliance Risk", weight: 15, aiScore: 90, rationale: "Existing MSA in place; SOW only." },
+      ],
+    };
+
+    const RESEARCH_BRIEFS = {
+      "rfp-104": {
+        clientSummary: "Midwest Health System operates 9 regional hospitals and 45 clinics. Their 2026 annual report highlights EHR downtime reduction and legacy data-center exit as top IT priorities.",
+        incumbent: "Regional MSP (contract expires Q2 2027; reported SLA escalations in 2025).",
+        budgetSignal: "Board approved $6.5M multi-year IT modernization capital envelope in Oct 2026.",
+        competitors: ["Apexon Health IT", "Presidio", "CDW Managed Services"],
+        winThemes: [
+          "Zero-downtime clinical migration playbook proven at two peer hospital networks",
+          "Fixed-fee transition milestone structure to reduce Year 1 budget risk",
+          "Dedicated Midwest onshore support pod with 15-minute P1 response SLA",
+        ],
+        watchouts: [
+          "Procurement weighs clinical continuity references above lowest hourly rate",
+          "Avoid generic cloud boilerplate; tie every section to Epic/EHR availability",
+        ],
+        sources: ["Client 2026 Annual Report", "PitchBook / Market Feed", "Prior Healthcare Bids (2025)"],
+        updatedAt: "Generated Dec 17, 2026 · 8:42 AM",
+      },
+      "rfp-107": {
+        clientSummary: "Great Lakes Logistics runs 14 distribution hubs across MI, OH, and IN. Rapid e-commerce volume growth exposed Wi-Fi dead zones and unsegmented OT devices.",
+        incumbent: "In-house IT team with ad-hoc VAR purchasing.",
+        budgetSignal: "Q1 2027 capex cycle; expects phased rollout starting with 4 flagship hubs.",
+        competitors: ["Insight", "SHI", "Regional Cisco Gold Partner"],
+        winThemes: [
+          "Phased 4-hub pilot reduces operational disruption during peak shipping weeks",
+          "Unified network + 24/7 SOC bundle avoids managing two separate vendors",
+        ],
+        watchouts: ["Confirm switch lead times before locking the 90-day implementation schedule"],
+        sources: ["Industry News Feed", "D&B Company Profile", "Sales Discovery Notes"],
+        updatedAt: "Generated Dec 16, 2026 · 2:15 PM",
+      },
+      "rfp-112": {
+        clientSummary: "State of Ohio DOT is modernizing roadside telemetry and central data ingestion across 12 districts.",
+        incumbent: "Large national systems integrator (6-year tenure).",
+        budgetSignal: "Federal IIJA matching funds; strict public procurement scoring rubric.",
+        competitors: ["Deloitte", "Accenture Public Sector", "CGI"],
+        winThemes: [
+          "Lower total cost of ownership via cloud-native ingestion vs. legacy licensing",
+          "Local Ohio delivery team with state-certified MBE partner",
+        ],
+        watchouts: ["High incumbent advantage; confirm subcontractor commitment before committing full drafting effort"],
+        sources: ["Ohio Procurement Portal", "GovWin IQ Summary", "Prior State Bids"],
+        updatedAt: "Generated Dec 17, 2026 · 9:05 AM",
+      },
+      "rfp-099": {
+        clientSummary: "Northstar Financial Group is expanding its internal audit portal to cover SOX and vendor risk workflows.",
+        incumbent: "Our team (expansion of Phase 1 portal delivered in 2025).",
+        budgetSignal: "Approved in 2027 Compliance IT budget; sole-source waiver not available due to threshold.",
+        competitors: ["Slalom", "Protiviti"],
+        winThemes: [
+          "Zero onboarding ramp — same delivery squad and proven codebase from Phase 1",
+          "Reuses existing SSO and audit logging controls for faster go-live",
+        ],
+        watchouts: ["Do not assume win; procurement still scores pricing competitiveness at 30%"],
+        sources: ["Account QBR Deck", "Phase 1 Delivery Retrospective"],
+        updatedAt: "Generated Dec 15, 2026 · 11:20 AM",
+      },
+    };
+
+    const state = {
+      activeTab: "pipeline",
+      selectedId: "rfp-104",
+      stageFilter: "All",
+      searchQuery: "",
+      tasks: [
+        { id: "t-1", proposalId: "rfp-104", title: "Review AI-drafted bid scorecard and confirm Go/No-Go", team: "Proposals", assignee: "Jessica Eblan", dueLabel: "Today, 4:00 PM", done: false },
+        { id: "t-2", proposalId: "rfp-104", title: "Validate 3-year managed services rate card and margin floor", team: "Finance", assignee: "R. Patel", dueLabel: "Tomorrow", done: false },
+        { id: "t-3", proposalId: "rfp-104", title: "Flag HIPAA BAA exceptions in solicitation Section 8", team: "Contracts", assignee: "S. Cho", dueLabel: "Dec 19", done: true },
+        { id: "t-4", proposalId: "rfp-107", title: "Finalize executive summary win themes from market brief", team: "Proposals", assignee: "Dan Windsor", dueLabel: "Tomorrow", done: false },
+        { id: "t-5", proposalId: "rfp-107", title: "Confirm hardware lead times with vendor rep", team: "Sales", assignee: "K. Brooks", dueLabel: "Dec 20", done: false },
+        { id: "t-6", proposalId: "rfp-112", title: "Upload solicitation PDF and assign Finance/Contracts leads", team: "Proposals", assignee: "Jessica Eblan", dueLabel: "Dec 18", done: false },
+        { id: "t-7", proposalId: "rfp-099", title: "Complete Red Team sign-off before final Word export", team: "Proposals", assignee: "Dan Windsor", dueLabel: "Today, 5:00 PM", done: false },
+      ],
+      scoreOverrides: {},
+      decisions: {
+        "rfp-104": "Pending Review",
+        "rfp-107": "Approved — Go",
+        "rfp-112": "Pending Review",
+        "rfp-099": "Approved — Go",
+      },
+      teamNotes: {
+        "rfp-104": "Confirm whether Sales can secure a 15-min Q&A call with the CIO before submitting.",
+      },
+      alerts: [
+        { id: "a-1", channel: "#proposals-active-bids", category: "Qualification", time: "18m ago", title: "Qualification ready for review: RFP-2026-104 (Midwest Health)", body: "AI scorecard drafted (84/100). Assigned to Jessica Eblan for Go/No-Go sign-off before Dec 18." },
+        { id: "a-2", channel: "#proposals-active-bids", category: "Due Date", time: "2h ago", title: "Due in 3 days: RFP-2026-099 (Northstar Financial)", body: "14 of 15 standard tasks complete. Final Red Team sign-off pending with Dan Windsor." },
+        { id: "a-3", channel: "#bid-finance-contracts", category: "Handoff", time: "Yesterday", title: "Handoff completed: Contracts BAA review", body: "S. Cho marked HIPAA BAA review complete on RFP-2026-104. Finance rate card review is next." },
+      ],
+      alertRules: {
+        due48h: true,
+        scorecardReady: true,
+        crossTeamHandoff: true,
+        dailyDigest: false,
+      },
+    };
+
+    const TABS = [
+      { id: "pipeline", label: "Pipeline & Queue", subtitle: "Shared proposal status and cross-team work queue across Proposals, Sales, Finance, and Contracts." },
+      { id: "scorecard", label: "Bid Scorecard", subtitle: "AI-drafted qualification scorecard with human review and Go/No-Go approval." },
+      { id: "research", label: "Market Briefs", subtitle: "Shared pre-bid client intelligence, incumbent signals, and recommended win themes." },
+      { id: "teams", label: "Teams Alerts", subtitle: "Microsoft Teams tab integration and targeted deadline, approval, and handoff alerts." },
+    ];
+
+    function getSelected() {
+      return PROPOSALS.find((p) => p.id === state.selectedId) || PROPOSALS[0];
+    }
+
+    function getWeightedScore(proposalId) {
+      const criteria = SCORECARDS[proposalId] || [];
+      const sum = criteria.reduce((acc, c) => {
+        const key = `${proposalId}:${c.id}`;
+        const val = state.scoreOverrides[key] ?? c.aiScore;
+        return acc + (val * c.weight) / 100;
+      }, 0);
+      return Math.round(sum);
+    }
+
+    function decisionBadgeClass(status) {
+      if (status.includes("Go")) return "badge-success";
+      if (status.includes("No-Bid")) return "badge-danger";
+      if (status.includes("Hold")) return "badge-warning";
+      return "badge-neutral";
+    }
+
+    function render() {
+      const selected = getSelected();
+      const tabMeta = TABS.find((t) => t.id === state.activeTab) || TABS[0];
+      const openTasks = state.tasks.filter((t) => !t.done).length;
+
+      // Sidebar Nav
+      document.getElementById("navList").innerHTML = TABS.map((t) => `
+        <button class="nav-btn ${state.activeTab === t.id ? "active" : ""}" data-tab="${t.id}">
+          <span>${t.label}</span>
+          ${t.id === "teams" ? `<span class="nav-badge">${state.alerts.length}</span>` : ""}
+        </button>
+      `).join("");
+
+      document.querySelectorAll(".nav-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.activeTab = btn.dataset.tab;
+          render();
+        };
+      });
+
+      // Topbar
+      document.getElementById("crumbLabel").textContent = tabMeta.label;
+      const selectEl = document.getElementById("globalBidSelect");
+      selectEl.innerHTML = PROPOSALS.map((p) =>
+        `<option value="${p.id}" ${p.id === selected.id ? "selected" : ""}>${p.code} · ${p.client}</option>`
+      ).join("");
+      selectEl.onchange = (e) => {
+        state.selectedId = e.target.value;
+        render();
+      };
+
+      // Page Header & KPIs
+      document.getElementById("pageTitle").textContent = tabMeta.label;
+      document.getElementById("pageSubtitle").textContent = tabMeta.subtitle;
+      document.getElementById("kpiRow").innerHTML = `
+        <div class="kpi-pill"><div class="kpi-value">${PROPOSALS.length}</div><div class="kpi-label">Active bids</div></div>
+        <div class="kpi-pill"><div class="kpi-value" style="color: var(--warning);">${openTasks}</div><div class="kpi-label">Open queue tasks</div></div>
+        <div class="kpi-pill"><div class="kpi-value">21d</div><div class="kpi-label">Avg bid cycle</div></div>
+      `;
+
+      // Context Strip
+      const decision = state.decisions[selected.id] || "Pending Review";
+      document.getElementById("contextStrip").innerHTML = `
+        <div>
+          <div class="context-title">
+            <span>${selected.client}</span>
+            <span style="color: var(--text-muted); font-weight: 500; font-size: 13px;">${selected.code}</span>
+            <span class="badge badge-info">${selected.stage}</span>
+            <span class="badge ${decisionBadgeClass(decision)}">${decision}</span>
+          </div>
+          <div class="context-meta">
+            ${selected.title} · Owner: ${selected.owner} · Sales: ${selected.salesLead} · Finance: ${selected.financeLead} · Contracts: ${selected.contractsLead}
+          </div>
+        </div>
+        <div class="context-right">
+          <div class="context-value">${selected.estValue}</div>
+          <div class="context-due">Due ${selected.dueDate} (${selected.daysLeft}d left)</div>
+        </div>
+      `;
+
+      const container = document.getElementById("tabContent");
+      if (state.activeTab === "pipeline") renderPipeline(container, selected);
+      if (state.activeTab === "scorecard") renderScorecard(container, selected);
+      if (state.activeTab === "research") renderResearch(container, selected);
+      if (state.activeTab === "teams") renderTeams(container, selected);
+    }
+
+    function renderPipeline(container, selected) {
+      const q = state.searchQuery.trim().toLowerCase();
+      const filtered = PROPOSALS.filter((p) => {
+        if (state.stageFilter !== "All" && p.stage !== state.stageFilter) return false;
+        if (!q) return true;
+        return (
+          p.client.toLowerCase().includes(q) ||
+          p.code.toLowerCase().includes(q) ||
+          p.title.toLowerCase().includes(q) ||
+          p.owner.toLowerCase().includes(q)
+        );
+      });
+
+      const selectedTasks = state.tasks.filter((t) => t.proposalId === selected.id);
+      const openForBid = selectedTasks.filter((t) => !t.done).length;
+      const cyclePct = Math.round((selected.cycleDay / 21) * 100);
+      const taskPct = Math.round((selected.completedTasks / selected.totalTasks) * 100);
+
+      container.innerHTML = `
+        <div class="toolbar">
+          <div style="font-weight: 600; font-size: 15px;">Shared Proposal Pipeline</div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <input id="searchInput" class="input" placeholder="Filter client, code, or owner..." value="${state.searchQuery}" style="width: 230px;" />
+            <select id="stageSelect" class="select">
+              ${["All", "Intake", "Qualification", "Drafting", "Red Team Review"].map((s) =>
+                `<option value="${s}" ${state.stageFilter === s ? "selected" : ""}>${s === "All" ? "All stages" : s}</option>`
+              ).join("")}
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Solicitation</th>
+                <th>Stage</th>
+                <th>Owner</th>
+                <th class="num">Est. Value</th>
+                <th>Due</th>
+                <th class="num">Tasks</th>
+                <th class="num">AI Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.map((p) => `
+                <tr class="clickable ${p.id === selected.id ? "selected" : ""}" data-bid="${p.id}">
+                  <td>
+                    <div style="font-weight: 600;">${p.client}</div>
+                    <div style="font-size: 12px; color: var(--text-muted);">${p.code} · ${p.title}</div>
+                  </td>
+                  <td><span class="badge ${p.riskBadge}">${p.stage}</span></td>
+                  <td>${p.owner}</td>
+                  <td class="num" style="font-weight: 600;">${p.estValue}</td>
+                  <td>${p.dueDate} <span style="color: var(--text-muted);">(${p.daysLeft}d)</span></td>
+                  <td class="num">${p.completedTasks}/${p.totalTasks}</td>
+                  <td class="num" style="font-weight: 600;">${getWeightedScore(p.id)}/100</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="grid-2-1">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Work Queue — ${selected.code}</h2>
+              <span class="badge badge-neutral">${openForBid} open</span>
+            </div>
+            <div class="card-body">
+              ${selectedTasks.map((t) => `
+                <div class="task-row">
+                  <label class="task-left">
+                    <input type="checkbox" data-task="${t.id}" ${t.done ? "checked" : ""} />
+                    <div>
+                      <div class="task-title ${t.done ? "done" : ""}">${t.title}</div>
+                      <div class="task-meta">${t.team} · ${t.assignee}</div>
+                    </div>
+                  </label>
+                  <div class="task-due">${t.dueLabel}</div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+
+          <div>
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">21-Day Cycle Progress</h2></div>
+              <div class="card-body">
+                <div class="progress-block">
+                  <div class="progress-labels">
+                    <span>Day ${selected.cycleDay} of 21</span>
+                    <span>${selected.daysLeft} days left</span>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill" style="width: ${cyclePct}%;"></div></div>
+                </div>
+                <div class="progress-block" style="margin-bottom: 0;">
+                  <div class="progress-labels">
+                    <span>Standard tasks</span>
+                    <span>${selected.completedTasks} of ${selected.totalTasks} done</span>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill green" style="width: ${taskPct}%;"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="callout">
+              <strong>Responsive coexistence</strong>
+              ${selected.responsiveLinked
+                ? "Linked to Responsive for Q&A drafting while status, owners, and approvals live here."
+                : "Not yet uploaded to Responsive. Complete Go/No-Go qualification first to avoid wasted setup."}
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("searchInput").oninput = (e) => {
+        state.searchQuery = e.target.value;
+        render();
+        const el = document.getElementById("searchInput");
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      };
+
+      document.getElementById("stageSelect").onchange = (e) => {
+        state.stageFilter = e.target.value;
+        render();
+      };
+
+      container.querySelectorAll("tr[data-bid]").forEach((row) => {
+        row.onclick = () => {
+          state.selectedId = row.dataset.bid;
+          render();
+        };
+      });
+
+      container.querySelectorAll("input[data-task]").forEach((cb) => {
+        cb.onchange = () => {
+          const task = state.tasks.find((t) => t.id === cb.dataset.task);
+          if (task) task.done = cb.checked;
+          render();
+        };
+      });
+    }
+
+    function renderScorecard(container, selected) {
+      const criteria = SCORECARDS[selected.id] || [];
+      const score = getWeightedScore(selected.id);
+      const scoreColor = score >= 75 ? "var(--success)" : score >= 65 ? "var(--warning)" : "var(--danger)";
+
+      container.innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Criterion</th>
+                <th class="num">Weight</th>
+                <th class="num">Score</th>
+                <th style="text-align: center;">Adjust</th>
+                <th>AI Rationale</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${criteria.map((c) => {
+                const key = `${selected.id}:${c.id}`;
+                const val = state.scoreOverrides[key] ?? c.aiScore;
+                return `
+                  <tr>
+                    <td style="font-weight: 600;">${c.label}</td>
+                    <td class="num">${c.weight}%</td>
+                    <td class="num" style="font-weight: 700;">${val}</td>
+                    <td style="text-align: center; white-space: nowrap;">
+                      <button class="btn btn-sm" data-adj="-5" data-cid="${c.id}" data-base="${c.aiScore}">-5</button>
+                      <button class="btn btn-sm" data-adj="5" data-cid="${c.id}" data-base="${c.aiScore}">+5</button>
+                    </td>
+                    <td style="color: var(--text-secondary);">${c.rationale}</td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Go / No-Go Decision Gate</h2>
+            <span style="font-size: 15px; font-weight: 700; color: ${scoreColor};">Weighted Score: ${score}/100</span>
+          </div>
+          <div class="card-body" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+            <div style="color: var(--text-secondary); font-size: 13px;">
+              Recording a decision updates the shared pipeline and posts a summary to the Teams bid channel.
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button class="btn btn-primary" data-decision="Approved — Go">Approve Go</button>
+              <button class="btn" data-decision="Hold — Needs Info">Hold for Info</button>
+              <button class="btn btn-ghost" data-decision="No-Bid">Record No-Bid</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      container.querySelectorAll("button[data-adj]").forEach((btn) => {
+        btn.onclick = () => {
+          const cid = btn.dataset.cid;
+          const delta = Number(btn.dataset.adj);
+          const base = Number(btn.dataset.base);
+          const key = `${selected.id}:${cid}`;
+          const current = state.scoreOverrides[key] ?? base;
+          state.scoreOverrides[key] = Math.max(0, Math.min(100, current + delta));
+          render();
+        };
+      });
+
+      container.querySelectorAll("button[data-decision]").forEach((btn) => {
+        btn.onclick = () => {
+          const decision = btn.dataset.decision;
+          state.decisions[selected.id] = decision;
+          state.alerts.unshift({
+            id: `a-${Date.now()}`,
+            channel: "#proposals-active-bids",
+            category: "Qualification",
+            time: "Just now",
+            title: `Qualification updated: ${selected.code} (${decision})`,
+            body: `${selected.client} scored ${getWeightedScore(selected.id)}/100. Decision recorded by Proposal Lead.`,
+          });
+          render();
+        };
+      });
+    }
+
+    function renderResearch(container, selected) {
+      const brief = RESEARCH_BRIEFS[selected.id];
+      const notes = state.teamNotes[selected.id] || "";
+
+      container.innerHTML = `
+        <div class="grid-2-1">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Client Intelligence &amp; Win Strategy</h2>
+              <span style="font-size: 12px; color: var(--text-muted);">${brief.updatedAt}</span>
+            </div>
+            <div class="card-body stack-gap">
+              <div>
+                <h3 class="section-h">Client Overview &amp; Budget Signal</h3>
+                <p style="margin: 0 0 8px;">${brief.clientSummary}</p>
+                <p style="margin: 0; color: var(--text-secondary); font-size: 13px;"><strong>Budget signal:</strong> ${brief.budgetSignal}</p>
+              </div>
+              <div>
+                <h3 class="section-h">Recommended Win Themes</h3>
+                <ol class="list-clean">${brief.winThemes.map((w) => `<li>${w}</li>`).join("")}</ol>
+              </div>
+              <div>
+                <h3 class="section-h">Watchouts &amp; Evaluator Risks</h3>
+                <ul class="list-clean">${brief.watchouts.map((w) => `<li>${w}</li>`).join("")}</ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack-gap">
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Competitive Landscape</h2></div>
+              <div class="card-body stack-gap">
+                <div>
+                  <div style="font-size: 11.5px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Incumbent</div>
+                  <div style="margin-top: 3px; font-weight: 500;">${brief.incumbent}</div>
+                </div>
+                <div>
+                  <div style="font-size: 11.5px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Likely Competitors</div>
+                  <ul class="list-clean" style="margin-top: 4px;">${brief.competitors.map((c) => `<li>${c}</li>`).join("")}</ul>
+                </div>
+                <div>
+                  <div style="font-size: 11.5px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Sources</div>
+                  <div style="margin-top: 4px; font-size: 12.5px; color: var(--text-secondary);">${brief.sources.join(" · ")}</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Team Notes</h2></div>
+              <div class="card-body">
+                <textarea id="notesArea" class="textarea" rows="4" style="width: 100%;" placeholder="Add sales or proposal context...">${notes}</textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("notesArea").oninput = (e) => {
+        state.teamNotes[selected.id] = e.target.value;
+      };
+    }
+
+    function renderTeams(container, selected) {
+      const rules = [
+        { key: "due48h", title: "48-hour due date alerts", desc: "Ping owner and Proposals channel" },
+        { key: "scorecardReady", title: "Scorecard ready for approval", desc: "Notify business owner on AI draft" },
+        { key: "crossTeamHandoff", title: "Cross-team task handoffs", desc: "Alert Sales, Finance, Contracts" },
+        { key: "dailyDigest", title: "Morning pipeline digest", desc: "8:00 AM summary of active bids" },
+      ];
+
+      container.innerHTML = `
+        <div class="toolbar">
+          <div style="font-weight: 600; font-size: 15px;">Microsoft Teams Integration</div>
+          <button id="sendTestBtn" class="btn btn-primary">Send Test Teams Alert</button>
+        </div>
+
+        <div class="grid-1-2">
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">Notification Rules</h2></div>
+            <div class="card-body">
+              ${rules.map((r) => `
+                <div class="rule-row">
+                  <div>
+                    <div style="font-weight: 600; font-size: 13px;">${r.title}</div>
+                    <div style="font-size: 12px; color: var(--text-muted);">${r.desc}</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" data-rule="${r.key}" ${state.alertRules[r.key] ? "checked" : ""} />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+
+          <div>
+            ${state.alerts.map((a) => `
+              <div class="alert-card">
+                <div class="alert-top">
+                  <span><strong>${a.channel}</strong> · ${a.category}</span>
+                  <span>${a.time}</span>
+                </div>
+                <div class="alert-title">${a.title}</div>
+                <div class="alert-body">${a.body}</div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+
+      document.getElementById("sendTestBtn").onclick = () => {
+        state.alerts.unshift({
+          id: `a-${Date.now()}`,
+          channel: "#proposals-active-bids",
+          category: "Due Date",
+          time: "Just now",
+          title: `Reminder: ${selected.code} due in ${selected.daysLeft} days`,
+          body: `${selected.client} — ${selected.completedTasks}/${selected.totalTasks} standard tasks complete. Open in Teams tab to update status.`,
+        });
+        render();
+      };
+
+      container.querySelectorAll("input[data-rule]").forEach((cb) => {
+        cb.onchange = () => {
+          state.alertRules[cb.dataset.rule] = cb.checked;
+        };
+      });
+    }
+
+    render();
+  </script>
+</body>
+</html>

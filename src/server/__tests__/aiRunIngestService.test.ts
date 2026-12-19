@@ -16,6 +16,10 @@ const mockWorkerColdStart = jest.fn();
 const mockSelect = jest.fn();
 const mockTransaction = jest.fn();
 const mockInsert = jest.fn();
+const mockCurrentProposalBinding = jest.fn();
+jest.mock('../services/productRequest/proposalChat', () => ({
+  currentProposalBinding: (...args: unknown[]) => mockCurrentProposalBinding(...args),
+}));
 
 const executionSnapshot = {
   prompt: 'Frozen prompt',
@@ -96,8 +100,14 @@ import {
   getBootstrap,
   ingest,
 } from '../services/aiRunIngestService';
+import { createAiRunsCallbackClient } from '../services/aiRunsWorker/callbackClient';
+import { resolveAreaProfile, toFrozenHarnessSpec } from '../services/chatHarness/areaProfileResolver';
 import { DEFAULT_INTERACTIVE_RECONNECT_GRACE_MS } from '../services/cursorExecutionSpecification';
+import type { PreparedDurableInteractiveTurn } from '../services/durableInteractiveTurnRepository';
+import { createDurableInteractiveTurnService } from '../services/durableInteractiveTurnService';
 import * as areaProfiles from '../services/chatHarness/areaProfiles';
+import * as chatHarness from '../../shared/types/chatHarness';
+import { isDurableInteractiveTurnSpecification } from '../../shared/types/durableInteractiveTurn';
 import {
   isInteractiveActorBootstrap,
   type AiRunIngestBody,
@@ -1115,9 +1125,11 @@ describe('dapr-actor-v2 bootstrap + terminal remediation', () => {
       },
     };
 
-    function setupBootstrapAttempt(specSnapshot: Record<string, unknown>) {
+    function setupBootstrapAttempt(specSnapshot: Record<string, unknown>, projectId = durableSpec.projectId) {
       mockFindFirst.mockResolvedValue(
         baseRow({
+          projectId,
+          threadId: durableSpec.threadId,
           transportVersion: 'dapr-actor-v2',
           timeoutAt: new Date(Date.now() + 120_000).toISOString(),
           lane: 'ai-runs-interactive',
@@ -1135,6 +1147,111 @@ describe('dapr-actor-v2 bootstrap + terminal remediation', () => {
         },
       ]);
     }
+
+    it.each([0, 3])('round-trips Product Intake revision %i from admission through the actor callback', async (revision) => {
+      const { threadId, turnId, userId } = durableSpec;
+      const projectId = 'Apex';
+      const binding = {
+        requestId: '10000000-0000-4000-8000-000000000004',
+        evaluationId: '10000000-0000-4000-8000-000000000005',
+      };
+      const resolveSkillConfig = async () => null;
+      const resolved = await resolveAreaProfile('product-intake', projectId, {
+        resolveSkillConfig, getEnv: () => undefined, getAppDefaultModel: async () => 'model-a',
+      });
+      const dispatch = { runId: 'run-1', dispatchMessageId: 'dispatch-current' };
+      const admit = jest.fn(async (turn: PreparedDurableInteractiveTurn) => ({
+        turnId, runId: dispatch.runId, status: 'queued' as const,
+        interactiveClass: turn.interactiveClass, idempotent: false,
+      }));
+      const service = createDurableInteractiveTurnService({
+        repository: { admit, retry: jest.fn() },
+        resolveThreadAccess: async () => ({
+          access: 'owner', verifiedProductIntake: true,
+          thread: {
+            id: threadId, userId, harnessArea: resolved.profile.area, harnessVersion: resolved.profile.version,
+            kickoff: { project: projectId, repo: '', model: resolved.model, productIntake: binding },
+            messages: [], status: 'idle', workspaceDir: '', flagged: false, createdAt: '', lastActivityAt: '',
+          },
+        }),
+        resolveSkillConfig,
+        resolveModelChoice: async (model, effort) => ({ model, effort }),
+        loadLatestFullSummary: async () => null,
+      });
+      await service.admit({
+        threadId, turnId, userId, text: 'What is missing?', workflowClass: resolved.workflowClass,
+        harness: toFrozenHarnessSpec(resolved), productIntake: { revision, context: 'Review the proposed scope.' },
+      });
+
+      const snapshot = JSON.parse(JSON.stringify(admit.mock.calls[0][0].specification));
+      expect(isDurableInteractiveTurnSpecification(snapshot)).toBe(true);
+      expect(snapshot).toMatchObject({
+        workflowClass: 'assistant', interactiveClass: 'fast', grounding: null,
+        toolGrant: { userId, projectId, allowedOperations: [], encryptedAdoToken: null },
+        harness: {
+          area: 'product-intake', productIntakeRevision: revision,
+          customTools: [
+            ...(revision ? [expect.objectContaining({
+              name: 'propose_product_edit', inputSchema: expect.objectContaining({ required: ['instruction', 'changes'] }),
+            })] : []),
+            expect.objectContaining({ name: 'render_product_canvas', writes: false }),
+          ],
+        },
+        mcpServers: [
+          ...(revision ? [expect.objectContaining({ kind: 'custom-tool', serverName: 'product-intake' })] : []),
+          expect.objectContaining({ kind: 'custom-tool', serverName: 'product-intake-canvas' }),
+        ],
+      });
+      setupBootstrapAttempt(snapshot, projectId);
+      mockCurrentProposalBinding.mockResolvedValueOnce({ ...binding, revision });
+      const bootstrap = await getBootstrap(dispatch.runId, dispatch.dispatchMessageId);
+      const client = createAiRunsCallbackClient({
+        callbackBaseUrl: 'http://localhost', getToken: async () => 'test',
+        fetchImpl: async () => new Response(JSON.stringify(bootstrap)),
+      });
+
+      // A dev actor started before the area was registered rejects the same wire payload.
+      const isCurrentArea = chatHarness.isHarnessAreaId;
+      const staleAreaCheck = jest.spyOn(chatHarness, 'isHarnessAreaId').mockImplementation(
+        (area): area is chatHarness.HarnessAreaId => area !== 'product-intake' && isCurrentArea(area),
+      );
+      try {
+        await expect(client.getBootstrap(dispatch)).rejects.toMatchObject({
+          code: 'AI_RUN_VALIDATION', status: 502, message: 'Interactive actor bootstrap response is invalid',
+        });
+        expect(staleAreaCheck).toHaveBeenCalledWith('product-intake');
+      } finally {
+        staleAreaCheck.mockRestore();
+      }
+      await expect(client.getBootstrap(dispatch)).resolves.toEqual(bootstrap);
+    });
+
+    it('rechecks Product Intake after queueing and mounts only the proposal MCP server', async () => {
+      const snapshot = {
+        ...durableSpec,
+        workflowClass: 'assistant',
+        harness: {
+          area: 'product-intake', version: 1, productIntakeRevision: 3, toolAllowlist: ['mcp'], customTools: [], writeConfirmation: [],
+        },
+        mcpServers: [{
+          kind: 'custom-tool', serverName: 'product-intake', toolName: 'propose_product_edit',
+          proxyTarget: 'product-intake/propose-edit', writes: true, enableRepoBrowse: false,
+        }],
+      };
+      setupBootstrapAttempt(snapshot);
+      mockCurrentProposalBinding.mockResolvedValueOnce({ revision: 3 });
+      await expect(getBootstrap('run-1', 'dispatch-current')).resolves.toMatchObject({
+        toolAllowlist: ['mcp'], disallowedTools: expect.arrayContaining(['shell', 'read', 'task']),
+        mcpServers: { 'product-intake': { url: expect.stringContaining('/tools/product-intake') } },
+      });
+      setupBootstrapAttempt({ ...snapshot, threadId: '10000000-0000-4000-8000-000000000099' });
+      await expect(getBootstrap('run-1', 'dispatch-current')).rejects.toThrow('Proposal context changed');
+      for (const binding of [null, { revision: 4 }]) {
+        setupBootstrapAttempt(snapshot);
+        mockCurrentProposalBinding.mockResolvedValueOnce(binding);
+        await expect(getBootstrap('run-1', 'dispatch-current')).rejects.toThrow('Proposal context changed');
+      }
+    });
 
     it('VT-10 (PBI-007 AC-0, TBI-008 DoD-0/1): interview attempt with frozen harness version 1 and product phase merges profile and derived disallowedTools', async () => {
       setupBootstrapAttempt({

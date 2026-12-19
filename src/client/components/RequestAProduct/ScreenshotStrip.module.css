@@ -1,0 +1,35 @@
+.strip {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.strip summary {
+  cursor: pointer;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 8px;
+  align-items: start;
+}
+
+.item p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+.thumb {
+  width: 96px;
+  height: auto;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+}

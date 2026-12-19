@@ -16,7 +16,7 @@ Run every command in **PowerShell** from the **repo root** unless a step says ot
    - An Apex role in the **Apex** project that shows **My Work**
 5. Clone and install:
    ```powershell
-   git clone https://github.com/ryamiller-amergis/Apex.git
+   git clone https://github.com/amergis-is/Apex.git
    cd Apex
    npm install
    ```

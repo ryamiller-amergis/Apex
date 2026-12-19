@@ -24,7 +24,7 @@ postgresql_backup_retention_days             = 7
 postgresql_azure_services_firewall_rule_name = "allow-azure-services"
 
 azure_redirect_url = "https://app-scrum-dev.azurewebsites.net/auth/callback"
-github_org         = "ryamiller-amergis"
+github_org         = "amergis-is"
 
 ai_runs_servicebus_namespace_name = "sbns-apex-ai-dev"
 ai_runs_background_queue_name     = "ai-runs-background"

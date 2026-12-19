@@ -165,7 +165,7 @@ describe('prototypeContextService', () => {
     it('loads the design-system skill from GitHub when skillProvider is github', async () => {
       mockResolveSkillConfig.mockResolvedValue({
         skillProvider: 'github',
-        skillRepo: 'ryamiller-amergis/Apex',
+        skillRepo: 'amergis-is/Apex',
         skillBranch: 'main',
         prototypeDesignSystemPath: 'design-system',
         screenInventoryPath: '.cursor/skills/design-system/apex-screens.md',
@@ -179,10 +179,10 @@ describe('prototypeContextService', () => {
       expect(ctx!.isProjectSpecific).toBe(true);
       expect(ctx!.designSystemMarkdown).toContain('# Apex Design System');
       expect(ctx!.extend?.provider).toBe('github');
-      expect(ctx!.extend?.repo).toBe('ryamiller-amergis/Apex');
+      expect(ctx!.extend?.repo).toBe('amergis-is/Apex');
       expect(mockGetSkillFile).toHaveBeenCalledWith(
         'Apex',
-        'ryamiller-amergis/Apex',
+        'amergis-is/Apex',
         '.agents/skills/design-system/SKILL.md',
         'main',
         'github',

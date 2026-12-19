@@ -54,6 +54,9 @@ const WORKFLOW_TO_CHAT_AREA: Readonly<Record<string, ChatAreaId>> = {
   designDocAssistant: 'design-doc-assistant',
   'ask-apex': 'ask-apex',
   ask_apex: 'ask-apex',
+  // Intake uses the Ask Apex side-panel timing reference. Its harness commands,
+  // permissions and CI timings remain scoped to the product-intake area.
+  'product-intake': 'ask-apex',
   'calendar-assistant': 'calendar-assistant',
   'calendar-work-item': 'calendar-assistant',
   calendarAssistant: 'calendar-assistant',
@@ -79,7 +82,7 @@ export function resolveChatAreaId(
 // ── FEAT-002 / TBI-006 shared harness contracts ───────────────────────────────
 
 /**
- * The 12 chat areas governed by the shared harness.
+ * The chat areas governed by the shared harness.
  * UI Lab screen generation is a visual background run, not a chat, and has no id.
  */
 export const HARNESS_AREA_IDS = [
@@ -96,6 +99,7 @@ export const HARNESS_AREA_IDS = [
   'build-intake',
   'standup-participant',
   'my-work-item',
+  'product-intake',
 ] as const;
 
 export type HarnessAreaId = (typeof HARNESS_AREA_IDS)[number];
@@ -132,6 +136,7 @@ export const HARNESS_COMPOSER_CAPABILITIES: Readonly<
   'build-intake': { modelPicker: true, modeOptions: null, linkedContext: null },
   'standup-participant': { modelPicker: true, modeOptions: null, linkedContext: null },
   'my-work-item': { modelPicker: true, modeOptions: null, linkedContext: null },
+  'product-intake': { modelPicker: true, modeOptions: null, linkedContext: null },
 };
 
 export const HARNESS_COMMAND_KINDS = [
@@ -182,6 +187,7 @@ export const HARNESS_CONTEXT_KINDS = [
   'build-intake',
   'work-item',
   'my-work-item',
+  'product-intake',
 ] as const;
 
 export type HarnessContextKind = (typeof HARNESS_CONTEXT_KINDS)[number];

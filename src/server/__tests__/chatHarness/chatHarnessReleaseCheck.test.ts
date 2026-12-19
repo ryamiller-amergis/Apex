@@ -209,7 +209,7 @@ describe('scripts/chat-harness-release-check (S11 / PBI-019 VT-33..VT-37)', () =
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('VT-33 / PBI-019 AC-0: passes with exitCode 0 when all 12 harness areas pass contracts, meet all 11 timing targets vs baseline, and prod targets pass', () => {
+  it('VT-33 / PBI-019 AC-0: passes with exitCode 0 when all harness areas pass contracts, meet all 11 timing targets vs baseline, and prod targets pass', () => {
     const { evaluateChatHarnessReleaseCheck, CI_TIMING_TARGETS } =
       loadReleaseCheckModule();
 
@@ -237,6 +237,19 @@ describe('scripts/chat-harness-release-check (S11 / PBI-019 VT-33..VT-37)', () =
     expect(result.report).toContain('<= 200 ms');
     expect(result.report).toContain('<= 2000 ms');
     expect(result.report).toContain('PASS');
+  });
+
+  it('compares intake against Ask Apex timings but still requires its own measured results', () => {
+    const { evaluateChatHarnessReleaseCheck } = loadReleaseCheckModule();
+    const ci = makePassingCiInput();
+    delete ci.areas['product-intake'];
+    const result = evaluateChatHarnessReleaseCheck({
+      baseline: loadCheckedInBaseline(),
+      ci,
+      production: makePassingProdInput(),
+    });
+    expect(result.report).toContain('product-intake (baseline=ask-apex)');
+    expect(result.failures.some((failure) => failure.area === 'product-intake' && failure.gate === 'ci')).toBe(true);
   });
 
   it('VT-34 / PBI-019 AC-1: fails with exitCode 1 and explicitly names area and missed timing target', () => {

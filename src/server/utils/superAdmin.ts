@@ -70,6 +70,15 @@ export function getSuperAdminEmails(env: AppEnvironment = getAppEnvironment()): 
   return SUPER_ADMIN_EMAILS_BY_ENV[env];
 }
 
+/** Platform Admin emails for this environment, lower-cased, including E2E-only grants. */
+export function listPlatformAdminEmails(env: AppEnvironment = getAppEnvironment()): string[] {
+  const emails = new Set(getSuperAdminEmails(env).map((e) => e.trim().toLowerCase()));
+  if (process.env.E2E_MODE === 'true') {
+    for (const email of e2eSuperAdminEmails) emails.add(email);
+  }
+  return [...emails];
+}
+
 export function isSuperAdminEmail(email: string, env: AppEnvironment = getAppEnvironment()): boolean {
   const lower = email.toLowerCase();
   if (process.env.E2E_MODE === 'true' && e2eSuperAdminEmails.has(lower)) {

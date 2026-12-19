@@ -21,6 +21,7 @@ export type AiFeature =
   | 'standup'
   | 'test-case'
   | 'feature-request'
+  | 'product-request'
   | 'ui-lab'
   | 'backlog-generate'
   | 'home-chat'

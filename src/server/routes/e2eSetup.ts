@@ -55,8 +55,10 @@ import type { BrainstormArtifactType } from '../../shared/types/brainstormArtifa
 import { buildDefaultSeedTelemetryRows } from '../../shared/utils/observabilityPoDigest';
 import { resetObservabilityPoDigestForTests } from '../services/observabilityPoDigestService';
 import { clearE2eSuperAdminEmails, grantE2eSuperAdminEmail } from '../utils/superAdmin';
+import e2eProductRequestRoutes, { resetE2eProductRequests } from './e2eProductRequests';
 
 const router = express.Router();
+router.use('/product-requests', e2eProductRequestRoutes);
 
 const E2E_PREFIX = '[E2E]';
 const E2E_ASSIGNED_BY = 'e2e-setup';
@@ -179,6 +181,7 @@ router.post('/reset', async (_req, res) => {
       .where(like(projectSkillSettings.friendlyName, `${E2E_PREFIX}%`));
 
     await db.delete(traceEvents).where(like(traceEvents.traceId, 'e2e0b5%'));
+    await resetE2eProductRequests();
     clearE2eSuperAdminEmails();
     resetObservabilityPoDigestForTests();
 

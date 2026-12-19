@@ -194,6 +194,7 @@ function reasonCodeFor(reason?: HarnessReceiptReason): string {
  * Decide whether a user may issue write commands on a harness thread.
  *
  * - Brainstorm: requires `threadAccess.access === 'owner'` AND `brainstorm:create`.
+ * - Product Intake: only the verified Platform Admin owner, independent of project roles.
  * - Every other area: requires `canWriteThread(userId, threadId)` AND `profile.permission`.
  */
 export async function canCommandThread(
@@ -203,6 +204,12 @@ export async function canCommandThread(
   deps?: CanCommandThreadDeps,
 ): Promise<boolean> {
   if (!userId || userId.trim().length === 0) return false;
+
+  const { thread } = threadAccess;
+  if (profile.area === 'product-intake' || thread.harnessArea === 'product-intake' || thread.kickoff.productIntake !== undefined) {
+    return profile.area === 'product-intake' && thread.harnessArea === profile.area && !!thread.kickoff.productIntake
+      && threadAccess.verifiedProductIntake === true && threadAccess.access === 'owner' && thread.userId === userId;
+  }
 
   const loadPermissions = deps?.getUserPermissions ?? defaultGetUserPermissions;
   const permissions = await loadPermissions(
@@ -492,6 +499,7 @@ export function createChatHarnessCommandHandler(
         ...(beforeResult?.brainstorm !== undefined
           ? { brainstorm: beforeResult.brainstorm }
           : {}),
+        ...(beforeResult?.productIntake ? { productIntake: beforeResult.productIntake } : {}),
         ...(beforeResult?.areaKeyContext !== undefined
           ? { areaKeyContext: beforeResult.areaKeyContext }
           : {}),
@@ -632,7 +640,7 @@ export function createChatHarnessCommandHandler(
 
       // Step 4: Resolve ADO tool grant for send / retry (writes no row when sign-in required)
       let toolGrantInput: DurableInteractiveToolGrantInput | undefined;
-      if (body.kind === 'send' || body.kind === 'retry') {
+      if (area !== 'product-intake' && (body.kind === 'send' || body.kind === 'retry')) {
         const requiresAdoToken =
           body.kind === 'send'
             ? sendRequiresAdoToken(area, thread, body)
@@ -765,6 +773,7 @@ export function createChatHarnessCommandHandler(
                 ...(beforeResult?.brainstorm !== undefined
                   ? { brainstorm: beforeResult.brainstorm }
                   : {}),
+                ...(beforeResult?.productIntake ? { productIntake: beforeResult.productIntake } : {}),
                 ...(beforeResult?.areaKeyContext !== undefined
                   ? { areaKeyContext: beforeResult.areaKeyContext }
                   : {}),
@@ -1113,6 +1122,7 @@ export function createChatHarnessCommandHandler(
                 ...(beforeRetry?.refreshedBrainstormArtifact
                   ? { refreshedBrainstormArtifact: beforeRetry.refreshedBrainstormArtifact }
                   : {}),
+                ...(beforeRetry?.productIntake ? { productIntake: beforeRetry.productIntake } : {}),
                 ...(toolGrantInput ? { toolGrant: toolGrantInput } : {}),
               });
             } catch (err) {

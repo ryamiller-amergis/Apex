@@ -92,6 +92,12 @@ describe('putMessageFeedback', () => {
     const ownedThread = { userId: 'user-1', kickoff: { project: 'proj-a' } };
     const bad = { surface: 'chat' as const, subjectId: threadId, rating: 'bad' as const, comment: 'Missed the point' };
 
+    it('keeps private proposal excerpts out of project feedback', async () => {
+      mockSelectResults.push([{ ...ownedThread, kickoff: { project: 'proj-a', productIntake: { requestId: 'r' } } }]);
+      await expectError(putMessageFeedback('proj-a', 'user-1', messageId, bad), 404, 'SUBJECT_NOT_FOUND');
+      expect(mockValues).not.toHaveBeenCalled();
+    });
+
     it('saves the owner’s rating with its comment', async () => {
       mockSelectResults.push([ownedThread], [agentMessage]);
       mockReturning.mockResolvedValue([{

@@ -77,7 +77,7 @@ export function createChatHarnessRouter(
         return res.status(404).json({ error: 'Thread not found' });
       }
 
-      const requestAdoToken = await getAdoToken(req).catch(() => null);
+      const requestAdoToken = access.verifiedProductIntake ? null : await getAdoToken(req).catch(() => null);
       const receipt = await handler.handle({
         userId,
         threadId,
@@ -119,6 +119,7 @@ export function createChatHarnessRouter(
       }
 
       const { thread } = access;
+      if (access.verifiedProductIntake) res.setHeader('Cache-Control', 'private, no-store');
       const area = inferHarnessAreaFromThread(thread);
       const [pendingCommands, latestSummary, canWrite] = await Promise.all([
         listPending(threadId),

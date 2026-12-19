@@ -484,4 +484,36 @@ export const SeedApi = {
   }> {
     return post(request, '/seed/observability-telemetry', opts ?? {});
   },
+
+  /** Request a Product: make a persona a Platform Admin for this E2E server run. */
+  async grantProductRequestAdmin(request: APIRequestContext, email: string): Promise<void> {
+    await post(request, '/product-requests/grant-admin', { email });
+  },
+
+  /** Request a Product: finish the open evaluation run, standing in for the V2 worker. */
+  async completeProductRequestEvaluation(
+    request: APIRequestContext,
+    requestId: string,
+    fixture: 'build' | 'no-new-project' | 'decline' | 'clarification' | 'invalid' | 'run-failed',
+  ): Promise<void> {
+    await post(request, '/product-requests/evaluation-result', { requestId, fixture });
+  },
+
+  /** Request a Product: finish the open AI edit with the deterministic suggestion. */
+  async completeProductRequestSuggestion(request: APIRequestContext, requestId: string): Promise<void> {
+    await post(request, '/product-requests/suggestion-result', { requestId });
+  },
+
+  /** Request a Product: configure the in-memory Azure DevOps adapter. */
+  async setProductRequestAdo(
+    request: APIRequestContext,
+    controls: { unresolvedEmails?: string[]; failMemberOnce?: string[]; createOutcome?: 'ok' | 'unknown-after-create' | 'fail' },
+  ): Promise<void> {
+    await post(request, '/product-requests/ado', controls);
+  },
+
+  async productRequestAdoCalls(request: APIRequestContext): Promise<{ create: number; addMember: number }> {
+    const res = await request.get(`${E2E_API}/product-requests/ado/calls`);
+    return res.json() as Promise<{ create: number; addMember: number }>;
+  },
 };

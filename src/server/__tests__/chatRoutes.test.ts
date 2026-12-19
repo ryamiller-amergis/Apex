@@ -601,6 +601,16 @@ describe('POST /api/chat/threads', () => {
     jest.clearAllMocks();
   });
 
+  it.each([
+    { harnessArea: ' product-intake ' },
+    { harnessArea: ['product-intake'] },
+    { harnessArea: 'agent-home', productIntake: { requestId: 'r', evaluationId: null } },
+  ])('rejects forged Product Intake threads before creation (%#)', async ({ harnessArea, ...fields }) => {
+    await request(buildApp()).post('/api/chat/threads')
+      .send({ harnessArea, kickoff: { project: 'Apex', repo: 'repo', ...fields } }).expect(400);
+    expect(mockChatService.createThread).not.toHaveBeenCalled();
+  });
+
   it('returns 400 when kickoff.project is missing', async () => {
     const res = await request(buildApp())
       .post('/api/chat/threads')

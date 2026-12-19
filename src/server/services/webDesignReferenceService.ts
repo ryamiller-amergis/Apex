@@ -40,7 +40,7 @@ function cacheKey(featureName: string, designSystemName: string): string {
   return crypto.createHash('sha256').update(`${featureName}::${designSystemName}`).digest('hex').slice(0, 16);
 }
 
-async function callTavily(query: string, apiKey: string): Promise<TavilyResult[]> {
+export async function callTavily(query: string, apiKey: string): Promise<TavilyResult[]> {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify({
       query,

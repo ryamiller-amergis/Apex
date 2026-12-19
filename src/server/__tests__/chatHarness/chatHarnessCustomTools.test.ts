@@ -208,6 +208,18 @@ describe('W3-B / S8 — Custom tools through the tool proxy (TBI-012, PBI-009)',
           writes: true,
         },
         {
+          area: 'product-intake',
+          toolName: 'propose_product_edit',
+          proxyTarget: 'product-intake/propose-edit',
+          writes: true,
+        },
+        {
+          area: 'product-intake',
+          toolName: 'render_product_canvas',
+          proxyTarget: 'product-intake/render-canvas',
+          writes: false,
+        },
+        {
           area: 'cab-release',
           toolName: 'cab-request',
           proxyTarget: 'cab-release/propose-request',
@@ -710,8 +722,8 @@ describe('W3-B / S8 — Custom tools through the tool proxy (TBI-012, PBI-009)',
   });
 
   describe('VT-31 / TBI-012 DoD-3 / BR-001 — Auto-review never approves any write tool', () => {
-    it('enforces ask mode and autoReview: false for every write tool across all 13 AREA_PROFILES', () => {
-      expect(AREA_PROFILES.size).toBe(13);
+    it('enforces ask mode and autoReview: false for every write tool across all AREA_PROFILES', () => {
+      expect(AREA_PROFILES.size).toBe(HARNESS_AREA_IDS.length);
       let totalWriteTools = 0;
 
       for (const areaId of HARNESS_AREA_IDS) {

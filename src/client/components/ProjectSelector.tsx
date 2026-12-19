@@ -27,6 +27,8 @@ interface ProjectSelectorProps {
   onSelect: (project: string) => void;
   isSuperAdmin?: boolean;
   onOpenPlatformAdmin?: () => void;
+  /** Request a Product needs no project, so it is offered before a project is chosen. */
+  onOpenRequestAProduct?: () => void;
   hasUnreadChangelog?: boolean;
   showChangelogOnLogin?: boolean;
   showChangelog?: boolean;
@@ -45,6 +47,7 @@ export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
   onSelect,
   isSuperAdmin = false,
   onOpenPlatformAdmin,
+  onOpenRequestAProduct,
   hasUnreadChangelog,
   onSetShowChangelog,
   onMarkChangelogAsRead,
@@ -91,6 +94,16 @@ export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
               {...{ 'data-testid': 'project-selector-platform-admin' }}
             >
               Platform Admin
+            </button>
+          )}
+          {onOpenRequestAProduct && (
+            <button
+              type="button"
+              className={styles.requestAccessButton}
+              onClick={onOpenRequestAProduct}
+              {...{ 'data-testid': 'project-selector-request-a-product' }}
+            >
+              Request a Product
             </button>
           )}
           {!isSuperAdmin && (

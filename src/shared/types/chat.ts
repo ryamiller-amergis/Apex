@@ -110,6 +110,8 @@ export interface ChatThreadKickoff {
   calendarAssistantSessionId?: string;
   /** My Work item chat: the row this thread is about. Set server-side only. */
   myWorkItem?: import('./devWorkbench').MyWorkItemChatRef;
+  /** Server-only binding. A new evaluation isolates prior file evidence and chat history. */
+  productIntake?: { requestId: string; evaluationId: string | null };
   /** QA Lab Ask Apex: the one ADO test suite this thread may change */
   qaLabSuiteId?: string;
   /** Server-set: the thread backs an Ask Apex panel session and stays out of Home history. */

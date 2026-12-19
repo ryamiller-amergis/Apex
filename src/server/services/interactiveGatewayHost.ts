@@ -144,7 +144,7 @@ export function mountInteractiveGateway(
                 }
               }),
             onCommand: async (body) => {
-              const requestAdoToken = await getAdoTokenForUser(
+              const requestAdoToken = access.verifiedProductIntake ? null : await getAdoTokenForUser(
                 req as unknown as Request,
               ).catch(() => null);
               return chatHarnessCommandHandler.handle({

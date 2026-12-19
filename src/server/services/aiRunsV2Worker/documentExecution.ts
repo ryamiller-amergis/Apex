@@ -8,6 +8,7 @@ import {
   documentWorkflowResultFile,
   isAiRunV2DocumentSpecification,
   OBSERVABILITY_PO_DIGEST_RESULT_FILE,
+  PRODUCT_REQUEST_RESULT_FILE,
   SKILL_LEARNING_RESULT_FILE,
   type AiRunV2DocumentSpecification,
 } from '../../../shared/types/aiRunV2DocumentSpec';
@@ -124,6 +125,8 @@ function isExpectedOutputPath(
       return segments.length === 1 && name === SKILL_LEARNING_RESULT_FILE;
     case 'observability-po-digest':
       return segments.length === 1 && name === OBSERVABILITY_PO_DIGEST_RESULT_FILE;
+    case 'product-request':
+      return segments.length === 1 && name === PRODUCT_REQUEST_RESULT_FILE;
     default: {
       const unhandled: never = workflowClass;
       throw new Error(`Unsupported document workflow: ${String(unhandled)}`);
@@ -242,6 +245,11 @@ function assertExpectedOutputSet(
     case 'observability-po-digest':
       if (names.length !== 1 || names[0] !== OBSERVABILITY_PO_DIGEST_RESULT_FILE) {
         throw new Error(`Document workflow did not produce ${OBSERVABILITY_PO_DIGEST_RESULT_FILE}`);
+      }
+      return;
+    case 'product-request':
+      if (names.length !== 1 || names[0] !== PRODUCT_REQUEST_RESULT_FILE) {
+        throw new Error(`Document workflow did not produce ${PRODUCT_REQUEST_RESULT_FILE}`);
       }
       return;
     default: {

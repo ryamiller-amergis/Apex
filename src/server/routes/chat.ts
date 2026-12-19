@@ -288,7 +288,8 @@ function errorStatus(err: unknown, fallback = 500): number {
  */
 async function requireThreadRead(req: Request, res: Response, next: NextFunction): Promise<void> {
   const result = await resolveThreadAccess(getUserId(req), req.params.id);
-  if (!result) {
+  // Private proposals use the harness snapshot; never expose them through Home or document routes.
+  if (!result || result.verifiedProductIntake) {
     res.status(404).json({ error: 'Thread not found' });
     return;
   }
@@ -421,6 +422,12 @@ router.post('/threads', async (req: Request, res: Response) => {
 
   if (!body.kickoff?.project) return res.status(400).json({ error: 'kickoff.project is required' });
   if (!body.kickoff?.repo) return res.status(400).json({ error: 'kickoff.repo is required' });
+  if (body.harnessArea != null && typeof body.harnessArea !== 'string') {
+    return res.status(400).json({ error: 'Invalid harness area.' });
+  }
+  if (body.kickoff.productIntake !== undefined || body.harnessArea?.trim() === 'product-intake') {
+    return res.status(400).json({ error: 'Open this chat from Product Intake.' });
+  }
 
   try {
     const userId = getUserId(req);

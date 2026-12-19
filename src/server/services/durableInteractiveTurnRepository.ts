@@ -113,6 +113,7 @@ export type RetryDurableInteractiveRunInput = Readonly<{
   refreshedToolGrant: FrozenInteractiveToolGrant | null;
   refreshedDeadlines: InteractiveDeadlinePolicy;
   refreshedBrainstormArtifact?: FrozenBrainstormArtifact;
+  refreshedProposal?: Pick<DurableInteractiveTurnSpecification, 'currentPrompt' | 'recreationPrompt' | 'harness' | 'mcpServers'>;
 }>;
 
 export type RetryDurableInteractiveRunResult =
@@ -223,9 +224,14 @@ export function cloneSpecificationForRetry(
   refreshedToolGrant: FrozenInteractiveToolGrant | null,
   refreshedDeadlines: InteractiveDeadlinePolicy,
   refreshedBrainstormArtifact?: FrozenBrainstormArtifact,
+  refreshedProposal?: RetryDurableInteractiveRunInput['refreshedProposal'],
 ): DurableInteractiveTurnSpecification {
+  if (previous.harness?.area === 'product-intake' && refreshedProposal?.harness?.area !== 'product-intake') {
+    throw new Error('A proposal retry requires current draft context.');
+  }
   return {
     ...previous,
+    ...(previous.harness?.area === 'product-intake' ? refreshedProposal : {}),
     toolGrant: refreshedToolGrant,
     deadlines: refreshedDeadlines,
     ...(previous.brainstorm && refreshedBrainstormArtifact
@@ -818,6 +824,7 @@ export function createDurableInteractiveTurnRepository(options?: {
           input.refreshedToolGrant,
           input.refreshedDeadlines,
           input.refreshedBrainstormArtifact,
+          input.refreshedProposal,
         );
 
         await executor.execute(sql`

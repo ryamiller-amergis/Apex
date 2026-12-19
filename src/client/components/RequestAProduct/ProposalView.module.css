@@ -1,0 +1,365 @@
+.document {
+  container-type: inline-size;
+  max-width: 990px;
+  margin: 16px auto;
+  color: var(--text-primary);
+  font-size: 0.925rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.document :is(h2, h3, p, dl, dd) {
+  margin: 0;
+}
+
+.document h2 {
+  margin-block: 4px 8px;
+  font-size: clamp(1.325rem, 3.6cqi, 1.65rem);
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.document h3 {
+  font-size: 1.075rem;
+  letter-spacing: -0.015em;
+}
+
+.document p {
+  white-space: pre-line;
+}
+
+.lead {
+  font-size: 1rem;
+  max-width: 78ch;
+}
+
+.document small,
+.document dt,
+.document .caption {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.81rem;
+  line-height: 1.45;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+.eyebrow,
+.comparison thead {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.summary .eyebrow,
+.document [data-changed] .eyebrow {
+  color: var(--accent-color);
+}
+
+.document [data-changed] {
+  border-inline-start: 3px solid var(--accent-color);
+  padding-inline-start: 12px;
+}
+
+.split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.document :is(button, summary):focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.document .link,
+.period button,
+.comparison button,
+.flow button,
+.timeline button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.document .link,
+.notes > summary {
+  padding-block: 6px;
+  font-size: 0.84rem;
+  font-weight: 550;
+  color: var(--accent-color);
+  cursor: pointer;
+}
+
+.document .link:hover,
+.notes > summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.notes {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.notes p {
+  margin-bottom: 8px;
+}
+
+.facts,
+.columns,
+.numbers,
+.flow,
+.timeline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 12px;
+}
+
+.document .facts,
+.columns {
+  margin-block: 8px;
+}
+
+.facts dd {
+  font-weight: 600;
+}
+
+.outcome,
+.estimates,
+.summary + .options {
+  margin-top: 8px;
+}
+
+.document .numbers {
+  margin: 4px 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding-block: 16px;
+  border-block: 1px solid var(--border-color-light);
+}
+
+.numbers > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.numbers dd {
+  font-size: clamp(1rem, 2.35cqi, 1.25rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
+}
+
+.numbers > :first-child dd {
+  color: var(--accent-color);
+}
+
+.numbers .unpriced,
+.numbers .notes > summary {
+  padding-block: 0;
+  font-size: 0.84rem;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.numbers .unpriced {
+  color: var(--text-secondary);
+}
+
+.decision {
+  margin-block: 12px;
+  background: var(--bg-tertiary);
+  padding: 12px 16px;
+  border-radius: 8px;
+}
+
+.decision > strong {
+  display: block;
+  margin-block: 4px;
+  font-size: 1rem;
+}
+
+.decision > small,
+.inspector small {
+  margin-top: 4px;
+}
+
+.decision + .options,
+.approach,
+.phases,
+.scope,
+.risks {
+  margin-top: 24px;
+}
+
+.scope + .risks {
+  margin-top: 0;
+}
+
+.scope,
+.risks {
+  padding-block: 4px;
+  border-top: 1px solid var(--border-color-light);
+}
+
+.period {
+  display: flex;
+  gap: 4px;
+}
+
+.period button {
+  border: 1px solid var(--border-color);
+  border-radius: 20px;
+  padding: 4px 12px;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.period button:hover,
+.flow button:hover,
+.timeline button:hover,
+.comparison tbody tr:hover,
+.comparison [data-selected] {
+  background: var(--bg-tertiary);
+}
+
+.document :is(.period, .flow, .timeline) button[aria-pressed='true'] {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
+  background: var(--bg-tertiary);
+}
+
+.comparison {
+  width: 100%;
+  margin-block: 8px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.comparison th,
+.comparison td {
+  padding: 12px 8px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.comparison th:nth-child(-n + 2) {
+  width: 28%;
+}
+
+.comparison tr {
+  border-bottom: 1px solid var(--border-color-light);
+  position: relative;
+}
+
+/* The native button is the single keyboard and pointer target for the whole row. */
+.comparison button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.comparison [data-selected] small,
+.comparison button:hover {
+  color: var(--accent-color);
+}
+
+.track {
+  margin-top: 6px;
+  display: flex;
+  height: 5px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--border-color);
+}
+
+.track > span {
+  background: var(--text-secondary);
+}
+
+[data-selected] .track > span {
+  background: var(--accent-color);
+}
+
+.track > span + span {
+  opacity: 0.4;
+}
+
+.inspector > div {
+  padding-block: 12px;
+  font-size: 0.875rem;
+}
+
+.flow,
+.timeline {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+  margin-block: 12px;
+  gap: 8px;
+}
+
+.flow button {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.timeline button {
+  border-top: 3px solid var(--border-color);
+  padding: 8px;
+}
+
+.explanation {
+  min-height: 1.5em;
+}
+
+@container (max-width: 630px) {
+  .document .numbers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .comparison,
+  .comparison thead,
+  .comparison tbody {
+    display: block;
+  }
+
+  .comparison tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    padding-block: 8px;
+  }
+
+  .comparison th:nth-child(-n + 2) {
+    width: auto;
+  }
+
+  .comparison th,
+  .comparison td {
+    padding: 4px 8px;
+  }
+
+  .comparison thead th:last-child {
+    display: none;
+  }
+
+  .comparison td:last-child {
+    grid-column: 1 / -1;
+  }
+}

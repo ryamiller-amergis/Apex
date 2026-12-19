@@ -188,6 +188,8 @@ describe('searchThreads', () => {
     const text = sqlText((db.execute as jest.Mock).mock.calls[0][0]);
     expect(text).toMatch(/flagged = true/);
     expect(text).toMatch(/kickoff->>'project'/);
+    expect(text).toContain("t.harness_area IS DISTINCT FROM 'product-intake'");
+    expect(text).toContain("t.kickoff->'productIntake' IS NULL");
   });
 
   it('DoD-4 / VT-05 / BR-001: scopes query to caller userId', async () => {

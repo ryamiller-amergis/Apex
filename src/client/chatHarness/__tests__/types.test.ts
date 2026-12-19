@@ -11,8 +11,9 @@ import {
 } from '../testFixtures';
 
 describe('S1 chatHarness types and receipt formatter', () => {
-  it('supports all 13 governed harness areas (excluding ui-lab)', () => {
-    expect(HARNESS_AREA_IDS).toHaveLength(13);
+  it('includes private product intake chat but not ui-lab', () => {
+    expect(HARNESS_AREA_IDS).toHaveLength(14);
+    expect(HARNESS_AREA_IDS).toContain('product-intake');
     expect(HARNESS_AREA_IDS).not.toContain('ui-lab');
   });
 

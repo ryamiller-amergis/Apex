@@ -19,6 +19,9 @@ import {
   BRAINSTORM_UPDATE_ARTIFACT_TOOL,
 } from '../../../shared/types/brainstormArtifact';
 import { isSdkToolName } from '../cursorToolNames';
+import { canvasSchema } from '../productRequest/canvasContract';
+import { PROPOSAL_EDIT_SCHEMA } from '../productRequest/proposalContract';
+import { DECISION_LAYOUT_PROMPT } from '../../../shared/types/intakeDecisionPreview';
 
 /**
  * Environment variables that must be removed from any agent process when
@@ -683,6 +686,42 @@ const DEFAULT_AREA_PROFILES: ReadonlyArray<AreaProfile> = [
     customTools: [],
     writeConfirmation: [],
     safety: SAFETY_READ_ONLY,
+    recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
+    rating: MESSAGE_FEEDBACK_RATING,
+  },
+  {
+    area: 'product-intake',
+    version: 1,
+    workflowClass: 'assistant',
+    permission: 'chat:create',
+    settingsLane: 'agent_home',
+    requiresSkill: false,
+    contextKinds: ['product-intake'],
+    toolAllowlist: ['mcp'],
+    disallowedTools: [...NO_REPO_DISALLOWED_TOOLS, 'task'],
+    customTools: [{
+      name: 'propose_product_edit',
+      description: 'Update the admin\'s saved working draft and decision canvas. The requester does not see it until the admin sends it. Supply a short instruction summarizing the edit and only changed proposal fields in changes. Each supplied field replaces the entire field, including lists. Omit unchanged fields.',
+      inputSchema: PROPOSAL_EDIT_SCHEMA,
+      writes: true,
+      proxyTarget: 'product-intake/propose-edit',
+    }, {
+      name: 'render_product_canvas',
+      description: `Update the open private decision canvas with a complete proposed solution or comparison. Use this for changes to a preliminary assessment, even before a draft exists. Does not modify a saved draft or send anything.
+Use privateCanvas.inputs as the baseline when present. Supply a recommendation, reason, owner, action and success check. Put the preferred option first among 1–4 options. Cite only supplied P and W IDs.
+Supply quantities and exact rate quotes from intake, assumptions, P or W sources. Never supply totals. Use charges: [] when unpriced.
+Set missingSetup and missingRecurring for unsupported costs. Keep the payload under 40,000 characters. ${DECISION_LAYOUT_PROMPT}`,
+      inputSchema: canvasSchema,
+      writes: false,
+      proxyTarget: 'product-intake/render-canvas',
+    }],
+    writeConfirmation: [{
+      tool: 'propose_product_edit',
+      writes: true,
+      mode: 'ask',
+      confirmEndpoint: 'POST /api/product-requests/admin/:id/suggestions/:suggestionId/apply',
+    }],
+    safety: SAFETY_NO_REPO,
     recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
     rating: MESSAGE_FEEDBACK_RATING,
   },

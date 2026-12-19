@@ -83,6 +83,65 @@ interface AppHeaderProps {
   onOpenAgentChat?: () => void;
 }
 
+type AppHeaderBarProps = Pick<AppHeaderProps,
+  'can' | 'theme' | 'user' | 'hasUnreadChangelog' | 'onOpenChangelog' | 'onThemeChange' | 'onLogout' | 'selectedProject'
+> & {
+  onBrandClick: () => void;
+  brandLabel: string;
+  brandTitle: string;
+  navigationControl?: React.ReactNode;
+  projectControls?: React.ReactNode;
+  children?: React.ReactNode;
+};
+
+/** Shared header for project workspaces and pages that do not use a project. */
+export function AppHeaderBar({
+  can, theme, user, hasUnreadChangelog, onOpenChangelog, onThemeChange, onLogout,
+  selectedProject, onBrandClick, brandLabel, brandTitle, navigationControl, projectControls, children,
+}: AppHeaderBarProps) {
+  return (
+    <header className="app-header">
+      <div className="header-main">
+        <button
+          className="app-brand"
+          onClick={onBrandClick}
+          type="button"
+          aria-label={brandLabel}
+          title={brandTitle}
+          data-testid="app-header-brand"
+        >
+          <BrandLogo variant="mark" className="app-brand-mark" beta={IS_BETA_RELEASE} />
+          <span className="app-brand-text">
+            <span>Apex</span>
+            {selectedProject && (
+              <>
+                <span className="app-brand-separator" aria-hidden="true">·</span>
+                <span className="app-brand-project">{selectedProject}</span>
+              </>
+            )}
+            {IS_BETA_RELEASE && <span className="app-brand-beta">BETA</span>}
+          </span>
+        </button>
+        {navigationControl}
+      </div>
+      <div className="header-controls">
+        {projectControls}
+        {can('notifications:view') && <NotificationBell />}
+        {/* data-testid-exempt — UserMenu owns its menu ids */}
+        <UserMenu
+          onOpenChangelog={onOpenChangelog}
+          onThemeChange={onThemeChange}
+          onLogout={onLogout}
+          theme={theme}
+          user={user}
+          hasUnreadChangelog={hasUnreadChangelog}
+        />
+      </div>
+      {children}
+    </header>
+  );
+}
+
 export const AppHeader: React.FC<AppHeaderProps> = ({
   currentView,
   theme,
@@ -237,93 +296,70 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   };
 
   return (
-    <div className="app-header">
-      <div className="header-main">
+    <AppHeaderBar
+      can={can}
+      theme={theme}
+      user={user}
+      hasUnreadChangelog={hasUnreadChangelog}
+      onOpenChangelog={onOpenChangelog}
+      onThemeChange={onThemeChange}
+      onLogout={onLogout}
+      selectedProject={hideProjectChrome ? undefined : selectedProject}
+      onBrandClick={hideProjectChrome ? onNavigateHome : (onNavigateProjects ?? onNavigateHome)}
+      brandLabel={
+        hideProjectChrome
+          ? 'Apex home'
+          : selectedProject
+            ? `Select an Apex project (current: ${selectedProject})`
+            : 'Select an Apex project'
+      }
+      brandTitle={hideProjectChrome ? 'Apex' : 'Select project'}
+      navigationControl={isMobile && (
         <button
-          className="app-brand"
-          onClick={hideProjectChrome ? onNavigateHome : (onNavigateProjects ?? onNavigateHome)}
+          className={styles['hamburger-btn']}
+          onClick={() => setMenuOpen(true)}
           type="button"
-          aria-label={
-            hideProjectChrome
-              ? 'Apex home'
-              : selectedProject
-                ? `Select an Apex project (current: ${selectedProject})`
-                : 'Select an Apex project'
-          }
-          title={hideProjectChrome ? 'Apex' : 'Select project'}
-          {...{ 'data-testid': 'app-header-brand' }}
+          aria-label="Open navigation menu"
+          aria-expanded={menuOpen}
+          {...{ 'data-testid': 'app-header-hamburger' }}
         >
-          <BrandLogo variant="mark" className="app-brand-mark" beta={IS_BETA_RELEASE} />
-          <span className="app-brand-text">
-            <span>Apex</span>
-            {!hideProjectChrome && selectedProject && (
-              <>
-                <span className="app-brand-separator" aria-hidden="true">
-                  ·
-                </span>
-                <span className="app-brand-project">{selectedProject}</span>
-              </>
-            )}
-            {IS_BETA_RELEASE && <span className="app-brand-beta">BETA</span>}
+          <span className={styles['hamburger-icon']} aria-hidden="true">
+            <span />
+            <span />
+            <span />
           </span>
         </button>
-
-        {isMobile && (
-          <button
-            className={styles['hamburger-btn']}
-            onClick={() => setMenuOpen(true)}
-            type="button"
-            aria-label="Open navigation menu"
-            aria-expanded={menuOpen}
-            {...{ 'data-testid': 'app-header-hamburger' }}
-          >
-            <span className={styles['hamburger-icon']} aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </span>
-          </button>
-        )}
-      </div>
-
-      <div className="header-controls">
-        {!hideProjectChrome && repoConfigs.length > 1 && onChangeSkillSettings && (
-          <div className={styles['repo-switcher-group']}>
-            <span className={styles['repo-switcher-label']}>Repo Project -</span>
-            <select
-              className={styles['repo-switcher']}
-              value={selectedSkillSettingsId ?? ''}
-              onChange={(e) => onChangeSkillSettings(e.target.value)}
-              {...{ 'data-testid': 'app-header-repo-switcher' }}
-            >
-              {sortByLabel(repoConfigs, (cfg) => cfg.friendlyName).map((cfg) => (
-                <option key={cfg.id} value={cfg.id}>
-                  {cfg.friendlyName}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <QuickLinksMenu
-          project={selectedProject}
-          hidden={hideProjectChrome}
-          canManage={can('quick-links:manage')}
-          canOpenSettings={can('quick-links:manage') && can('admin:roles')}
-          canAddPersonal={can('quick-links:personal')}
-          data-testid="app-header-quick-links"
-        />
-        {can('notifications:view') && <NotificationBell />}
-        {/* data-testid-exempt — pre-existing UserMenu; FEAT-006 Help lives on Apex Fab */}
-        <UserMenu
-          onOpenChangelog={onOpenChangelog}
-          onThemeChange={onThemeChange}
-          onLogout={onLogout}
-          theme={theme}
-          user={user}
-          hasUnreadChangelog={hasUnreadChangelog}
-        />
-      </div>
-
+      )}
+      projectControls={(
+        <>
+          {!hideProjectChrome && repoConfigs.length > 1 && onChangeSkillSettings && (
+            <div className={styles['repo-switcher-group']}>
+              <span className={styles['repo-switcher-label']}>Repo Project -</span>
+              <select
+                className={styles['repo-switcher']}
+                value={selectedSkillSettingsId ?? ''}
+                onChange={(e) => onChangeSkillSettings(e.target.value)}
+                {...{ 'data-testid': 'app-header-repo-switcher' }}
+              >
+                {sortByLabel(repoConfigs, (cfg) => cfg.friendlyName).map((cfg) => (
+                  <option key={cfg.id} value={cfg.id}>
+                    {cfg.friendlyName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <QuickLinksMenu
+            project={selectedProject}
+            hidden={hideProjectChrome}
+            canManage={can('quick-links:manage')}
+            canOpenSettings={can('quick-links:manage') && can('admin:roles')}
+            canAddPersonal={can('quick-links:personal')}
+            data-testid="app-header-quick-links"
+          />
+        </>
+      )}
+    >
       {isMobile && (
         <>
           <div
@@ -382,6 +418,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           onClose={() => setWorkItemType(null)}
         />
       )}
-    </div>
+    </AppHeaderBar>
   );
 };

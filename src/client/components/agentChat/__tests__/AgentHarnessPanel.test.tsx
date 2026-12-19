@@ -573,9 +573,26 @@ describe('AgentHarnessPanel — VT-43 all 12 harness areas preserve existing dat
         'my-work-item-chat-stop-btn',
       ],
     },
+    {
+      area: 'product-intake',
+      testIdPrefix: 'product-intake-chat',
+      testIds: { composer: 'suggestion-form', composerInput: 'proposal-chat-input', composerSend: 'proposal-chat-send' },
+      expectedIdleTestIds: [
+        'product-intake-chat-harness-panel',
+        'product-intake-chat-transcript',
+        'suggestion-form',
+        'proposal-chat-input',
+        'proposal-chat-send',
+      ],
+      expectedRunningTestIds: [
+        'product-intake-chat-streaming',
+        'product-intake-chat-agent-progress',
+        'product-intake-chat-stop-btn',
+      ],
+    },
   ];
 
-  it('covers all 12 HARNESS_AREA_IDS exhaustively', () => {
+  it('covers all HARNESS_AREA_IDS exhaustively', () => {
     expect(AREA_ROWS.map((r) => r.area)).toEqual([...HARNESS_AREA_IDS]);
   });
 

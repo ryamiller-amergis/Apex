@@ -18,6 +18,8 @@ import type {
 } from '../../../shared/types/durableInteractiveTurn';
 import type { ResolvedAreaProfile } from './areaProfileResolver';
 
+export type ProposalTurnContext = Readonly<{ revision: number; context: string }>;
+
 export interface HarnessBeforeSendContext {
   readonly area: HarnessAreaId;
   readonly threadId: string;
@@ -43,6 +45,7 @@ export type HarnessBeforeSendResult =
       readonly modelOverride?: string;
       readonly hidden?: boolean;
       readonly internalContext?: string;
+      readonly productIntake?: ProposalTurnContext;
       readonly brainstorm?: FrozenBrainstormTurn;
       readonly areaKeyContext?: string | null;
       /** Best-effort rollback callback invoked if durable turn admission throws. */
@@ -76,6 +79,7 @@ export type HarnessBeforeRetryResult =
   | {
       readonly rejectReason?: undefined;
       readonly refreshedBrainstormArtifact?: FrozenBrainstormArtifact;
+      readonly productIntake?: ProposalTurnContext;
       /** Best-effort rollback callback invoked if durable turn retry throws. */
       readonly onRetryFailed?: (error: unknown) => Promise<void> | void;
     };

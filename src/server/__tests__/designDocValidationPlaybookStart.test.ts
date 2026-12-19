@@ -149,7 +149,7 @@ describe('FEAT-014 owner start path', () => {
     getThread.mockResolvedValue({ id: 'thread-1', status: 'closed' });
     resolveSkillConfig.mockResolvedValue({
       id: 'settings-1',
-      skillRepo: 'ryamiller-amergis/Apex',
+      skillRepo: 'amergis-is/Apex',
       skillProvider: 'github',
       designDocValidationSkillPath: '/.cursor/skills/design-doc-validation/SKILL.md',
     });

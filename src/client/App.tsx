@@ -12,7 +12,7 @@ import { Login } from './components/Login';
 import { DevEnvAccessDenied } from './components/DevEnvAccessDenied';
 import { ViewErrorFallback } from './components/ViewErrorFallback';
 import { ViewSkeleton } from './components/ViewSkeleton';
-import { AppHeader } from './components/AppHeader';
+import { AppHeader, AppHeaderBar } from './components/AppHeader';
 import { AppSidebar } from './components/AppSidebar';
 import { PlanningTabs, type PlanningTab } from './components/PlanningTabs';
 import { ApexLoader } from './components/ApexLoader';
@@ -90,6 +90,7 @@ const StandupCeremonyView = lazy(() => import('./components/StandupCeremonyView'
 const StandupManageView = lazy(() => import('./components/StandupManageView'));
 const StandupSummaryView = lazy(() => import('./components/StandupSummaryView'));
 const FeatureRequestsView = lazy(() => import('./components/FeatureRequestsView'));
+const RequestAProductRoutes = lazy(() => import('./components/RequestAProduct/RequestAProductRoutes').then(m => ({ default: m.RequestAProductRoutes })));
 const ApexWorkBoardView = lazy(() => import('./components/ApexWorkBoardView').then(m => ({ default: m.ApexWorkBoardView })));
 const UiLabView = lazy(() => import('./components/UiLabView').then(m => ({ default: m.UiLabView })));
 const QaLabView = lazy(() => import('./components/QaLabView').then(m => ({ default: m.QaLabView })));
@@ -198,7 +199,7 @@ function App() {
   }, []);
   const { data: activeThread = null, isFetching: isFetchingActiveThread } = useChatThread(activeThreadId);
 
-  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'not-found';
+  type CurrentView = 'project-selector' | 'platform-admin' | 'home' | 'calendar' | 'planning' | 'cloudcost' | 'backlog' | 'adr' | 'notifications' | 'profile' | 'admin' | 'my-work' | 'standup' | 'standup-manage' | 'standup-summary' | 'feature-requests' | 'request-a-product' | 'ui-lab' | 'qa-lab' | 'ai-cost' | 'design-module' | 'playbooks' | 'skill-library' | 'diagrams' | 'work-board' | 'builds' | 'mcp-servers' | 'brainstorm' | 'prod-support' | 'not-found';
   const currentView: CurrentView =
     location.pathname === '/'
       ? 'project-selector'
@@ -232,6 +233,8 @@ function App() {
                     ? 'standup'
                     : location.pathname === '/feature-requests'
                     ? 'feature-requests'
+                    : location.pathname === '/request-a-product' || location.pathname.startsWith('/request-a-product/')
+                    ? 'request-a-product'
                     : location.pathname.startsWith('/ui-lab')
                     ? 'ui-lab'
                     : location.pathname === '/qa-lab'
@@ -466,42 +469,39 @@ function App() {
     : null;
   const { data: uiLabSharedDesigns, isLoading: uiLabSharesLoading } = useUiLabSharedDesigns(uiLabSharesProject);
   const hasUiLabShares = (uiLabSharedDesigns?.length ?? 0) > 0;
+  const restrictedLandingPath = isRestricted ? resolveAccessibleRoute({
+    canAccessHome: false,
+    can,
+    isSuperAdmin,
+    enabledViews: effectiveEnabledViews,
+    selectedProject: RESTRICTED_ACCESS_PROJECT,
+    isInAnyGroup,
+  }) : '/';
 
   // Bind restricted users to the internal Apex project token (project-less UX).
   useEffect(() => {
-    if (!permissionsLoaded || !isRestricted) return;
+    if (!permissionsLoaded || !isRestricted || currentView === 'request-a-product') return;
     if (selectedProject !== RESTRICTED_ACCESS_PROJECT) {
       changeProject(RESTRICTED_ACCESS_PROJECT);
       changeAreaPath(RESTRICTED_ACCESS_PROJECT);
     }
-  }, [permissionsLoaded, isRestricted, selectedProject, changeProject, changeAreaPath]);
+  }, [permissionsLoaded, isRestricted, currentView, selectedProject, changeProject, changeAreaPath]);
 
   // Skip the project selector for restricted users and land in their first module.
   useEffect(() => {
     if (!permissionsLoaded || !isRestricted || !menuConfigReady) return;
     if (currentView !== 'project-selector') return;
     if (restrictedSkipRef.current) return;
-    const destination = resolveAccessibleRoute({
-      canAccessHome: false,
-      can,
-      isSuperAdmin,
-      enabledViews: effectiveEnabledViews,
-      selectedProject: RESTRICTED_ACCESS_PROJECT,
-      isInAnyGroup,
-    });
     // Avoid a redirect loop when no modules are accessible (destination would be '/').
-    if (destination === '/') return;
+    if (restrictedLandingPath === '/') return;
     restrictedSkipRef.current = true;
-    navigate(destination);
+    navigate(restrictedLandingPath);
   }, [
     permissionsLoaded,
     isRestricted,
     menuConfigReady,
     currentView,
-    can,
-    isSuperAdmin,
-    effectiveEnabledViews,
-    isInAnyGroup,
+    restrictedLandingPath,
     navigate,
   ]);
 
@@ -858,6 +858,47 @@ function App() {
   if (!isAuthenticated) return <Login />;
   if (devAccessDenied) return <DevEnvAccessDenied onLogout={() => { void handleLogout(); }} />;
 
+  if (currentView === 'request-a-product') {
+    if (!permissionsLoaded) return <ViewSkeleton />;
+    const backLabel = isRestricted ? 'Back to Apex' : 'Back to projects';
+    return (
+      <ErrorBoundary FallbackComponent={ViewErrorFallback}>
+        <NotificationWrapper can={can}>
+          <Suspense fallback={<ViewSkeleton />}>
+            <RequestAProductRoutes
+              isSuperAdmin={isSuperAdmin}
+              backPath={restrictedLandingPath}
+              backLabel={backLabel}
+              header={(
+                <AppHeaderBar
+                  can={can}
+                  user={authenticatedUser}
+                  theme={theme}
+                  hasUnreadChangelog={hasUnreadChangelog}
+                  brandLabel={backLabel}
+                  brandTitle={backLabel}
+                  onBrandClick={() => navigate(restrictedLandingPath)}
+                  onThemeChange={setThemeMode}
+                  onOpenChangelog={() => setShowChangelog(true)}
+                  onLogout={handleLogout}
+                />
+              )}
+            />
+          </Suspense>
+          <Changelog
+            isOpen={showChangelog}
+            onClose={() => setShowChangelog(false)}
+            onMarkAsRead={handleMarkChangelogAsRead}
+            showOnLogin={showChangelogOnLogin}
+            onToggleShowOnLogin={handleToggleShowChangelogOnLogin}
+            lastSeenVersion={whatsNewLastSeenVersion}
+            manualUnavailable={whatsNewManualUnavailable}
+          />
+        </NotificationWrapper>
+      </ErrorBoundary>
+    );
+  }
+
   if (currentView === 'project-selector') {
     // Restricted users never see the project picker — show a brief loader while redirecting.
     if (!permissionsLoaded) {
@@ -872,16 +913,7 @@ function App() {
     }
 
     if (isRestricted) {
-      const hasAccessibleModule = resolveAccessibleRoute({
-        canAccessHome: false,
-        can,
-        isSuperAdmin,
-        enabledViews: effectiveEnabledViews,
-        selectedProject: RESTRICTED_ACCESS_PROJECT,
-        isInAnyGroup,
-      }) !== '/';
-
-      if (!hasAccessibleModule) {
+      if (restrictedLandingPath === '/') {
         return (
           <ErrorBoundary FallbackComponent={ViewErrorFallback}>
             <div role="status" aria-live="polite" {...{ 'data-testid': 'restricted-access-empty' }}>
@@ -964,6 +996,7 @@ function App() {
           }}
           isSuperAdmin={isSuperAdmin}
           onOpenPlatformAdmin={() => navigate('/platform-admin')}
+          onOpenRequestAProduct={() => navigate('/request-a-product')}
           hasUnreadChangelog={hasUnreadChangelog}
           showChangelogOnLogin={showChangelogOnLogin}
           showChangelog={showChangelog}

@@ -462,6 +462,7 @@ function makeThread(
       project: PROJECT_ID,
       repo: 'AI-Pilot',
       branch: 'main',
+      ...(area === 'product-intake' ? { productIntake: { requestId: threadId, evaluationId: null } } : {}),
     },
     messages: [
       {
@@ -691,8 +692,8 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
     }
   });
 
-  it('TBI-015 DoD-0 / DoD-1: recorded SDK stream fixtures exist for all 13 decided HARNESS_AREA_IDS', () => {
-    expect(HARNESS_AREA_IDS).toHaveLength(13);
+  it('TBI-015 DoD-0 / DoD-1: recorded SDK stream fixtures exist for all decided HARNESS_AREA_IDS', () => {
+    expect(HARNESS_AREA_IDS).toHaveLength(14);
     expect(Object.keys(RECORDED_HARNESS_STREAMS).sort()).toEqual(
       [...HARNESS_AREA_IDS].sort(),
     );
@@ -729,6 +730,9 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
     const areaIndex = HARNESS_AREA_IDS.indexOf(area);
     const fixture = getRecordedAreaFixture(area);
     const profile = getAreaProfile(area);
+    const owner = (thread: ChatThread) => ({
+      access: 'owner' as const, thread, verifiedProductIntake: area === 'product-intake' ? true as const : undefined,
+    });
 
     async function resolveForArea() {
       const skillConfig = makeProjectSkillConfig(fixture);
@@ -760,7 +764,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
 
       const handler = createChatHarnessCommandHandler({
         repository: store.repo,
-        resolveThreadAccess: async () => ({ access: 'owner', thread }),
+        resolveThreadAccess: async () => owner(thread),
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
@@ -1076,7 +1080,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
 
       const handler = createChatHarnessCommandHandler({
         repository: store.repo,
-        resolveThreadAccess: async () => ({ access: 'owner', thread }),
+        resolveThreadAccess: async () => owner(thread),
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
@@ -1213,7 +1217,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
 
       const handler = createChatHarnessCommandHandler({
         repository: store.repo,
-        resolveThreadAccess: async () => ({ access: 'owner', thread }),
+        resolveThreadAccess: async () => owner(thread),
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
@@ -1386,7 +1390,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
 
       const handler = createChatHarnessCommandHandler({
         repository: store.repo,
-        resolveThreadAccess: async () => ({ access: 'owner', thread }),
+        resolveThreadAccess: async () => owner(thread),
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
@@ -1514,7 +1518,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
 
       const handler = createChatHarnessCommandHandler({
         repository: store.repo,
-        resolveThreadAccess: async () => ({ access: 'owner', thread }),
+        resolveThreadAccess: async () => owner(thread),
         canWriteThread: async () => true,
         getUserPermissions: async () => new Set([profile.permission]),
         resolveAreaProfile: async () => resolved,
@@ -1589,7 +1593,7 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         '/api/harness',
         createChatHarnessRouter({
           commandHandler: handler,
-          resolveThreadAccess: async () => ({ access: 'owner', thread }),
+          resolveThreadAccess: async () => owner(thread),
           getAdoTokenForUser: async () => null,
           listPendingCommands: (id) => store.repo.listPendingCommands(id),
           getLatestSummaryMarker: async () => latestSummary,
@@ -2006,13 +2010,10 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         const commandTelemetry: Array<Record<string, unknown>> = [];
         const handler = createChatHarnessCommandHandler({
           repository: store.repo,
-          resolveThreadAccess: async () => ({
-            access: 'owner',
-            thread: makeThread(area, threadId, {
+          resolveThreadAccess: async () => owner(makeThread(area, threadId, {
               status: 'running',
               activeRunId: runId,
-            }),
-          }),
+          })),
           canWriteThread: async () => true,
           getUserPermissions: async () => new Set([profile.permission]),
           resolveAreaProfile: async () => resolved,
@@ -2099,11 +2100,11 @@ describe('Chat Harness release-gating contract suite (TBI-015, TBI-011 DoD-3, PB
         expect(sdkOptions.disallowedTools).toContain('shell');
       }
 
-      // Rule 3 (VT-09): interview & build-intake forbid repository code access completely
-      if (area === 'interview' || area === 'build-intake') {
+      // Rule 3 (VT-09): no repository tools on intake or interview turns.
+      if (area === 'interview' || area === 'build-intake' || area === 'product-intake') {
         expect(resolved.safety.repositoryCode).toBe('none');
         expect(frozen.safety?.repositoryCode).toBe('none');
-        expect(resolved.toolAllowlist).toEqual([]);
+        expect(resolved.toolAllowlist).toEqual(area === 'product-intake' ? ['mcp'] : []);
         expect(REPOSITORY_CODE_TOOLS).toEqual([
           'read',
           'grep',

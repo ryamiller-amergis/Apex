@@ -17,7 +17,7 @@ ado_project = "YourProject"
 # Copy the live App Service GITHUB_ORG / GITHUB_TOKEN into gitignored
 # terraform.tfvars — never put a real PAT in this example file.
 # Fine-grained github_pat_… tokens need Contents: Read + Metadata: Read.
-github_org   = "ryamiller-amergis"
+github_org   = "amergis-is"
 github_token = "github_pat_replace-me"
 
 # Optional: Override default tags

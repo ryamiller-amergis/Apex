@@ -1,5 +1,5 @@
 /**
- * Recorded Cursor SDK stream fixtures for all 12 governed HARNESS_AREA_IDS
+ * Recorded Cursor SDK stream fixtures for all governed HARNESS_AREA_IDS
  * (TBI-015 / TBI-011 DoD-3 / PBI-007 AC-1 / VT-18).
  *
  * Each area carries realistic recorded streams for:
@@ -904,6 +904,70 @@ export const RECORDED_HARNESS_STREAMS: Readonly<
     },
   },
 
+  'product-intake': {
+    area: 'product-intake',
+    context: null,
+    skillPath: null,
+    model: 'claude-sonnet-4-6',
+    areaKeyContext: 'Private review of revision 3',
+    normalTurn: {
+      userPrompt: 'What cost is missing?',
+      events: buildSimpleReplyEvents(['The draft omits license costs.']),
+      expectedReplySubstring: 'license costs',
+      usage: { inputTokens: 920, outputTokens: 210, cacheReadTokens: 400, cacheWriteTokens: 0 },
+    },
+    customToolPayloads: [{
+      toolName: 'propose_product_edit', proxyTarget: 'product-intake/propose-edit',
+      writes: true, args: {
+        instruction: 'Flag the missing license costs.',
+        changes: { recurringCost: { status: 'not-estimated', missing: 'Confirm the annual license price.' } },
+      },
+    }, {
+      toolName: 'render_product_canvas', proxyTarget: 'product-intake/render-canvas',
+      writes: false, args: {
+        recommendation: 'Confirm licensing', reason: 'The annual price is unknown.', changeIf: 'Seats are included.',
+        action: 'Request a quote', owner: 'Purchasing', success: 'A written price for 25 seats',
+        sections: [], citations: [], layout: ['action', 'options', 'costTable', 'sensitivity'],
+        options: [{ name: 'Existing platform', path: 'Reuse', time: 'One week', benefit: 'No migration',
+          tradeoff: 'License limits', basis: '25 seats', currency: 'USD', charges: [], missingSetup: true, missingRecurring: true }],
+      },
+    }],
+    steerTurn: {
+      initialPrompt: 'Review the estimate.',
+      steerText: 'Focus on recurring costs.',
+      preSteerEvents: [{ type: 'thinking', text: 'Reading the estimate.' }],
+      postSteerEvents: buildSimpleReplyEvents(['The annual license price is missing.']),
+      expectedSteeredSubstring: 'annual license',
+    },
+    summarize: {
+      fullSummaryText: 'Discussed license costs for 25 seats.',
+      fullEvents: buildSummarizeEvents('Discussed license costs for 25 seats.', false),
+      fallbackSummaryText: 'FALLBACK_PRODUCT_INTAKE_SUMMARY',
+      fallbackEvents: buildSummarizeEvents('FALLBACK_PRODUCT_INTAKE_SUMMARY', true),
+    },
+    cancelTurn: {
+      userPrompt: 'Review all phases.',
+      initialEvents: [{ type: 'thinking', text: 'Reading the phases.' }],
+    },
+    resumeTurn: {
+      priorCursorAgentId: 'cursor-agent-product-intake',
+      userPrompt: 'What should I ask?',
+      events: buildSimpleReplyEvents(['Ask for the annual license price.']),
+      expectedReplySubstring: 'annual license',
+    },
+    recreateTurn: {
+      priorLegacyCursorAgentId: 'legacy-product-intake',
+      priorMessages: [
+        { role: 'user', text: 'How many seats?' }, { role: 'agent', text: '25 seats.' },
+        { role: 'user', text: 'Which cost is missing?' }, { role: 'agent', text: 'License costs for 25 seats.' },
+      ],
+      priorFullSummary: { summaryText: 'Discussed license costs for 25 seats.', coversThroughOrdinal: 2 },
+      priorFallbackSummary: { summaryText: 'FALLBACK_PRODUCT_INTAKE_SUMMARY', coversThroughOrdinal: 2, isFallback: true },
+      followUpPrompt: 'How many seats did we discuss?',
+      anchorFact: '25 seats',
+      events: buildSimpleReplyEvents(['We discussed 25 seats.']),
+    },
+  },
   'my-work-item': {
     area: 'my-work-item',
     context: null,

@@ -42,9 +42,9 @@ import {
   type HarnessAreaId,
   type HarnessReceipt,
 } from '../../../shared/types/chatHarness';
-import type { DurableInteractiveTurnSpecification } from '../../../shared/types/durableInteractiveTurn';
+import { isDurableInteractiveTurnSpecification, type DurableInteractiveTurnSpecification } from '../../../shared/types/durableInteractiveTurn';
 import { getAreaProfile } from '../../services/chatHarness/areaProfiles';
-import type { ResolvedAreaProfile } from '../../services/chatHarness/areaProfileResolver';
+import { toFrozenHarnessSpec, type ResolvedAreaProfile } from '../../services/chatHarness/areaProfileResolver';
 import { createChatHarnessCommandHandler } from '../../services/chatHarness/chatHarnessCommandHandler';
 import {
   rowToHarnessReceipt,
@@ -58,6 +58,7 @@ import {
 } from '../../services/chatHarness/inferHarnessArea';
 import { createDurableInteractiveTurnService } from '../../services/durableInteractiveTurnService';
 import type { DurableInteractiveTurnRepository } from '../../services/durableInteractiveTurnRepository';
+import { encryptInteractiveToolGrant } from '../../services/interactiveToolGrantCrypto';
 import { validateAdapterSpecification } from '../../services/cursorSdkAdapter/options';
 import type {
   AdapterAgent,
@@ -126,6 +127,9 @@ const LEGACY_KICKOFF_BY_AREA: Record<HarnessAreaId, ChatThreadKickoff> = {
     repo: 'AI-Pilot',
     branch: 'main',
     myWorkItem: { kind: 'ado', workItemId: 42 },
+  },
+  'product-intake': {
+    project: 'Apex', repo: '', productIntake: { requestId: '11111111-1111-4111-8111-111111111111', evaluationId: null },
   },
   'calendar-work-item': {
     project: 'Apex',
@@ -324,10 +328,12 @@ function makeInMemoryCommandRepository(): {
 
 function makeTurnServiceForTest(options: {
   thread: ChatThread;
+  verifiedProductIntake?: true;
   stampThreadHarness: jest.Mock<Promise<boolean>, [string, HarnessAreaId, number]>;
 }): {
   service: ReturnType<typeof createDurableInteractiveTurnService>;
   capturedSpecs: DurableInteractiveTurnSpecification[];
+  repository: DurableInteractiveTurnRepository;
 } {
   const capturedSpecs: DurableInteractiveTurnSpecification[] = [];
   const repository: DurableInteractiveTurnRepository = {
@@ -354,6 +360,7 @@ function makeTurnServiceForTest(options: {
     resolveThreadAccess: jest.fn(async () => ({
       access: 'owner' as const,
       thread: options.thread,
+      verifiedProductIntake: options.verifiedProductIntake,
     })),
     resolveSkillConfig: jest.fn(async () => ({
       id: 'settings-1',
@@ -382,7 +389,7 @@ function makeTurnServiceForTest(options: {
       toolCallMs: 60_000,
       absoluteTurnMs: 300_000 as const,
     })),
-    encryptToolGrant: jest.fn(() => ({
+    encryptToolGrant: options.verifiedProductIntake ? (input) => encryptInteractiveToolGrant(input, { secret: 'test' }) : jest.fn(() => ({
       userId: USER_ID,
       projectId: 'Apex',
       allowedOperations: ['ado:read'] as const,
@@ -394,7 +401,9 @@ function makeTurnServiceForTest(options: {
         authTag: 'tag',
       },
     })),
-    loadRetrySource: jest.fn(async () => null),
+    loadRetrySource: jest.fn(async () => options.verifiedProductIntake && capturedSpecs.length
+      ? { specification: capturedSpecs[0], interactiveClass: capturedSpecs[0].interactiveClass }
+      : null),
     isGuidedInterviewEnabled: jest.fn(async () => false),
     isBackgroundGroundingEnabled: jest.fn(async () => false),
     loadInterviewContext: jest.fn(async () => null),
@@ -406,7 +415,7 @@ function makeTurnServiceForTest(options: {
     now: () => new Date('2026-11-19T01:00:00.000Z'),
   });
 
-  return { service, capturedSpecs };
+  return { service, capturedSpecs, repository };
 }
 
 describe('W5-A / S11 — Per-area cutover, inferHarnessArea, and Standup Facilitator adapter', () => {
@@ -527,6 +536,78 @@ describe('W5-A / S11 — Per-area cutover, inferHarnessArea, and Standup Facilit
   });
 
   describe('assumptions.md guard — every stamped thread admitted through durableInteractiveTurnService carries specification.harness', () => {
+    it('routes preliminary solution edits to the available canvas tool on send, recreation and retry', async () => {
+      const area = 'product-intake';
+      const { service, capturedSpecs, repository } = makeTurnServiceForTest({
+        thread: makeThread({ harnessArea: area, harnessVersion: 1, kickoff: LEGACY_KICKOFF_BY_AREA[area], messages: [] }),
+        stampThreadHarness: jest.fn(), verifiedProductIntake: true,
+      });
+      await service.admit({
+        threadId: THREAD_ID, userId: USER_ID, turnId: CMD_ID_1, workflowClass: 'assistant', text: 'update the proposed solution',
+        harness: toFrozenHarnessSpec(makeResolvedProfile(area)),
+        productIntake: { revision: 0, context: 'preliminary findings' },
+      });
+      const [spec] = capturedSpecs;
+      expect(isDurableInteractiveTurnSpecification(spec)).toBe(true);
+      expect(spec).toMatchObject({
+        harness: { area, productIntakeRevision: 0, customTools: [{ name: 'render_product_canvas', writes: false }], writeConfirmation: [] },
+        currentPrompt: expect.stringContaining('preliminary findings'),
+        mcpServers: [{ kind: 'custom-tool', toolName: 'render_product_canvas', writes: false }],
+      });
+      jest.mocked(repository.retry).mockResolvedValueOnce({
+        turnId: CMD_ID_1, runId: RUN_ID_1, status: 'queued', interactiveClass: spec.interactiveClass,
+      });
+      await service.retry({
+        threadId: THREAD_ID, userId: USER_ID, runId: RUN_ID_1,
+        productIntake: { revision: 0, context: 'refreshed assessment' },
+      });
+      const retry = jest.mocked(repository.retry).mock.calls[0][0].refreshedProposal!;
+      for (const turn of [spec, retry]) {
+        expect(turn.harness?.customTools[0].description).not.toContain('propose_product_edit');
+        for (const prompt of [turn.currentPrompt, turn.recreationPrompt]) {
+          expect(prompt).toContain('call render_product_canvas');
+          expect(prompt).toContain('update the proposed solution');
+          expect(prompt).not.toContain('propose_product_edit');
+        }
+      }
+    });
+
+    it('keeps Product Intake context out of messages and replaces both prompts on retry', async () => {
+      const area = 'product-intake';
+      const { service, capturedSpecs, repository } = makeTurnServiceForTest({
+        thread: makeThread({ harnessArea: area, harnessVersion: 1, kickoff: LEGACY_KICKOFF_BY_AREA[area], messages: [] }),
+        stampThreadHarness: jest.fn(), verifiedProductIntake: true,
+      });
+      const input = { threadId: THREAD_ID, userId: USER_ID };
+      await service.admit({
+        ...input, turnId: CMD_ID_1, workflowClass: 'assistant', text: 'Review it',
+        harness: toFrozenHarnessSpec(makeResolvedProfile(area)),
+        productIntake: { revision: 3, context: 'original evidence' },
+      });
+      const spec = capturedSpecs[0];
+      expect(isDurableInteractiveTurnSpecification(spec)).toBe(true);
+      expect(spec).toMatchObject({
+        currentMessage: { text: 'Review it' }, grounding: null, skill: null,
+        harness: { area, productIntakeRevision: 3 },
+        currentPrompt: expect.stringContaining('original evidence'),
+        recreationPrompt: expect.stringContaining('original evidence'),
+        mcpServers: [{ kind: 'custom-tool', toolName: 'propose_product_edit' }, { kind: 'custom-tool', toolName: 'render_product_canvas' }],
+        toolGrant: { allowedOperations: [], encryptedAdoToken: null },
+      });
+      jest.mocked(repository.retry).mockResolvedValueOnce({
+        turnId: CMD_ID_1, runId: RUN_ID_1, status: 'queued', interactiveClass: spec.interactiveClass,
+      });
+      await service.retry({ ...input, runId: RUN_ID_1, productIntake: { revision: 4, context: 'fresh evidence' } });
+      const refreshed = jest.mocked(repository.retry).mock.calls[0][0].refreshedProposal!;
+      expect(refreshed.harness?.productIntakeRevision).toBe(4);
+      for (const prompt of [refreshed.currentPrompt, refreshed.recreationPrompt]) {
+        expect(prompt).toContain('fresh evidence');
+        expect(prompt).toContain('call propose_product_edit');
+        expect(prompt).toContain('Review it');
+        expect(prompt).not.toContain('original evidence');
+      }
+    });
+
     it.each(HARNESS_AREA_IDS)(
       'populates specification.harness for already-stamped area "%s" even when caller omits input.harness',
       async (area) => {
@@ -544,13 +625,20 @@ describe('W5-A / S11 — Per-area cutover, inferHarnessArea, and Standup Facilit
           stampThreadHarness: stampSpy,
         });
 
-        await service.admit({
+        const admission = service.admit({
           threadId: THREAD_ID,
           userId: USER_ID,
           workflowClass: profile.workflowClass,
           turnId: CMD_ID_2,
           text: 'Follow up question',
         });
+        if (area === 'product-intake') {
+          // No legacy send may bypass the verified, request-bound context hook.
+          await expect(admission).rejects.toMatchObject({ status: 404 });
+          expect(capturedSpecs).toHaveLength(0);
+          return;
+        }
+        await admission;
 
         expect(capturedSpecs).toHaveLength(1);
         expect(capturedSpecs[0].harness).toBeDefined();
@@ -608,7 +696,7 @@ describe('W5-A / S11 — Per-area cutover, inferHarnessArea, and Standup Facilit
         }));
         const permittedHandler = createChatHarnessCommandHandler({
           repository: permittedStore.repo,
-          resolveThreadAccess: async () => ({ access: 'owner', thread }),
+          resolveThreadAccess: async () => ({ access: 'owner', thread, verifiedProductIntake: area === 'product-intake' ? true : undefined }),
           canWriteThread: async () => true,
           getUserPermissions: async () => new Set([profile.permission]),
           resolveAreaProfile: async () => makeResolvedProfile(area),
